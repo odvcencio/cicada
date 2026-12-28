@@ -1,0 +1,209 @@
+// Strike setup runs only at event boundaries. The same ModeledBlock as
+// the host owns each sample, including attack, retrigger fade and choke.
+pkg cicada.drums
+
+import (
+    lib.math
+    modeleddsp
+)
+
+struct Model {
+    Binding: Binding,
+    Hit: modeleddsp.ModeledHit,
+    Seed: u32,
+    Sequence: u32,
+}
+
+func hat(v: &Model) -> bool {
+    return v.Binding.Kind == 2 && v.Binding.Profile >= 7 && v.Binding.Profile <= 10
+}
+
+func choke(m: &mut Model) {
+    let h = &mut m.Hit
+    if (h.Current.Active || h.FadeLeft != 0) && h.ChokeLeft == 0 {
+        h.ChokeLeft = h.ChokeFrames
+    }
+}
+
+func carry_strike(h: &mut modeleddsp.ModeledHit, sweep: bool) -> f64 {
+    if !h.Current.Active {
+        return 0.0
+    }
+    h.Old = h.Current
+    if h.ChokeLeft != 0 {
+        let gain = (h.ChokeLeft as f64) / (h.ChokeFrames as f64)
+        for i in 0..(h.Old.Count as usize) {
+            h.Old.Modes[i].X *= gain
+            h.Old.Modes[i].Y *= gain
+        }
+        h.Old.NoiseAmp *= gain
+    }
+    h.FadeLeft = h.FadeFrames
+    if !sweep {
+        return 0.0
+    }
+    return h.Old.NoiseAmp * math.min(1.0, (h.Old.Age as f64) / (h.Old.Contact as f64))
+}
+
+func jitter_noise(s: &mut modeleddsp.Strike) -> f64 {
+    var x = s.Noise
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    s.Noise = x
+    return ((x as i32) as f64) / 2147483648.0
+}
+
+func excite_modes(
+    s: &mut modeleddsp.Strike,
+    b: &Binding,
+    r: &Recipe,
+    variation: u32,
+    position: f64,
+    tune: f64,
+    hardness: f64,
+    level: f64,
+) {
+    let bank = modes_for(b.Profile)
+    let metal = b.Profile >= 7 && b.Profile <= 14
+    let bend = 1.0 + r.Bend * hardness
+    var sum = 0.0
+    for i in 0..r.Count {
+        if r.Hz * tune * bank.Ratio[i] * bend < 0.45 * hz {
+            sum += bank.Weight[i]
+        }
+    }
+    for i in 0..r.Count {
+        var freq = r.Hz * tune * bank.Ratio[i]
+        // The kick's shell resonances move after normalization.
+        if b.Profile == 0 && i >= 5 {
+            freq *= 1.45
+        }
+        let start = freq * bend
+        if start >= 0.45 * hz {
+            continue
+        }
+        var falloff = 0.24
+        if metal {
+            falloff = 0.065
+        }
+        let decay = r.T60 * b.Decay / (1.0 + falloff * (i as f64))
+        let radius = math.ExpF64(-math.LogF64(1000.0) / (decay * hz))
+        let from = math.SinCosF64(6.283185307179586 * start / hz)
+        let to = math.SinCosF64(6.283185307179586 * freq / hz)
+        var m = modeleddsp.Resonance.{
+            C: from.cos * radius,
+            S: from.sin * radius,
+            TargetC: to.cos * radius,
+            TargetS: to.sin * radius,
+        }
+        var brightness = 1.0
+        var shape = 1.0 - 0.35 * position
+        let n = (i + 1) as f64
+        if i > 0 {
+            brightness = 0.18 + 0.82 * hardness
+            shape = (0.45 + 0.85 * position) * (0.7 + 0.3 * math.CosRadiansF64(n * position * 3.141592653589793))
+        }
+        let contact = 1.0 + 0.065 * math.SinRadiansF64(n * ((variation + 1) as f64) * 1.7)
+        var gain = level * bank.Weight[i] / sum * brightness * shape * contact
+        if metal {
+            gain *= 1.8
+            if b.Profile == 12 {
+                gain *= 1.9 / (1.0 + 0.25 * (i as f64))
+            }
+            let phase = math.SinCosF64(0.35 * jitter_noise(s))
+            m.X = phase.cos * gain
+            m.Y = phase.sin * gain
+        } else {
+            m.X = gain
+        }
+        s.Modes[s.Count as usize] = m
+        s.Count += 1
+    }
+}
+
+func excite(m: &mut Model, velocity: u8, accent: bool) {
+    let b = &m.Binding
+    let r = recipe_for(b.Profile)
+    let h = &mut m.Hit
+    let carry = carry_strike(h, b.Profile == 16)
+    h.ChokeLeft = 0
+    h.Bend = r.Bend != 0.0
+    h.Accent = 1.0
+    var vel = math.min(127.0, velocity as f64) / 127.0
+    if accent {
+        vel = 1.0
+        h.Accent = 1.4142135623730951
+    }
+    let variation = m.Sequence & 3
+    m.Sequence += 1
+    let offsets: [4]f64 = [-0.75, 0.25, 0.75, -0.25]
+    let jitter = offsets[variation as usize]
+    let position = math.min(1.0, math.max(0.0, b.Position + 0.018 * jitter + b.Humanize * jitter))
+    let strength = vel * math.sqrt(vel) * (1.0 + 0.25 * b.Humanize * jitter)
+    let hardness = vel * vel
+    let tune = b.Tune * (1.0 + 0.015 * b.Humanize * jitter)
+    h.Current = modeleddsp.Strike.{ Active: true }
+    let s = &mut h.Current
+    s.Noise = m.Seed ^ (((b.Profile + 1) as u32) * 0x9e3779b9) ^ ((variation + 1) * 0x85ebca6b)
+    s.Contact = (r.Contact * (1.7 - 1.1 * hardness) * (1.0 + 0.055 * jitter) * hz) as i64
+    if s.Contact < 2 {
+        s.Contact = 2
+    }
+    s.NoiseAmp = r.Noise * strength * (0.28 + 0.72 * hardness)
+    s.NoisePole = math.ExpF64(-math.LogF64(1000.0) / (r.NoiseT60 * b.Decay * hz))
+    var low = r.Low * (0.72 + 0.4 * hardness)
+    var high = r.High * (0.55 + 0.45 * hardness)
+    if b.Profile == 16 {
+        // A brush sweep sustains the rubbing noise until the gate is choked.
+        s.Hold = (1.6 * b.Decay * hz) as i64
+        let band = tune * (0.8 + 0.4 * position)
+        low *= band
+        high *= band
+        let start = math.SinCosF64(2.1 * jitter)
+        let step = math.SinCosF64(11.938052083641214 * (1.0 + 0.08 * jitter) / hz)
+        s.Stroke = modeleddsp.Resonance.{ X: start.cos, Y: start.sin, C: step.cos, S: step.sin }
+        s.Swell = 0.22
+    }
+    s.Remaining = ((math.max(r.T60, r.NoiseT60) * b.Decay * 3.0 * hz) as i64) + s.Contact + s.Hold
+    s.LowA = 1.0 - math.ExpF64(-6.283185307179586 * math.min(high, 0.35 * hz) / hz)
+    s.HighA = 1.0 - math.ExpF64(-6.283185307179586 * math.min(low, 0.2 * hz) / hz)
+    s.FollowerA = 1.0 - math.ExpF64(-1.0 / (0.0008 * hz))
+    s.BendAlpha = 1.0 - math.ExpF64(-1.0 / (0.024 * hz))
+    if b.Profile == 1 || b.Profile == 2 {
+        s.Coupling = 0.7 * vel * vel
+    }
+    if b.Profile == 15 {
+        s.Coupling = 0.45 * vel * vel
+    }
+    if b.Profile >= 15 {
+        let trim = math.sqrt(hz / 48000.0)
+        s.NoiseAmp *= trim
+        s.Coupling *= trim
+    }
+    if carry > 0.0 {
+        s.Age = (math.min(1.0, carry / s.NoiseAmp) * (s.Contact as f64)) as i64
+    }
+    excite_modes(s, b, &r, variation, position, tune, hardness, r.Level * strength)
+}
+
+func contact(i: usize, velocity: u8, accent: bool) {
+    if velocity == 0 {
+        return
+    }
+    if hat(&lanes[i].model) {
+        for j in 0..lanes.len {
+            if j != i && hat(&lanes[j].model) {
+                choke(&mut lanes[j].model)
+            }
+        }
+    }
+    excite(&mut lanes[i].model, velocity, accent)
+}
+
+func render_model(m: &mut Model, src: []mut f64, old: []mut f64) {
+    modeleddsp.ModeledBlock(&mut m.Hit, src, old)
+}

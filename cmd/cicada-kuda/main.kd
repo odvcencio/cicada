@@ -1,0 +1,237 @@
+// A single immutable input. The native editor and the CLI share one renderer.
+pkg cicada
+
+import (
+    cicada.audio
+    cicada.clip
+    cicada.studio
+    kudac
+    std.text
+)
+
+// Worst case is a mono PCM16 source expanded to stereo. Reserve address
+// space once and touch only the pages needed by the current recording.
+var source: [67108864]u8
+
+var result: [134217800]u8
+
+func usage() -> i32 uses /io/stdout:wo, /io/stderr:wo {
+    if wants_json() {
+        return failure("usage", "invalid command or arguments", 2)
+    }
+    eprintln("usage: cicada-kuda parse <score.cicada> [--json]")
+    eprintln("       cicada-kuda check <score.cicada> [--rate N] [--json]")
+    eprintln(
+        "       cicada-kuda render <score.cicada> -o <output.wav> [--rate N] [--bits 16|24|32] [--from N] [--bars N] [--tail 3s] [--dither=false] [--json]",
+    )
+    eprintln("       cicada-kuda inspect <input.wav> [--json]")
+    eprintln("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
+    eprintln("       cicada-kuda studio <score.cicada> [--port N]")
+    eprintln("       cicada-kuda studio <input.wav> [--port N] [edits]")
+    eprintln("edits: --start N --end N --fade-in N --fade-out N --gain PERCENT --reverse")
+    return 2
+}
+
+func read_input(path: str) -> !usize uses /fs:ro {
+    // Snapshot the input. A later save to the source file cannot invalidate
+    // a waveform or move the score offsets while Studio is open.
+    let data: []u8 = fs.mmap_ro(path)?
+    defer fs.munmap(data)
+    if data.len > source.len {
+        return source.len + 1
+    }
+    for i in 0..data.len {
+        source[i] = data[i]
+    }
+    return data.len
+}
+
+// This command exposes the named syntax tree. It deliberately performs
+// no project resolution, arrangement expansion, or device operations.
+func parse_score(data: []u8, path: str, json: bool) -> i32 uses /io/stdout:wo, /io/stderr:wo {
+    let blob = kudac.GrammarTables()
+    let root = kudac.GtsParse(blob, data)
+    if root == 0 {
+        if json {
+            return failure("syntax", "invalid score syntax or parser limit reached", 1)
+        } else {
+            eprintln("cicada: invalid score syntax or parser limit reached in {}", path)
+        }
+        return 1
+    }
+    let n = kudac.GtsSExpr(blob, root, result[..])
+    if n == 0 {
+        return failure("tree_capacity", "syntax tree exceeds output capacity", 1)
+    }
+    // Only the embedded grammar's named symbols occur in this text.
+    if json {
+        print("{\"schema\":\"cicada.kuda_parse.v1\",\"version\":1,\"sexpr\":\"")
+    }
+    print(result[0..n])
+    if json {
+        print("\"}")
+    }
+    print("\n")
+    return 0
+}
+
+func basename(path: str) -> str {
+    var start = 0usize
+    for j in 0..path.len {
+        if path[j] == 47 || path[j] == 92 {
+            start = j + 1
+        }
+    }
+    return str.slice(path, start, path.len)
+}
+
+func main() -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
+    let argc = os.argc()
+    if argc < 3 {
+        return usage()
+    }
+    let command = os.argv(1)
+    if command != "parse" && command != "check" && command != "inspect" && command != "studio" && command != "render" {
+        return usage()
+    }
+    if command == "inspect" && argc != 3 && !(argc == 4 && os.argv(3) == "--json") {
+        return usage()
+    }
+    if command == "parse" && argc != 3 && !(argc == 4 && os.argv(3) == "--json") {
+        return usage()
+    }
+    let path = os.argv(2)
+    if path == "--json" {
+        return usage()
+    }
+    if command == "render" && !path.ends_with(".cicada") && (argc < 4 || os.argv(3).starts_with("--")) {
+        return usage()
+    }
+    let n = read_input(path) ?? 0usize
+    if n == 0 || n > source.len {
+        if wants_json() {
+            return failure("input", "unreadable, empty or larger than 64 MiB", 1)
+        }
+        eprintln("cicada: unreadable, empty or larger than 64 MiB: {}", path)
+        return 1
+    }
+    let data = source[0..n]
+    if command == "parse" {
+        return parse_score(data, path, argc == 4)
+    }
+    if command == "check" || ((command == "render" || command == "studio") && path.ends_with(".cicada")) {
+        if !(snapshot(path, data) ?? false) { return failure("score", "invalid project or unreadable score member", 1) }
+        if !link_score(path) { return failure("score", "invalid or unavailable library import", 1) }
+        if command != "studio" { return score_command(assembled[..assembled_len], command == "check") }
+    }
+    if command == "studio" && path.ends_with(".cicada") {
+        var score_port = 8461u16
+        if argc == 5 && os.argv(3) == "--port" {
+            let arg = os.argv(4)
+            let p = text.ParseU64(arg.bytes())
+            if !p.ok || p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
+                return usage()
+            }
+            score_port = p.val as u16
+        } else if argc != 3 {
+            return usage()
+        }
+        return open_score(assembled[..assembled_len], path, score_port)
+    }
+    let wave = audio.Parse(data)
+    if wave.Frames == 0 {
+        return failure("invalid_wav", "invalid or unsupported WAV", 1)
+    }
+    if command == "inspect" {
+        println(
+            "{\"schema\":\"cicada.kuda_inspect.v1\",\"version\":1,\"rate\":{},\"channels\":{},\"bits\":{},\"frames\":{},\"encoding\":{}}",
+            wave.Rate,
+            wave.Channels,
+            wave.Bits,
+            wave.Frames,
+            wave.Encoding,
+        )
+        return 0
+    }
+    var edit = clip.Edit.{ Start: 0, End: wave.Frames, FadeIn: 0, FadeOut: 0, Gain: 100, Reverse: false }
+    var port = 8461u16
+    var i = 3usize
+    if command == "render" {
+        i = 4
+    }
+    while i < argc {
+        let flag = os.argv(i)
+        i += 1
+        if command == "render" && flag == "--json" {
+            continue
+        }
+        if flag == "--reverse" {
+            edit.Reverse = true
+            continue
+        }
+        if i >= argc {
+            return usage()
+        }
+        let arg = os.argv(i)
+        let parsed = text.ParseU64(arg.bytes())
+        if !parsed.ok || parsed.consumed != arg.len || parsed.val > 67108864 {
+            return usage()
+        }
+        let v = parsed.val as usize
+        if flag == "--start" {
+            edit.Start = v
+        } else if flag == "--end" {
+            edit.End = v
+        } else if flag == "--fade-in" {
+            edit.FadeIn = v
+        } else if flag == "--fade-out" {
+            edit.FadeOut = v
+        } else if flag == "--gain" {
+            edit.Gain = v as u32
+        } else if command == "studio" && flag == "--port" && v >= 1024 && v <= 65535 {
+            port = v as u16
+        } else {
+            return usage()
+        }
+        i += 1
+    }
+    if !clip.Valid(&wave, &edit) {
+        return failure(
+            "invalid_edit",
+            "select a nonempty frame range, fades within the selection and gain from 0 to 200 percent",
+            2,
+        )
+    }
+    if command == "render" {
+        let size = clip.Render(data, &wave, &edit, result[..])
+        if size == 0 {
+            return failure("render_failed", "render failed", 1)
+        }
+        let output = os.argv(3)
+        if output == path || fs.exists(output) {
+            if wants_json() {
+                return failure("output_exists", "choose a new output file", 1)
+            }
+            eprintln("cicada: choose a new output file, {} already exists", output)
+            return 1
+        }
+        let written = fs.write_file(output, result[0..size]) ?? 0usize
+        if written != size {
+            if wants_json() {
+                return failure("write_failed", "incomplete WAV write", 1)
+            }
+            eprintln("cicada: failed to write {} bytes to {}", size, output)
+            return 1
+        }
+        if wants_json() {
+            println(
+                "{\"schema\":\"cicada.kuda_render.v1\",\"version\":1,\"rate\":{},\"channels\":2,\"frames\":{},\"bits\":16,\"bytes\":{}}",
+                wave.Rate,
+                edit.End - edit.Start,
+                size,
+            )
+        }
+        return 0
+    }
+    return studio.Serve(data, &wave, &edit, result[..], basename(path), port)
+}

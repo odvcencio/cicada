@@ -1,0 +1,31 @@
+[package]
+name = "cicada"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+studiofxdsp = { path = "../../build/kuda-dsp/studiofxdsp" }
+tapedsp = { path = "../../build/kuda-dsp/tapedsp" }
+modeleddsp = { path = "../../build/kuda-dsp/modeleddsp" }
+libraries = { path = "../../build/kuda-libraries" }
+lib = { path = "../../build/kuda-lib" }
+wavesdsp = { path = "../../build/kuda-dsp/wavesdsp" }
+grainsdsp = { path = "../../build/kuda-dsp/grainsdsp" }
+pianodsp = { path = "../../build/kuda-dsp/pianodsp" }
+voicesdsp = { path = "../../build/kuda-dsp/voicesdsp" }
+kudadsp = { path = "../../build/kuda-dsp/kudadsp" }
+graphdsp = { path = "../../build/kuda-dsp/graphdsp" }
+mixingdsp = { path = "../../build/kuda-dsp/mixingdsp" }
+effectsdsp = { path = "../../build/kuda-dsp/effectsdsp" }
+sendfxdsp = { path = "../../build/kuda-dsp/sendfxdsp" }
+proeffectsdsp = { path = "../../build/kuda-dsp/proeffectsdsp" }
+pcmdsp = { path = "../../build/kuda-dsp/pcmdsp" }
+synthdsp = { path = "../../build/kuda-dsp/synthdsp" }
+kudac = { path = "../../build/kuda-parser" }
+shimu = { path = "../../../shimu" }
+
+[capabilities]
+allow = ["/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw"]
+
+[targets]
+enabled = ["bin"]

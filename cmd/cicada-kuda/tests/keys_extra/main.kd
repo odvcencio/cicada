@@ -112,6 +112,8 @@ func main() -> !i32 uses /fs:ro {
     if !voices.Reset(23, 192000) || continuation() == 0 {
         return 4
     }
+    if os.argc() == 1 { return 0 }
+    if os.argc() != 2 || os.argv(1) != "--compat" { return 2 }
     if !fixture("examples/keys/tine_ep.cicada", 7, 3424070, 0xc482aab67a3be522u64)? {
         return 7
     }

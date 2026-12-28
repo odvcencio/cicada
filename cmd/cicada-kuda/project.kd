@@ -1,0 +1,149 @@
+// Snapshot the entry and each explicitly listed part in project order.
+// The parse subcommand still operates on the individual file requested.
+pkg cicada
+
+import std.text
+
+struct manifest {
+    Entry: usize,
+    Count: usize,
+    Starts: [128]usize,
+    Ends: [128]usize,
+    Second: bool,
+    Library: bool,
+}
+
+var assembled: [1048576]u8
+var assembled_len: usize
+var root_len: usize
+
+func safe_member(name: str) -> bool {
+    if name.len == 0 || name.len > 1024 || name[0] == 47 || name[name.len - 1] == 47 { return false }
+    var pos = 0usize
+    while pos < name.len {
+        let end = text.SplitNextEnd(name.bytes(), pos, 47)
+        let part = str.slice(name, pos, end)
+        if part == "." || part == ".." || part.len == 0 { return false }
+        for i in pos..end {
+            let b = name[i]
+            if b < 32 || b == 58 || b == 92 || b == 34 { return false }
+        }
+        pos = end + 1
+    }
+    return true
+}
+
+func file_name(dir: str, name: str, out: []mut u8) -> usize {
+    if dir.len + name.len > out.len { return 0 }
+    for i in 0..dir.len { out[i] = dir[i] }
+    for i in 0..name.len { out[dir.len + i] = name[i] }
+    return dir.len + name.len
+}
+
+func parse_manifest(data: []u8, m: &mut manifest) -> bool {
+    var pos = 0usize
+    if data.len > 65536 { return false }
+    while pos < data.len {
+        let end = text.SplitNextEnd(data, pos, 10)
+        let line = data[pos..end].as_str().trim()
+        let entry = line.starts_with("entry ")
+        if line == "cicada 2" { m.Second = true }
+        if line.starts_with("library ") { m.Library = true }
+        if entry || line.starts_with("source ") {
+            let quote = text.SplitNextEnd(data[..end], pos, 34)
+            if quote == end || m.Count == m.Starts.len { return false }
+            let finish = text.SplitNextEnd(data[..end], quote + 1, 34)
+            if finish == end { return false }
+            let name = data[quote + 1..finish].as_str()
+            if !name.ends_with(".cicada") || !safe_member(name) { return false }
+            if entry {
+                if m.Entry != 0 { return false }
+                m.Entry = m.Count + 1
+            }
+            m.Starts[m.Count] = quote + 1
+            m.Ends[m.Count] = finish
+            m.Count += 1
+        }
+        pos = end + 1
+    }
+    return true
+}
+
+func append_source(data: []u8) -> bool {
+    if data.len > assembled.len - assembled_len { return false }
+    for i in 0..data.len { assembled[assembled_len + i] = data[i] }
+    assembled_len += data.len
+    return true
+}
+
+func append_part(file: str) -> !bool uses /fs:ro {
+    let data = fs.mmap_ro(file)?
+    defer fs.munmap(data)
+    return append_source(data) && append_source(b"\n")
+}
+
+func project_parts(dir: str, requested: str, data: []u8, m: &manifest) -> bool uses /fs:ro {
+    var path: [4096]u8
+    if m.Count == 0 { return false }
+    var entry = 0usize
+    if m.Entry > 0 { entry = m.Entry - 1 }
+    let main = data[m.Starts[entry]..m.Ends[entry]].as_str()
+    var found = requested.starts_with("lib/")
+    for i in 0..m.Count {
+        let name = data[m.Starts[i]..m.Ends[i]].as_str()
+        if name == requested { found = true }
+    }
+    if !found { return false }
+    let n = file_name(dir, main, path[..])
+    if n == 0 || !(append_part(path[..n].as_str()) ?? false) { return false }
+    if m.Second && !assembled[..assembled_len].as_str().trim().starts_with("cicada ") {
+        if assembled.len - assembled_len < 9 { return false }
+        var i = assembled_len
+        while i > 0 {
+            i -= 1
+            assembled[i + 9] = assembled[i]
+        }
+        let header = b"cicada 2\n"
+        for j in 0..header.len { assembled[j] = header[j] }
+        assembled_len += header.len
+    }
+    for i in 0..m.Count {
+        let name = data[m.Starts[i]..m.Ends[i]].as_str()
+        if name == main { continue }
+        let len = file_name(dir, name, path[..])
+        if len == 0 || !(append_part(path[..len].as_str()) ?? false) { return false }
+    }
+    return true
+}
+
+// The nearest project takes precedence over an enclosing workspace. A
+// vendored library fragment still resolves through its importing score.
+func snapshot(file: str, fallback: []u8) -> !bool uses /fs:ro {
+    assembled_len = 0
+    root_len = 0
+    var path: [4096]u8
+    var end = file.len
+    var library = false
+    while true {
+        while end > 0 && file[end - 1] != 47 { end -= 1 }
+        let dir = str.slice(file, 0, end)
+        let n = file_name(dir, "cicada.mod", path[..])
+        if n == 0 { return false }
+        let name = path[..n].as_str()
+        if fs.exists(name) {
+            let data = fs.mmap_ro(name)?
+            defer fs.munmap(data)
+            var m: manifest
+            if !parse_manifest(data, &mut m) { return false }
+            if !m.Library {
+                root_len = end
+                if m.Count == 0 { return append_source(fallback) }
+                return project_parts(dir, str.slice(file, end, file.len), data, &m)
+            }
+            library = true
+        }
+        if end == 0 || (end == 1 && file[0] == 47) { break }
+        end -= 1
+    }
+    return !library && append_source(fallback)
+}

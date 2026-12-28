@@ -1,0 +1,67 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    graphdsp
+    lib.core
+    lib.math
+)
+
+struct expression_state {
+    Member: schedule.Event,
+    Shared: schedule.Event,
+    Phase: f64,
+    Bend: f32,
+    Pressure: f32,
+    Timbre: f32,
+    Group: u16,
+}
+
+func resolve_controls(c: &mut expression_state) {
+    c.Bend = c.Member.Bend
+    c.Pressure = c.Member.Pressure
+    c.Timbre = c.Member.Timbre
+    if c.Shared.GroupExpression {
+        c.Bend = core.ClampF32(c.Bend + c.Shared.Bend, -9600.0, 9600.0)
+        c.Pressure = core.MaxF32(c.Pressure, c.Shared.Pressure)
+        let total: f32 = c.Timbre + c.Shared.Timbre
+        c.Timbre = core.ClampF32(total - (0.5 as f32), 0.0, 1.0)
+    }
+}
+
+func shared_controls(c: &mut expression_state, event: schedule.Event) {
+    c.Shared = event
+    resolve_controls(c)
+}
+
+func voice_controls(c: &mut expression_state, event: schedule.Event, onset: bool) {
+    if onset {
+        c.Phase = 0.0
+        c.Group = event.Group
+        c.Shared = schedule.Event.{}
+    }
+    if event.HasExpression {
+        c.Member = event
+    } else {
+        c.Member = schedule.Event.{ Timbre: 0.5 }
+    }
+    resolve_controls(c)
+}
+
+func graph_tuning(tuning: &mut graphdsp.PitchState, c: &mut expression_state, rate: f32, dst: []mut f32) {
+    var cents: [256]f64
+    let bend = c.Bend as f64
+    if c.Member.Vibrato == 0.0 || c.Member.Rate == 0.0 {
+        var ratio = 1.0
+        if bend != 0.0 { ratio = math.Exp2ChebyshevF64(bend / 1200.0) }
+        graphdsp.GraphPitch(tuning, cents[..0], ratio, dst)
+        return
+    }
+    let increment = (c.Member.Rate as f64) / (rate as f64)
+    for i in 0..dst.len {
+        cents[i] = bend + (c.Member.Vibrato as f64) * math.SinPiF64(2.0 * c.Phase)
+        c.Phase += increment
+        if c.Phase >= 1.0 { c.Phase -= 1.0 }
+    }
+    graphdsp.GraphPitch(tuning, cents[..dst.len], 1.0, dst)
+}

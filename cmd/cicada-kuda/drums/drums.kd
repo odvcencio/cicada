@@ -1,0 +1,363 @@
+// One configured Cicada kit. Each lane owns a noise stream and one previous
+// strike for the one-millisecond retrigger fade.
+pkg cicada.drums
+
+import (
+    lib.math
+    synthdsp
+)
+
+struct Lane {
+    note: u8,
+    disabled: bool,
+    recipe: u32,
+    model: Model,
+    trim: f64,
+    level: f64,
+    pan_l: f64,
+    pan_r: f64,
+    target: synthdsp.DrumControl,
+    alpha: f64,
+    params: synthdsp.DrumParams,
+    initial: synthdsp.DrumState,
+    current: synthdsp.DrumState,
+    old: synthdsp.DrumState,
+    age: usize,
+    old_age: usize,
+    remaining: usize,
+}
+
+var lanes: [11]Lane
+
+var hz: f64
+
+func filter(freq: f64, q: f64) -> synthdsp.DrumFilter {
+    var f = freq
+    if f > 0.45 * hz {
+        f = 0.45 * hz
+    }
+    let g = math.TanRadiansF64(3.141592653589793 * f / hz)
+    let k = 1.0 / q
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    return synthdsp.DrumFilter.{ A1: a1, A2: a2, A3: g * a2, K: k, Ic1: 0.0, Ic2: 0.0 }
+}
+
+func configure(
+    controls: &Controls,
+    i: usize,
+    seed: u32,
+    note: u8,
+    trim: f64,
+    decay: f64,
+    cutoff: f64,
+    resonance: f64,
+) {
+    var lane: Lane
+    lane.note = note
+    lane.recipe = i as u32
+    lane.trim = trim
+    let p = &controls.lanes[i]
+    let angle = (setting(p, PAN, 0.0) + 1.0) * 3.141592653589793 / 4.0
+    lane.pan_l = math.CosRadiansF64(angle)
+    lane.pan_r = math.SinRadiansF64(angle)
+    let level = setting(p, LEVEL, -6.0)
+    if level != -1000.0 {
+        lane.level = math.PowF64(10.0, level / 20.0)
+    }
+    lane.params.Tune = setting(p, TUNE, 1.0)
+    lane.params.Decay = setting(p, DECAY, decay)
+    var band = cutoff
+    if i == 0 {
+        lane.params.Tune = setting(p, TUNE, 55.0)
+        lane.params.Sweep = setting(p, SWEEP, 4.0)
+        lane.params.Click = setting(p, CLICK, 0.3)
+        lane.params.Drive = setting(p, DRIVE, 0.2)
+        let sweep = setting(p, SWEEP_TIME, 0.03)
+        lane.initial.SweepDecay = math.ExpF64(-1.0 / (sweep * hz))
+        lane.initial.AmpDecay = math.ExpF64(-1.0 / (lane.params.Decay * hz))
+        lane.initial.ClickDecay = math.ExpF64(-1.0 / (0.002 * hz))
+    } else if i == 1 {
+        lane.params.Mix = setting(p, MIX, 0.6)
+        lane.params.Snappy = setting(p, SNAPPY, 0.18)
+        band = cutoff * setting(p, TONE, 1.0)
+    } else if i == 2 || i == 3 {
+        lane.params.Metal = setting(p, METAL, 0.0) != 0.0
+        band = setting(p, TONE, cutoff)
+    } else if i == 4 {
+        lane.params.Spread = setting(p, SPREAD, 0.01)
+        band = setting(p, TONE, cutoff) * lane.params.Tune
+    } else if i == 5 {
+        band = cutoff * lane.params.Tune
+    } else if i >= 6 && i <= 8 {
+        lane.params.Sweep = setting(p, SWEEP, 0.4)
+    } else if i == 10 {
+        band = cutoff * setting(p, TONE, 1.0)
+    }
+    lane.initial.Amp = 1.0
+    lane.initial.Sweep = 1.0
+    lane.initial.Click = 1.0
+    lane.initial.AccentGain = 1.0
+    lane.initial.Active = true
+    lane.initial.Band = filter(band, resonance)
+    if i == 10 {
+        lane.initial.High = filter(9000.0 * setting(p, TONE, 1.0), 2.0)
+    } else {
+        lane.initial.High = filter(8000.0, 0.707)
+    }
+    lane.current.Noise = seed ^ (((i + 1) as u32) * 0x9e3779b9)
+    lanes[i] = lane
+}
+
+func ResetConfigured(rate: u32, seed: u32, controls: &Controls) -> bool {
+    if rate != 44100 && rate != 48000 && rate != 96000 {
+        hz = 0.0
+        return false
+    }
+    hz = rate as f64
+    // kernel/voice/drum defaults in synthdsp recipe order.
+    // Each row gives the recipe, seed, MIDI note, trim, decay, cutoff and Q.
+    configure(controls, 0, seed, 36, 1.6, 0.4, 1000, 1) // BD
+    configure(controls, 1, seed, 38, 1.7, 0.09, 1800, 1.2) // SD
+    configure(controls, 2, seed, 42, 4.9, 0.06, 7500, 2) // CH
+    configure(controls, 3, seed, 46, 4.9, 0.4, 7500, 2) // OH
+    configure(controls, 4, seed, 39, 5.7, 0.12, 1100, 1.2) // CP
+    configure(controls, 5, seed, 37, 1.5, 0.012, 1700, 1) // RS
+    configure(controls, 6, seed, 45, 1, 0.25, 2800, 1.2) // LT
+    configure(controls, 7, seed, 47, 1, 0.25, 2800, 1.2) // MT
+    configure(controls, 8, seed, 50, 1, 0.25, 2800, 1.2) // HT
+    configure(controls, 9, seed, 56, 1, 0.12, 2600, 3) // CB
+    configure(controls, 10, seed, 49, 1, 1.5, 3500, 1.5) // CY
+    return true
+}
+
+func ResetSeed(rate: u32, seed: u32) -> bool {
+    var defaults: Controls
+    return ResetConfigured(rate, seed, &defaults)
+}
+
+// Scores without a seed declaration use zero.
+func Reset(rate: u32) -> bool {
+    return ResetSeed(rate, 0)
+}
+
+func release(v: &mut Lane) {
+    if v.model.Binding.Kind == 2 {
+        choke(&mut v.model)
+        return
+    }
+    if v.current.Active {
+        v.current.Choke = (hz * 0.005) as u32
+    }
+}
+
+// At transport stop the engine releases every active lane before its tail.
+func ReleaseAll() {
+    if hz == 0.0 {
+        return
+    }
+    for i in 0..lanes.len {
+        release(&mut lanes[i])
+    }
+}
+
+// Explicit contact releases the active hit over five milliseconds.
+func NoteOff(note: u8) {
+    if hz == 0.0 {
+        return
+    }
+    for i in 0..lanes.len {
+        if lanes[i].note == note {
+            release(&mut lanes[i])
+        }
+    }
+}
+
+func strike(v: &mut Lane, velocity: u8, accent: bool) {
+    if v.current.Active {
+        v.old = v.current
+        v.old_age = v.age
+        v.remaining = (hz / 1000.0) as usize
+    }
+    let seed = v.current.Noise
+    v.age = 0
+    v.current = v.initial
+    v.current.Noise = seed
+    var strength = (velocity as f64) / 127.0
+    if accent {
+        strength = 1.0
+        v.current.AccentGain = 1.4142135623730951
+    }
+    v.current.Velocity = strength
+    v.current.NoiseVelocity = math.PowF64(strength, 1.5)
+}
+
+// Unknown notes are ignored. An accent plays at full velocity with 3 dB of gain.
+func HitAccent(note: u8, velocity: u8, accent: bool) {
+    if hz == 0.0 {
+        return
+    }
+    for i in 0..lanes.len {
+        if lanes[i].note == note && !lanes[i].disabled {
+            if lanes[i].model.Binding.Kind == 2 {
+                contact(i, velocity, accent)
+                return
+            }
+            // Built-in hats follow source lanes. Modeled hats instead
+            // choke each other across all bound articulations.
+            if i == 2 {
+                NoteOff(lanes[3].note)
+            }
+            if lanes[i].model.Binding.Kind != 3 {
+                strike(&mut lanes[i], velocity, accent)
+            }
+            return
+        }
+    }
+}
+
+func Hit(note: u8, velocity: u8) {
+    HitAccent(note, velocity, false)
+}
+
+// Mix in lane order at f64 precision. Static controls are set before
+// the first hit, so the per-sample automation slice stays empty.
+func SetMix(index: u32, pan: bool, value: f32) {
+    if (index as usize) >= lanes.len { return }
+    let lane = &mut lanes[index as usize]
+    if lane.alpha == 0.0 {
+        lane.target.Level = lane.level
+        lane.target.PanL = lane.pan_l
+        lane.target.PanR = lane.pan_r
+        lane.alpha = ((1.0 - math.ExpF64(-1.0 / (0.005 * hz))) as f32) as f64
+    }
+    if pan {
+        let angle = ((value as f64) + 1.0) * 3.141592653589793 / 4.0
+        lane.target.PanL = math.CosRadiansF64(angle)
+        lane.target.PanR = math.SinRadiansF64(angle)
+    } else if value == -1000.0 {
+        lane.target.Level = 0.0
+    } else {
+        lane.target.Level = math.PowF64(10.0, (value as f64) / 20.0)
+    }
+}
+
+// A silent lane must still advance its controls before the next hit.
+var mix_rows: [128]synthdsp.DrumControl
+
+func add(v: &mut Lane, l: []mut f64, r: []mut f64, external: []f64) {
+    if v.disabled { return }
+    var changes = 0usize
+    if v.alpha > 0.0 && l.len != 0 {
+        let current = synthdsp.DrumControl.{ Level: v.level, PanL: v.pan_l, PanR: v.pan_r }
+        changes = l.len
+        synthdsp.DrumControls(mix_rows[..changes], &current, &v.target, v.alpha, hz, false)
+        v.level = mix_rows[changes - 1].Level
+        v.pan_l = mix_rows[changes - 1].PanL
+        v.pan_r = mix_rows[changes - 1].PanR
+    }
+    if v.model.Binding.Kind == 3 {
+        if external.len == l.len {
+            synthdsp.DrumMix(l, r, external, external[..0], 0, 1.0, 1.0,
+                v.level, v.pan_l, v.pan_r, mix_rows[..changes])
+        }
+        return
+    }
+    if v.model.Binding.Kind == 2 {
+        if !v.model.Hit.Current.Active && v.model.Hit.FadeLeft == 0 { return }
+        var samples: [128]f64
+        var previous: [128]f64
+        render_model(&mut v.model, samples[..l.len], previous[..l.len])
+        synthdsp.DrumMix(l, r, samples[..l.len], previous[..0], 0, 1.0, 1.0,
+            v.level, v.pan_l, v.pan_r, mix_rows[..changes])
+        return
+    }
+    if !v.current.Active && v.remaining == 0 {
+        return
+    }
+    // DrumHit leaves a retired suffix untouched. Zeroed scratch also
+    // covers a previous hit that retires before its fade finishes.
+    var src: [128]f64
+    var old: [128]f64
+    var rows: [1]synthdsp.DrumControl
+    if v.current.Active {
+        let used = synthdsp.DrumHit(src[..l.len], v.recipe, hz, v.age, &mut v.current, &v.params, rows[..0])
+        v.age += used
+    }
+    var fade = v.remaining
+    if fade > l.len {
+        fade = l.len
+    }
+    if fade != 0 && v.old.Active {
+        let used = synthdsp.DrumHit(old[..fade], v.recipe, hz, v.old_age, &mut v.old, &v.params, rows[..0])
+        v.old_age += used
+    }
+    synthdsp.DrumMix(
+        l,
+        r,
+        src[..l.len],
+        old[..fade],
+        v.remaining,
+        hz / 1000.0,
+        v.trim,
+        v.level,
+        v.pan_l,
+        v.pan_r,
+        mix_rows[..changes],
+    )
+    v.remaining -= fade
+}
+
+// Graph lanes enter at the same point as modeled and built-in lanes. Keep
+// all three in source order and round only the final stereo frame.
+struct GraphSpan {
+    Samples: [128]f64,
+}
+
+func span(left: []mut f32, right: []mut f32, graphs: []GraphSpan) {
+    var l: [128]f64
+    var r: [128]f64
+    var absent: [1]f64
+    for i in 0..lanes.len {
+        if i < graphs.len && lanes[i].model.Binding.Kind == 3 {
+            add(&mut lanes[i], l[..left.len], r[..right.len], graphs[i].Samples[..left.len])
+        } else {
+            add(&mut lanes[i], l[..left.len], r[..right.len], absent[..0])
+        }
+    }
+    for i in 0..left.len {
+        left[i] = l[i] as f32
+        right[i] = r[i] as f32
+    }
+}
+
+func GraphBlock(left: []mut f32, right: []mut f32, graphs: []GraphSpan) {
+    if hz != 0.0 && left.len == right.len && left.len <= 128 && graphs.len == lanes.len {
+        span(left, right, graphs)
+    }
+}
+
+// Overwrite both spans. A mismatched pair or an unconfigured kit produces
+// silence without advancing any hit.
+@assert_fact(allocates == none)
+func Block(left: []mut f32, right: []mut f32) {
+    if hz == 0.0 || left.len != right.len {
+        for i in 0..left.len {
+            left[i] = 0.0
+        }
+        for i in 0..right.len {
+            right[i] = 0.0
+        }
+        return
+    }
+    var empty: [1]GraphSpan
+    var offset = 0usize
+    while offset < left.len {
+        var n = left.len - offset
+        if n > 128 {
+            n = 128
+        }
+        span(left[offset..(offset + n)], right[offset..(offset + n)], empty[..0])
+        offset += n
+    }
+}

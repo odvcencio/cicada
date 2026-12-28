@@ -1,0 +1,10 @@
+pkg enginetest
+
+func graph_renders() -> !bool uses /fs:ro {
+    if !fixture("examples/experimental-chords.cicada", 240000, 0xb25145fa41eab57bu64)? { return false }
+    if !fixture("examples/expressive-instruments.cicada", 624000, 0x943f3617bceec490u64)? { return false }
+    if !fixture("examples/fm-bell.cicada", 336000, 0x12b792d830dbcf81u64)? { return false }
+    if !fixture("examples/pluck.cicada", 336000, 0xa31f268c34c3d337u64)? { return false }
+    if !fixture("testdata/valid/poly-instrument.cicada", 232616, 0x38e255536f493aa5u64)? { return false }
+    return true
+}

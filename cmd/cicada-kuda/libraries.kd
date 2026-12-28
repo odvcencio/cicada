@@ -1,0 +1,225 @@
+// Link score libraries by syntax spans. Only names in declaration and
+// reference positions are qualified. Comments and literals remain intact.
+pkg cicada
+
+import (
+    kudac
+)
+
+struct use_span {
+    Start: usize,
+    End: usize,
+    Name: usize,
+    Stop: usize,
+}
+
+var references: [1024]use_span
+var ref_count: usize
+var imports: [32]use_span
+var import_count: usize
+
+func locate_imports(blob: []u8, root: u32) -> bool {
+    ref_count = 0
+    import_count = 0
+    var cursor = kudac.GtsBegin(root)
+    var importing = false
+    while kudac.GtsNext(blob, &mut cursor) {
+        if cursor.Closing { continue }
+        if cursor.Name == "import_decl" {
+            if import_count == imports.len { return false }
+            imports[import_count] = use_span.{ Start: cursor.Start, End: cursor.End }
+            importing = true
+        } else if importing && cursor.Name == "string" {
+            if cursor.End <= cursor.Start + 2 { return false }
+            imports[import_count].Name = cursor.Start + 1
+            imports[import_count].Stop = cursor.End - 1
+            import_count += 1
+            importing = false
+        } else if cursor.Name == "qualified_name" {
+            if ref_count == references.len { return false }
+            references[ref_count] = use_span.{ Start: cursor.Start, End: cursor.End }
+            ref_count += 1
+        }
+    }
+    return !cursor.Failed && !importing
+}
+
+func referenced(ns: str, local: str) -> bool {
+    for i in 0..ref_count {
+        let ref = references[i]
+        if ref.End - ref.Start == ns.len + local.len + 1 &&
+            assembled[ref.Start + ns.len] == 46 && assembled[ref.Start..ref.Start + ns.len].as_str() == ns &&
+            assembled[ref.Start + ns.len + 1..ref.End].as_str() == local { return true }
+    }
+    return false
+}
+
+// A kit may refer to private voices declared before it. Resolve just
+// the selected kits before emitting their voice definitions.
+var kit_targets: [256]use_span
+var target_count: usize
+
+func collect_targets(blob: []u8, root: u32, ns: str, data: []u8) -> bool {
+    target_count = 0
+    var cur = kudac.GtsBegin(root)
+    var header = false
+    var active = false
+    while kudac.GtsNext(blob, &mut cur) {
+        if cur.Name == "kit_decl" {
+            header = !cur.Closing
+            active = false
+        } else if !cur.Closing && header && cur.Name == "identifier" {
+            header = false
+            active = referenced(ns, data[cur.Start..cur.End].as_str())
+        } else if !cur.Closing && active && cur.Name == "kit_target" {
+            if target_count == kit_targets.len { return false }
+            kit_targets[target_count] = use_span.{ Start: cur.Start, End: cur.End }
+            target_count += 1
+        }
+    }
+    return !cur.Failed
+}
+
+func kit_target(data: []u8, local: str) -> bool {
+    for i in 0..target_count {
+        let span = kit_targets[i]
+        if data[span.Start..span.End].as_str() == local { return true }
+    }
+    return false
+}
+
+func link_library(blob: []u8, ns: str, data: []u8, external: bool) -> bool {
+    let root = kudac.GtsParse(blob, data)
+    if root == 0 || !collect_targets(blob, root, ns, data) { return false }
+    var cursor = kudac.GtsBegin(root)
+    var depth = 0usize
+    var start = 0usize
+    var end = 0usize
+    var keep = false
+    var named = false
+    var qualify = false
+    var allowed = false
+    var instrument_field = false
+    while kudac.GtsNext(blob, &mut cursor) {
+        if cursor.Name == "comment" { continue }
+        if cursor.Closing {
+            if depth == 0 { return false }
+            depth -= 1
+            if depth == 1 && keep {
+                if !append_source(data[start..end]) || !append_source(b"\n") { return false }
+                keep = false
+            }
+            continue
+        }
+        depth += 1
+        let tag = cursor.Name
+        if depth == 2 {
+            allowed = tag == "instrument_decl" || tag == "preset_decl" || tag == "fx_decl" ||
+                tag == "phrase_decl" || tag == "note_pattern" || tag == "drum_pattern" ||
+                tag == "acid_pattern" || tag == "kit_decl"
+            named = false
+            qualify = false
+            instrument_field = false
+            start = cursor.Start
+            end = cursor.End
+        } else if depth == 3 && !named && allowed {
+            let local = data[cursor.Start..cursor.End].as_str()
+            if local.starts_with("_") && referenced(ns, local) { return false }
+            keep = external || referenced(ns, local) || kit_target(data, local)
+            named = true
+            qualify = keep
+        } else if keep && tag == "kit_target" {
+            qualify = !data[cursor.Start..cursor.End].as_str().contains(".")
+        } else if keep && tag == "phrase_use" {
+            qualify = true
+        } else if keep && tag == "identifier" && data[cursor.Start..cursor.End].as_str() == "instrument" {
+            instrument_field = true
+        } else if keep && instrument_field && tag == "value" {
+            instrument_field = false
+            qualify = external && !data[cursor.Start..cursor.End].as_str().contains(".")
+        }
+        if qualify && (tag == "identifier" || tag == "qualified_name" || tag == "value") {
+            if !append_source(data[start..cursor.Start]) || !append_source(ns.bytes()) || !append_source(b".") { return false }
+            start = cursor.Start
+            qualify = false
+        }
+    }
+    return depth == 0 && !cursor.Failed
+}
+
+func link_vendor(blob: []u8, dir: str, ns: str, name: str, requested: str) -> !bool uses /fs:ro {
+    var path: [4096]u8
+    var base: [4096]u8
+    var n = file_name(dir, "lib/", base[..])
+    if n == 0 || n + name.len + 1 >= base.len { return false }
+    for j in 0..name.len { base[n + j] = name[j] }
+    n += name.len
+    base[n] = 47
+    let prefix = base[..n + 1].as_str()
+    let count = file_name(prefix, "cicada.mod", path[..])
+    if count == 0 { return false }
+    let data = fs.mmap_ro(path[..count].as_str())?
+    defer fs.munmap(data)
+    var m: manifest
+    if !parse_manifest(data, &mut m) || !m.Library || m.Count == 0 { return false }
+    var at = 0usize
+    var matched = requested.len == 0
+    var part: [4096]u8
+    for i in 0..m.Count {
+        let size = file_name(prefix, data[m.Starts[i]..m.Ends[i]].as_str(), part[..])
+        if size == 0 { return false }
+        if data[m.Starts[i]..m.Ends[i]].as_str() == requested { matched = true }
+        offsets[i] = at
+        sizes[i] = read_member(part[..size].as_str(), at)?
+        if sizes[i] == 0 { return false }
+        at += sizes[i]
+    }
+    if !matched || !verify_members(name, data, &m) { return false }
+    for i in 0..m.Count {
+        if !link_library(blob, ns, members[offsets[i]..offsets[i] + sizes[i]], true) { return false }
+    }
+    return true
+}
+
+func namespace(name: str) -> str {
+    var i = name.len
+    while i > 0 && name[i - 1] != 47 { i -= 1 }
+    return str.slice(name, i, name.len)
+}
+
+func link_score(file: str) -> bool uses /fs:ro {
+    let src = assembled[..assembled_len]
+    let requested = str.slice(file, root_len, file.len)
+    if !src.as_str().contains("import") { return !requested.starts_with("lib/") }
+    let blob = kudac.GrammarTables()
+    if !locate_imports(blob, kudac.GtsParse(blob, src)) { return false }
+    let dir = str.slice(file, 0, root_len)
+    if import_count > 0 && !(read_pins(dir) ?? false) { return false }
+    var found = !requested.starts_with("lib/")
+    for i in 0..import_count {
+        let item = imports[i]
+        let name = assembled[item.Name..item.Stop].as_str()
+        let ns = namespace(name)
+        if !safe_member(name) { return false }
+        for j in 0..i {
+            let prior = imports[j]
+            if ns == namespace(assembled[prior.Name..prior.Stop].as_str()) { return false }
+        }
+        if !append_source(b"\n") { return false }
+        if name.starts_with("std/") {
+            if !link_standard(blob, ns, name) { return false }
+        } else {
+            var member = ""
+            if !found && requested.len > name.len + 5 && str.slice(requested, 4, 4 + name.len) == name &&
+                requested[name.len + 4] == 47 {
+                found = true
+                member = str.slice(requested, name.len + 5, requested.len)
+            }
+            if !(link_vendor(blob, dir, ns, name, member) ?? false) { return false }
+        }
+    }
+    for i in 0..import_count {
+        for j in imports[i].Start..imports[i].End { assembled[j] = 32 }
+    }
+    return found
+}

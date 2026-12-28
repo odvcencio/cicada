@@ -1,0 +1,190 @@
+pkg guitartest
+
+import (
+    cicada.schedule
+    cicada.voices
+    kudac
+    lib.math
+)
+
+var left: [22000]f32
+
+var right: [22000]f32
+
+var saved: [22000]f32
+
+func compile(src: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, 48000)
+}
+
+func render(n: usize) -> bool {
+    voices.Block(left[..n], right[..n])
+    for i in 0..n {
+        if !math.IsFiniteF32(left[i]) || left[i] != right[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func peak(n: usize) -> f32 {
+    var m = 0.0f32
+    for i in 0..n {
+        m = math.max(m, math.abs(left[i]))
+    }
+    return m
+}
+
+func remember(n: usize) {
+    for i in 0..n {
+        saved[i] = left[i]
+    }
+}
+
+func same(n: usize) -> bool {
+    for i in 0..n {
+        if math.f32_bits(saved[i]) != math.f32_bits(left[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+// MIDI 57 is 220 Hz. After the pick transient a full period should
+// correlate more strongly than half a period, at every supported rate.
+func pitch(rate: u32) -> bool {
+    if !voices.Reset(36, rate) || !render(100) || peak(100) != 0.0 {
+        return false
+    }
+    voices.GuitarOn(57, 112, false)
+    let lag = ((rate + 110) / 220) as usize
+    let n = (rate / 10) as usize
+    if !render(n) || peak(n) < 0.01 {
+        return false
+    }
+    var a = 0.0
+    var b = 0.0
+    var energy = 0.0
+    for i in n / 2..n {
+        let x = left[i] as f64
+        a += x * (left[i - lag] as f64)
+        b += x * (left[i - lag / 2] as f64)
+        energy += x * x
+    }
+    if energy < 0.01 || a < 0.65 * energy || a - b < 0.5 * energy {
+        return false
+    }
+    voices.NoteOff(57)
+    for i in 0..5 {
+        if !render(n) {
+            return false
+        }
+    }
+    return peak(n) < 0.001
+}
+
+func slides(rate: u32) -> bool {
+    let n = 1073usize
+    if !voices.Reset(36, rate) {
+        return false
+    }
+    voices.GuitarOn(53, 117, false)
+    if !render(n) {
+        return false
+    }
+    voices.Save(0)
+    if !render(n) {
+        return false
+    }
+    remember(n)
+    // Sliding to a held pitch with a new velocity must not re-pluck.
+    voices.Load(0)
+    voices.GuitarOn(53, 8, true)
+    if !render(n) || !same(n) {
+        return false
+    }
+    voices.Load(0)
+    voices.GuitarOn(53, 8, false)
+    if !render(n) || same(n) {
+        return false
+    }
+    voices.NoteOff(53)
+    voices.Save(15)
+    voices.GuitarOn(74, 121, true)
+    if !render(n) {
+        return false
+    }
+    remember(n)
+    // A slide after release does excite the string. Resume the same
+    // voice across a split FIR block, with a second track in between.
+    voices.Load(0)
+    voices.GuitarChange(5, 1.0)
+    if !render(n) {
+        return false
+    }
+    voices.Load(15)
+    voices.GuitarOn(74, 121, false)
+    voices.Block(left[..31], right[..31])
+    voices.Block(left[31..n], right[31..n])
+    return same(n)
+}
+
+func controls() -> bool {
+    if !voices.Reset(36, 48000) {
+        return false
+    }
+    voices.NoteOn(42, 103)
+    if !render(1024) {
+        return false
+    }
+    voices.Save(7)
+    if !render(1024) {
+        return false
+    }
+    remember(1024)
+    let values: [6]f32 = [-3.0, 60.0, 0.2, 0.8, 0.1, 0.9]
+    for j in 0..values.len {
+        voices.Load(7)
+        voices.GuitarChange(j as u32, values[j])
+        if !render(1024) || same(1024) {
+            return false
+        }
+    }
+    voices.Load(7)
+    voices.GuitarChange(4, 0.0)
+    voices.GuitarChange(6, 0.5)
+    return render(1024) && same(1024)
+}
+
+func main() -> i32 {
+    if compile(b"track a guitar {} scene s { a = off } song { s }") {
+        return 1
+    }
+    if compile(b"track a guitar { experimental = on pickup = 0.48 } scene s { a = off } song { s }") {
+        return 2
+    }
+    if compile(b"track a guitar { experimental = on bend = 3Hz } scene s { a = off } song { s }") {
+        return 3
+    }
+    if compile(b"track a guitar { experimental = on } scene s { a = off a.vibrato = 120 } song { s }") {
+        return 4
+    }
+    if !compile(b"track a guitar { experimental = on } scene s { a = off a.vibrato = 12 } song { s }") {
+        return 5
+    }
+    let rates: [4]u32 = [44100, 48000, 96000, 192000]
+    for i in 0..rates.len {
+        if !pitch(rates[i]) {
+            return 6 + (i as i32)
+        }
+        if !slides(rates[i]) {
+            return 10 + (i as i32)
+        }
+    }
+    if !controls() {
+        return 14
+    }
+    return 0
+}

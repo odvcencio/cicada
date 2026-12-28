@@ -1,0 +1,348 @@
+pkg drumtest
+
+import cicada.drums
+
+// Isolate each default lane at velocity 100. Check frame 31 before the
+// track gain, then repeat with a boundary inside the first 128 frames.
+func lanes() -> i32 {
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    let frame31: [11]u32 = [
+        0x3eb77334,
+        0x3d70a163,
+        0xbd1a37e5,
+        0xbd1ba2c4,
+        0x3dc80c03,
+        0x3e91dfe9,
+        0x3e061461,
+        0x3e329291,
+        0x3e5ea61f,
+        0xbd3bceb0,
+        0x3cbb8460,
+    ]
+    var l: [257]f32
+    var r: [257]f32
+    var a: [257]f32
+    var b: [257]f32
+    for i in 0..notes.len {
+        if !drums.Reset(48000) {
+            return 1
+        }
+        drums.Hit(notes[i], 100)
+        drums.Block(l[..], r[..])
+        if math.f32_bits(l[31]) != frame31[i] || math.f32_bits(r[31]) != frame31[i] {
+            return 2 + (i as i32)
+        }
+        if !drums.ResetSeed(48000, 0) {
+            return 13
+        }
+        drums.Hit(notes[i], 100)
+        drums.Block(a[..17], b[..17])
+        drums.Block(a[17..], b[17..])
+        for j in 0..a.len {
+            if l[j] != a[j] || r[j] != b[j] {
+                return 14
+            }
+        }
+    }
+    return 0
+}
+
+// A closed hat silences the open hit after exactly five milliseconds.
+// A direct release has the same tail length without the new closed hit.
+func choke(rate: u32) -> i32 {
+    let end = (rate as usize) / 200
+    var l: [512]f32
+    var r: [512]f32
+    var a: [512]f32
+    var b: [512]f32
+    if !drums.Reset(rate) {
+        return 20
+    }
+    drums.Hit(46, 127)
+    drums.Block(l[..29], r[..29])
+    drums.Hit(42, 100)
+    drums.Block(l[..19], r[..19])
+    drums.Block(l[19..], r[19..])
+    if !drums.Reset(rate) {
+        return 21
+    }
+    drums.Hit(42, 100)
+    drums.Block(a[..], b[..])
+    if l[end - 1] == a[end - 1] {
+        return 22
+    }
+    for i in end..l.len {
+        if l[i] != a[i] || r[i] != b[i] {
+            return 23
+        }
+    }
+    drums.NoteOff(42)
+    drums.Block(l[..], r[..])
+    if l[end - 1] == 0.0 {
+        return 24
+    }
+    for i in end..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return 25
+        }
+    }
+    // The scheduler sends a simultaneous open hit before the closed hit.
+    if !drums.Reset(rate) {
+        return 26
+    }
+    drums.Hit(46, 127)
+    drums.Hit(42, 100)
+    drums.Block(l[..], r[..])
+    if l[end - 1] == a[end - 1] {
+        return 27
+    }
+    for i in end..l.len {
+        if l[i] != a[i] || r[i] != b[i] {
+            return 28
+        }
+    }
+    return 0
+}
+
+// A zero-strength retrigger leaves only the one-millisecond fade of
+// the previous hit. The two Block calls split this fade.
+func retrigger(rate: u32) -> i32 {
+    var l: [128]f32
+    var r: [128]f32
+    if !drums.ResetSeed(rate, 4242) {
+        return 30
+    }
+    drums.HitAccent(38, 1, true)
+    drums.Block(l[..], r[..])
+    let attack = l[0]
+    drums.Hit(38, 0)
+    drums.Block(l[..29], r[..29])
+    drums.Block(l[29..], r[29..])
+    let end = (rate as usize) / 1000
+    if l[end - 1] == 0.0 {
+        return 31
+    }
+    for i in end..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return 32
+        }
+    }
+    if !drums.ResetSeed(rate, 4242) {
+        return 33
+    }
+    drums.HitAccent(38, 127, true)
+    drums.Block(l[..1], r[..1])
+    if l[0] != attack {
+        return 34
+    }
+    if !drums.ResetSeed(rate, 4242) {
+        return 35
+    }
+    drums.Hit(38, 127)
+    drums.Block(l[..1], r[..1])
+    let gain = attack / l[0]
+    if !(gain > 1.41421 && gain < 1.41422) {
+        return 36
+    }
+    if !drums.Reset(rate) {
+        return 37
+    }
+    drums.HitAccent(38, 127, true)
+    drums.Block(l[..1], r[..1])
+    if l[0] == attack {
+        return 38
+    }
+    return 0
+}
+
+func silence() -> i32 {
+    var l: [257]f32
+    var r: [257]f32
+    if !drums.Reset(48000) {
+        return 40
+    }
+    drums.Hit(0, 127)
+    drums.Block(l[..], r[..])
+    if l[0] != 0.0 || r[0] != 0.0 {
+        return 41
+    }
+    drums.Hit(37, 100)
+    l[0] = 1.0
+    r[0] = 1.0
+    drums.Block(l[..1], r[..2])
+    if l[0] != 0.0 || r[0] != 0.0 {
+        return 42
+    }
+    // A rimshot retires after 12 decay periods of 12 ms.
+    drums.Block(l[..], r[..])
+    if math.f32_bits(l[31]) != 0x3e91dfe9 {
+        return 47
+    }
+    for i in 0..26 {
+        drums.Block(l[..], r[..])
+    }
+    if l[0] == 0.0 || l[256] != 0.0 {
+        return 43
+    }
+    drums.Block(l[..], r[..])
+    for i in 0..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return 44
+        }
+    }
+    drums.Hit(36, 127)
+    if drums.Reset(32000) {
+        return 45
+    }
+    drums.Block(l[..], r[..])
+    if l[0] != 0.0 || r[0] != 0.0 {
+        return 46
+    }
+    return 0
+}
+
+// Lane, unit and range errors must not occupy or overwrite the setting.
+func configured() -> i32 {
+    var kit: drums.Controls
+    if drums.SetControl(&mut kit, "xx_decay", "300ms") || drums.SetControl(&mut kit, "bd_tone", "55Hz") {
+        return 50
+    }
+    if drums.SetControl(&mut kit, "bd_tune", "49") || drums.SetControl(&mut kit, "bd_tune", "39Hz") {
+        return 51
+    }
+    if drums.SetControl(&mut kit, "bd_sweep_time", "81ms") || drums.SetControl(&mut kit, "mt_decay", "0.3") {
+        return 52
+    }
+    if drums.SetControl(&mut kit, "ch_metal", "1") || drums.SetControl(&mut kit, "cy_tune", "1.3") {
+        return 53
+    }
+    if drums.SetControl(&mut kit, "cp_tone", "500Hz") || drums.SetControl(&mut kit, "ht_level", "7dB") {
+        return 54
+    }
+    if !drums.SetControl(&mut kit, "bd_tune", "41.2Hz") || drums.SetControl(&mut kit, "bd_tune", "49Hz") {
+        return 55
+    }
+    if !drums.SetControl(&mut kit, "bd_sweep_time", "80ms") || !drums.SetControl(&mut kit, "bd_pan", "-1") {
+        return 56
+    }
+    if !drums.SetControl(&mut kit, "mt_decay", "0.3s") || !drums.SetControl(&mut kit, "ht_sweep", "40%") {
+        return 57
+    }
+    if !drums.SetControl(&mut kit, "ch_metal", "on") || !drums.SetControl(&mut kit, "ch_tone", "8kHz") {
+        return 58
+    }
+    if !drums.SetControl(&mut kit, "sd_level", "off") || !drums.SetControl(&mut kit, "cp_level", "-6.5dB") {
+        return 59
+    }
+    var l: [257]f32
+    var r: [257]f32
+    if !drums.ResetConfigured(48000, 2026, &kit) {
+        return 60
+    }
+    drums.Hit(38, 100)
+    drums.Block(l[..], r[..])
+    for i in 0..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return 61
+        }
+    }
+    drums.Hit(36, 100)
+    drums.Block(l[..], r[..])
+    if math.f32_bits(l[256]) != 0x3eb5c9e6 || r[256] != 0.0 {
+        return 62
+    }
+    if !drums.ResetConfigured(48000, 2026, &kit) {
+        return 63
+    }
+    drums.Hit(47, 100)
+    drums.Block(l[..], r[..])
+    if math.f32_bits(l[256]) != 0xbd8d8dd6 || l[256] != r[256] {
+        return 64
+    }
+    drums.Hit(36, 100)
+    drums.Hit(42, 100)
+    drums.ReleaseAll()
+    drums.Block(l[..], r[..])
+    if l[239] == 0.0 || r[239] == 0.0 {
+        return 65
+    }
+    for i in 240..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return 66
+        }
+    }
+    return 0
+}
+
+// Explicit default studio controls must render exactly like an omitted kit.
+// Any unsupported acoustic settings or duplicates must still fail.
+func legacy() -> i32 {
+    var c: drums.Controls
+    if drums.SetControl(&mut c, "kit", "studio") || drums.SetControl(&mut c, "kit", "\"rock\"") {
+        return 70
+    }
+    if drums.SetControl(&mut c, "kit", "\"leg\\x61cy!\"") || drums.SetControl(&mut c, "kit", "\"leg\\x6\"") {
+        return 71
+    }
+    if !drums.SetControl(&mut c, "kit", "legacy") || drums.SetControl(&mut c, "kit", "legacy") {
+        return 72
+    }
+    if drums.SetControl(&mut c, "room", "34.99%") || drums.SetControl(&mut c, "punch", "0.45dB") {
+        return 73
+    }
+    if !drums.SetControl(&mut c, "room", "35%") || drums.SetControl(&mut c, "room", "0.35") {
+        return 74
+    }
+    if !drums.SetControl(&mut c, "punch", "0.45") || !drums.SetControl(&mut c, "width", "70%") {
+        return 75
+    }
+    if !drums.SetControl(&mut c, "tone", "50%") || !drums.SetControl(&mut c, "tightness", "0.5") {
+        return 76
+    }
+    if !drums.SetControl(&mut c, "mt_decay", "300ms") || !drums.ResetConfigured(48000, 2026, &c) {
+        return 77
+    }
+    var left: [257]f32
+    var right: [257]f32
+    drums.Hit(47, 100)
+    drums.Block(left[..], right[..])
+    if math.f32_bits(left[256]) != 0xbd8d8dd6 || left[256] != right[256] {
+        return 78
+    }
+    var quoted: drums.Controls
+    if !drums.SetControl(&mut quoted, "kit", "\"legacy\"") {
+        return 79
+    }
+    var escaped: drums.Controls
+    if !drums.SetControl(&mut escaped, "kit", "\"\\154\\x65\\u0067\\U00000061cy\"") {
+        return 80
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let neutral = legacy()
+    if neutral != 0 {
+        return neutral
+    }
+    let settings = configured()
+    if settings != 0 {
+        return settings
+    }
+    let result = lanes()
+    if result != 0 {
+        return result
+    }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        let hats = choke(rates[i])
+        if hats != 0 {
+            return hats
+        }
+        let fade = retrigger(rates[i])
+        if fade != 0 {
+            return fade
+        }
+    }
+    return silence()
+}

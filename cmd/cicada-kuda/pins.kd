@@ -1,0 +1,209 @@
+// Match the project library format. Hash the manifest and source files in
+// lexical path order, then link the same bytes in declaration order.
+pkg cicada
+
+import (
+    libraries
+    std.crypto
+    std.text
+)
+
+var pins: [131072]u8
+var pin_count: usize
+var pin_name: [1024]use_span
+var pin_hex: [1024]usize
+var pin_kind: [1024]u8
+
+func word_end(line: []u8, start: usize) -> usize {
+    var i = start
+    while i < line.len && line[i] != 32 && line[i] != 9 { i += 1 }
+    return i
+}
+
+func word_start(line: []u8, start: usize) -> usize {
+    var i = start
+    while i < line.len && (line[i] == 32 || line[i] == 9) { i += 1 }
+    return i
+}
+
+func read_pins(dir: str) -> !bool uses /fs:ro {
+    pin_count = 0
+    var file: [4096]u8
+    let n = file_name(dir, "cicada.sum", file[..])
+    if n == 0 { return false }
+    let data = fs.mmap_ro(file[..n].as_str())?
+    defer fs.munmap(data)
+    if data.len > pins.len { return false }
+    for i in 0..data.len { pins[i] = data[i] }
+    var pos = 0usize
+    while pos < data.len {
+        let end = text.SplitNextEnd(data, pos, 10)
+        let start = pos
+        pos = end + 1
+        let line = data[start..end]
+        let first = word_start(line, 0)
+        if first == line.len || line[first] == 35 || line[first] == 13 { continue }
+        let stop = word_end(line, first)
+        let name = line[first..stop].as_str()
+        let mid = word_start(line, stop)
+        let last = word_end(line, mid)
+        let kind = line[mid..last].as_str()
+        let hex = word_start(line, last)
+        let digest = line[hex..].as_str().trim()
+        if !safe_member(name) || pin_count == pin_name.len || digest.len != 71 || !digest.starts_with("sha256:") { return false }
+        if kind != "std" && kind != "project" && kind != "user" { return false }
+        for j in 7usize..71usize {
+            let b = digest[j]
+            if !(b >= 48 && b <= 57) && !(b >= 97 && b <= 102) { return false }
+        }
+        for j in 0..pin_count {
+            if pins[pin_name[j].Start..pin_name[j].End].as_str() == name { return false }
+        }
+        pin_name[pin_count] = use_span.{ Start: start + first, End: start + stop }
+        pin_hex[pin_count] = start + hex + 7
+        pin_kind[pin_count] = kind[0]
+        pin_count += 1
+    }
+    return true
+}
+
+func hash_field(state: &mut crypto.Sha256State, data: []u8) {
+    var length: [8]u8
+    var size = data.len as u64
+    for i in 0usize..8usize {
+        length[7 - i] = size as u8
+        size = size >> 8
+    }
+    crypto.Sha256Update(state, length[..])
+    crypto.Sha256Update(state, data)
+}
+
+func earlier(a: str, b: str) -> bool {
+    var i = 0usize
+    while i < a.len && i < b.len {
+        if a[i] != b[i] { return a[i] < b[i] }
+        i += 1
+    }
+    return a.len < b.len
+}
+
+func finish_pin(name: str, state: &mut crypto.Sha256State) -> bool {
+    let digits = "0123456789abcdef"
+    var digest: crypto.Sha256Digest
+    var out: [64]u8
+    crypto.Sha256Final(state, &mut digest)
+    for i in 0usize..32usize {
+        let b = digest.bytes[i]
+        out[i * 2] = digits[(b >> 4) as usize]
+        out[i * 2 + 1] = digits[(b & 15) as usize]
+    }
+    for i in 0..pin_count {
+        let span = pin_name[i]
+        if name != pins[span.Start..span.End].as_str() { continue }
+        if pin_kind[i] == 117 || (pin_kind[i] == 115) != name.starts_with("std/") { return false }
+        let p = pin_hex[i]
+        let expected = pins[p..p + 64].as_str()
+        let actual = out[..].as_str()
+        return expected == actual || (pin_kind[i] == 115 && superseded(name, expected, actual))
+    }
+    return false
+}
+
+// Earlier pins are valid only for the exact successor shipped with Cicada.
+func superseded(name: str, expected: str, actual: str) -> bool {
+    if name == "std/drum-machines" && expected == "86c5317c6fca18853fc495e34acd8aabee6ae6ad91f7be3acf69829c3b3dad16" {
+        return actual == "0e87651e1cae4266ef2f3ed52e0899c3621bbf045e7e7fb26667e6c8656b1bda"
+    }
+    if name == "std/drums" && expected == "c7bafbb604ec8a3039ace6dd7bd6709b6e34174235b36cfabae86c7734e5ced0" {
+        return actual == "c7036edfbf6b022398a2936ee484a5cf3f5bfc38ef3216edf8decb4d1f36884f"
+    }
+    if name == "std/synth" && expected == "8207d64f5a94663dd9603238b9e482545e97d4970ad0758c8d1feddaaddbaab3" {
+        return actual == "3cf889cfa26f25cf50ab30ca208d7222f3bbb6a097defd3105256d91f5dccd4b"
+    }
+    if name == "std/fx" && expected == "06ec933ba9fe6f58b3f5f4c9ff2caae1b82449ee94a3347b893ce3f4ab883b22" {
+        return actual == "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd"
+    }
+    if name == "std/fx" && expected == "896e38206fd1d005708666e1ad0866b7182dddea5765ad91d7249ab1461a0ecd" {
+        return actual == "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd"
+    }
+    if name == "std/fx" && expected == "c39574cde5154fef3b2641aa062d6e8bf4dd02679688fc75fe88fdce9709fc93" {
+        return actual == "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd"
+    }
+    if name == "std/fx" && expected == "c45d7116f4d7a3c12aa8e1ec00060d2d47de173b77e1252203d04fbb323c44ed" {
+        return actual == "a47e7f8f5f5ed2b306e8768af2f3055f6766a6a54b3d9400453970997a6d6cfd"
+    }
+    if name == "std/presets" && expected == "ab12d7a5ac56f9164e4df9548a79b48bd0561c849d73bf26c2568ffdbd98dce6" {
+        return actual == "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba"
+    }
+    if name == "std/presets" && expected == "517b30d5760ec0318144abc2e24777f8a83e729b384e7f16b1c6d2daae2ef18c" {
+        return actual == "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba"
+    }
+    if name == "std/presets" && expected == "dbcaf8ac2712afda535f982e7047c77ef07b80b01a67c3a4c749c4d6ff9a2d81" {
+        return actual == "ef487ceab915624a5559c5d2c54454515be53c5dc790d0980e4d4a4221f45cba"
+    }
+    return false
+}
+
+var members: [1048576]u8
+var offsets: [128]usize
+var sizes: [128]usize
+
+func read_member(path: str, at: usize) -> !usize uses /fs:ro {
+    let data = fs.mmap_ro(path)?
+    defer fs.munmap(data)
+    if data.len > members.len - at { return 0 }
+    for i in 0..data.len { members[at + i] = data[i] }
+    return data.len
+}
+
+func verify_members(name: str, data: []u8, m: &manifest) -> bool {
+    var order: [128]usize
+    for i in 0..m.Count {
+        var j = i
+        let file = data[m.Starts[i]..m.Ends[i]].as_str()
+        while j > 0 {
+            let k = order[j - 1]
+            let prior = data[m.Starts[k]..m.Ends[k]].as_str()
+            if file == prior { return false }
+            if !earlier(file, prior) { break }
+            order[j] = k
+            j -= 1
+        }
+        order[j] = i
+    }
+    var state: crypto.Sha256State
+    crypto.Sha256Init(&mut state)
+    crypto.Sha256Update(&mut state, b"cicada.library/1\x00")
+    var pending = true
+    for j in 0..m.Count {
+        let i = order[j]
+        let file = data[m.Starts[i]..m.Ends[i]].as_str()
+        if pending && earlier("cicada.mod", file) {
+            hash_field(&mut state, b"cicada.mod")
+            hash_field(&mut state, data)
+            pending = false
+        }
+        hash_field(&mut state, file.bytes())
+        hash_field(&mut state, members[offsets[i]..offsets[i] + sizes[i]])
+    }
+    if pending {
+        hash_field(&mut state, b"cicada.mod")
+        hash_field(&mut state, data)
+    }
+    return finish_pin(name, &mut state)
+}
+
+func link_standard(blob: []u8, ns: str, name: str) -> bool {
+    var key: [4096]u8
+    let n = file_name(name, "/cicada.mod", key[..])
+    if n == 0 { return false }
+    let data = libraries.Asset(key[..n].as_str())
+    let src = libraries.Asset(name)
+    var m: manifest
+    if !parse_manifest(data, &mut m) || !m.Library || m.Count != 1 || src.len == 0 || src.len > members.len { return false }
+    for i in 0..src.len { members[i] = src[i] }
+    offsets[0] = 0
+    sizes[0] = src.len
+    if !verify_members(name, data, &m) { return false }
+    return link_library(blob, ns, src, false)
+}

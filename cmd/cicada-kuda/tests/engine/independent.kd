@@ -1,0 +1,121 @@
+// Analytic signals and exact score durations. Nothing in this file
+// depends on a recording or on the output of a previous renderer.
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    kudac
+)
+
+var excerpt: [1600068]u8
+
+func compile_probe(data: []u8, rate: u32) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, data)
+    return root != 0 && schedule.Compile(data, tables, root, rate)
+}
+
+// Read RIFF fields directly so a shared encoder/decoder error cannot pass.
+func little(src: []u8, at: usize, width: usize) -> usize {
+    var result = 0usize
+    var i = width
+    while i > 0 {
+        i -= 1
+        result = result * 256 + (src[at + i] as usize)
+    }
+    return result
+}
+
+func header(src: []u8, frames: usize, rate: usize, bits: usize, bars: usize, tail: usize) -> bool {
+    let block = 2 * (bits / 8)
+    let payload = frames * block
+    let end = 44 + payload
+    var code = 1usize
+    if bits == 32 { code = 3 }
+    return src.len == end + 24 && src[..4].as_str() == "RIFF" &&
+        little(src, 4, 4) == src.len - 8 && src[8..16].as_str() == "WAVEfmt " &&
+        little(src, 16, 4) == 16 && little(src, 20, 2) == code && little(src, 22, 2) == 2 &&
+        little(src, 24, 4) == rate && little(src, 28, 4) == rate * block &&
+        little(src, 32, 2) == block && little(src, 34, 2) == bits &&
+        src[36..40].as_str() == "data" && little(src, 40, 4) == payload &&
+        src[end..end + 4].as_str() == "cica" && little(src, end + 4, 4) == 16 &&
+        little(src, end + 8, 4) == 1 && little(src, end + 12, 4) == 120000 &&
+        little(src, end + 16, 4) == bars && little(src, end + 20, 4) == tail
+}
+
+// Exactly half a second of A4 contains 220 rising zero crossings.
+// Avoid both the note attack and the next bar. Count either edge phase
+// at a quantized endpoint, allowing one crossing for rounding.
+func tone(rate: usize) -> bool {
+    var crossings = 0usize
+    var previous = false
+    var high = 0usize
+    var low = 65535usize
+    for i in rate / 4..rate / 4 + rate / 2 {
+        let offset = 44 + 4 * i
+        let left = little(buffer[..], offset, 2)
+        if left != little(buffer[..], offset + 2, 2) { return false }
+        let positive = left < 32768
+        if positive && left > high { high = left }
+        if !positive && left < low { low = left }
+        if !previous && positive { crossings += 1 }
+        previous = positive
+    }
+    return crossings >= 219 && crossings <= 221 && high > 500 && high < 16000 && low > 49536 && low < 65036
+}
+
+func probe_rate(rate: usize) -> i32 {
+    let data = b"tempo 120\ninstrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } }\ntrack lead tone {}\npattern hold { a4 - - - - - - - - - - - - - - - }\nscene a { lead = hold }\nsong { a*2 }"
+    if !compile_probe(data, rate as u32) { return 1 }
+    // Two bars of 4/4 at 120 BPM give four seconds of score time.
+    let bar = 2 * rate
+    if schedule.Bars() != 2 || schedule.Frames() != bar * 2 || schedule.BarFrame(1) != bar { return 2 }
+    if schedule.At(0, 0).Frame != 0 || schedule.At(0, 0).Note != 69 || !schedule.At(0, 0).On { return 3 }
+    var options = engine.Defaults()
+    options.Rate = rate as u32
+    options.Tail = 97
+    for i in 0usize..3usize {
+        let bits = 16 + 8 * i
+        options.Bits = bits as u32
+        options.Dither = bits == 24
+        options.From = 0
+        let frames = 2 * bar + options.Tail
+        let size = 68 + (bits / 4) * frames
+        buffer[0] = 213
+        if engine.Render(buffer[..size - 1], &options) != 0 || buffer[0] != 213 { return 4 }
+        if engine.Render(buffer[..], &options) != size { return 5 }
+        if !header(buffer[..size], frames, rate, bits, 2, options.Tail) { return 6 }
+        if bits == 16 && !tone(rate) { return 7 }
+        // A seek must reconstruct oscillator, limiter and dither state.
+        options.From = 1
+        let n = engine.Render(excerpt[..], &options)
+        if !header(excerpt[..n], bar + options.Tail, rate, bits, 1, options.Tail) { return 8 }
+        let skip = bar * (bits / 4)
+        for j in 44usize..n - 24 {
+            if excerpt[j] != buffer[skip + j] { return 9 }
+        }
+    }
+    return 0
+}
+
+func independent() -> i32 {
+    var rates: [3]usize = [44100usize, 48000usize, 96000usize]
+    for i in 0..rates.len {
+        let result = probe_rate(rates[i])
+        if result != 0 { return 10 * (i as i32 + 1) + result }
+    }
+    // Render rests after a non-silent score to detect leaked voice state.
+    if !compile_probe(b"tempo 120 track t acid {} scene a { t = off } song { a }", 48000) { return 41 }
+    var opts = engine.Defaults()
+    opts.Dither = false
+    opts.Tail = 0
+    let len = engine.Render(buffer[..], &opts)
+    if !header(buffer[..len], 96000, 48000, 24, 1, 0) { return 42 }
+    for i in 44usize..len - 24 {
+        if buffer[i] != 0 { return 43 }
+    }
+    opts.Bits = 20
+    if engine.Render(buffer[..], &opts) != 0 { return 44 }
+    return 0
+}

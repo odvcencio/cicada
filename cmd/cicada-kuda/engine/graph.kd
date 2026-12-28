@@ -1,0 +1,452 @@
+// Graph slots persist by track and advance at event boundaries. Inactive
+// polyphonic slots sleep. Mono graphs keep processing between notes.
+pkg cicada.engine
+
+import (
+    cicada.acid
+    cicada.schedule
+    graphdsp
+    kudadsp
+    lib.math
+    lib.sci
+    synthdsp
+)
+
+struct node_state {
+    Phase: f32,
+    Position: f64,
+    Noise: u32,
+    Curve: synthdsp.CurveState,
+    Ladder: synthdsp.LadderState,
+    Envelope: graphdsp.AdsrState,
+    Filter: graphdsp.SvfState,
+    Comb: graphdsp.CombState,
+    Write: usize,
+}
+
+struct slot {
+    Tuning: graphdsp.PitchState,
+    Age: usize,
+    Waited: usize,
+    Remaining: usize,
+    Quiet: usize,
+    TailLeft: usize,
+    Fade: usize,
+    Down: usize,
+    Samples: usize,
+    NoteFrame: usize,
+    Control: expression_state,
+    History: [86]f64,
+    Velocity: f32,
+    Tail: f32,
+    Last: f32,
+    Previous: f32,
+    Peak: f32,
+    Note: u8,
+    Held: bool,
+}
+
+// Keep the graph program and temporary columns shared across voices.
+// A span ends at the next 256-sample denormal sweep.
+var program: [128]schedule.GraphNode
+var spec: schedule.GraphSpec
+var slots: [128]slot
+var states: [128][128]node_state
+var rings: [128][16384]f32
+struct signal {
+    Samples: [256]f32,
+}
+
+var columns: [128]signal
+var graph_sum: [256]f64
+var taps: [43]f64
+var serial: [16]usize
+var voice_count: usize
+var spread: bool
+var glide_alpha: f64
+var graph_rate: u32
+var stolen: [16][128]usize
+var pool_tail: [16]f32
+var pool_fade: [16]usize
+var fade_frames: usize
+var release_frames: usize
+var tail_frames: usize
+var quiet_frames: usize
+
+func clear_slot(id: usize, keep_noise: bool) {
+    slots[id] = slot.{}
+    slots[id].Control.Timbre = 0.5
+    for i in 0..spec.Count {
+        var seed = ((((i + 1) as u64) * 0x9e3779b9u64) as u32) ^ 0xa5a5a5a5u32
+        if keep_noise { seed = states[id][i].Noise }
+        states[id][i] = node_state.{ Noise: seed }
+    }
+    for i in 0..spec.Rings * 4096 { rings[id][i] = 0.0 }
+}
+
+func prepare_graph(track: usize, rate: u32, first: bool) -> bool {
+    spec = schedule.Graph(track)
+    if spec.Count == 0 { return false }
+    for i in 0..spec.Count { program[i] = schedule.Instruction(track, i) }
+    graph_rate = rate
+    spread = spec.Poly && !spec.Chords
+    voice_count = 1
+    if spec.Poly { voice_count = 4 }
+    if spread { voice_count = 8 }
+    var internal = rate as f64
+    if spec.Quality { internal *= 2.0 }
+    glide_alpha = 0.0
+    if spec.Glide > 0.0 { glide_alpha = 1.0 - math.ExpF64(-1.0 / (spec.Glide / 1000.0 * internal)) }
+    fade_frames = (rate as usize) / 500
+    release_frames = (rate as usize) * 30 / 1000
+    tail_frames = (rate as usize) * 5 / 1000
+    quiet_frames = spec.Rings * 4096
+    if spec.Quality {
+        if !sci.KaiserHalfbandF64(taps[..], 6.5) { return false }
+        quiet_frames /= 2
+    }
+    quiet_frames += 64
+    if first {
+        serial[track] = 0
+        pool_tail[track] = 0.0
+        pool_fade[track] = 0
+        for i in 0..128 { stolen[track][i] = 0 }
+        for i in 0..voice_count { clear_slot(track * 8 + i, false) }
+    }
+    return true
+}
+
+func quietness(id: usize) -> f64 {
+    var level = (slots[id].Remaining as f64) / (release_frames as f64)
+    if spec.Release || spread {
+        level = 0.0
+        for i in 4..spec.Count {
+            if program[i].Op == .Adsr { level = math.max(level, states[id][i].Envelope.Level) }
+            if program[i].Op == .Env { level = math.max(level, states[id][i].Curve.Level as f64) }
+        }
+    }
+    if spread { return level }
+    var tail = slots[id].Tail as f64
+    if tail < 0.0 { tail = -tail }
+    return (slots[id].Peak as f64) * level + tail * (slots[id].TailLeft as f64) / (tail_frames as f64)
+}
+
+func choose_slot(first: usize) -> usize {
+    var id = first
+    for i in first..first + voice_count {
+        if !slots[i].Held {
+            if slots[i].Remaining == 0 && slots[i].TailLeft == 0 { return i }
+            if slots[id].Held || quietness(i) < quietness(id) { id = i }
+        } else if slots[id].Held && slots[i].Age < slots[id].Age {
+            id = i
+        }
+    }
+    return id
+}
+
+func graph_event(track: usize, event: schedule.Event) {
+    graph_trigger(track, track * 8, event)
+}
+
+func graph_trigger(track: usize, first: usize, event: schedule.Event) {
+    var id = first
+    if event.Expression {
+        for i in first..first + voice_count {
+            if event.GroupExpression {
+                if event.Group != 0 && slots[i].Control.Group == event.Group {
+                    shared_controls(&mut slots[i].Control, event)
+                }
+            } else if slots[i].Held && (!spec.Poly || slots[i].Note == event.Note) {
+                voice_controls(&mut slots[i].Control, event, false)
+            }
+        }
+        return
+    }
+    if !event.On {
+        if spec.Poly {
+            if spread && stolen[track][event.Note] != 0 {
+                stolen[track][event.Note] -= 1
+                return
+            }
+            id = first + voice_count
+            for i in first..first + voice_count {
+                if slots[i].Held && slots[i].Note == event.Note && (id == first + voice_count || slots[i].Age < slots[id].Age) {
+                    id = i
+                }
+            }
+            if id == first + voice_count { return }
+            slots[id].Remaining = release_frames
+            if spread || spec.Release { slots[id].Remaining += (graph_rate as usize) * 30 + quiet_frames }
+        }
+        if event.HasExpression { voice_controls(&mut slots[id].Control, event, false) }
+        slots[id].Held = false
+        return
+    }
+    let cents = ((event.Note as f64) - 69.0) / 12.0
+    let target = math.Log2F64(440.0) + cents
+    let base = (440.0 * math.Exp2F64(cents)) as f32
+    if event.Slide {
+        for i in first..first + voice_count {
+            if slots[i].Held && (!slots[id].Held || slots[i].Age > slots[id].Age) { id = i }
+        }
+        if slots[id].Held {
+            voice_controls(&mut slots[id].Control, event, true)
+            slots[id].Note = event.Note
+            slots[id].Tuning.Target = target
+            slots[id].Tuning.Gliding = glide_alpha > 0.0 && slots[id].Tuning.Log != target
+            if !slots[id].Tuning.Gliding {
+                slots[id].Tuning.Log = target
+                slots[id].Tuning.Base = base
+            }
+            slots[id].Velocity = (event.Velocity as f32) / (127.0 as f32)
+            return
+        }
+    }
+    if spec.Poly {
+        id = choose_slot(first)
+        let tail = slots[id].Last
+        if spread {
+            if slots[id].Held { stolen[track][slots[id].Note] += 1 }
+            if slots[id].Held || slots[id].Remaining != 0 {
+                pool_tail[track] *= (pool_fade[track] as f32) / (fade_frames as f32)
+                pool_tail[track] += tail
+                pool_fade[track] = fade_frames
+            }
+        }
+        clear_slot(id, spread)
+        if !spread && tail != 0.0 {
+            slots[id].Tail = tail
+            slots[id].TailLeft = tail_frames
+        }
+    }
+    serial[track] += 1
+    slots[id].Age = serial[track]
+    slots[id].NoteFrame = 0
+    voice_controls(&mut slots[id].Control, event, true)
+    slots[id].Note = event.Note
+    slots[id].Held = true
+    slots[id].Tuning = graphdsp.PitchState.{ Log: target, Target: target, Base: base, Alpha: glide_alpha }
+    slots[id].Velocity = (event.Velocity as f32) / (127.0 as f32)
+    if spec.Quality {
+        slots[id].Previous = slots[id].Last
+        slots[id].Fade = fade_frames
+    }
+    var phase_seed = ((serial[track] as u64) * 0x9e3779b9u64) as u32
+    for i in 4..spec.Count {
+        states[id][i].Phase = 0.0
+        states[id][i].Position = 0.0
+        let op = program[i].Op
+        if spread && spec.Quality && (op == .Sine || op == .Saw || op == .Square || op == .Pulse) {
+            phase_seed = (((phase_seed as u64) * 1664525u64) + 1013904223u64) as u32
+            states[id][i].Position = (phase_seed as f64) / 4294967296.0
+        }
+        if program[i].Op == .Env { states[id][i].Curve.Level = 1.0 }
+        if program[i].Op == .Adsr { states[id][i].Envelope = graphdsp.AdsrState.{} }
+    }
+}
+
+func process_node(id: usize, i: usize, count: usize, rate: f32, s: &mut node_state, input: []signal, output: []mut signal) {
+    let n = program[i]
+    let op = n.Op
+    let dst = output[0].Samples[..count]
+    let a = input[n.Arg[0]].Samples[..count]
+    let b = input[n.Arg[1]].Samples[..count]
+    let c = input[n.Arg[2]].Samples[..count]
+    if op == .Literal {
+        for j in 0..count { dst[j] = n.Value }
+    } else if op == .Add {
+        graphdsp.Add(a, b, dst)
+    } else if op == .Subtract {
+        graphdsp.Subtract(a, b, dst)
+    } else if op == .Multiply {
+        kudadsp.Product(a, b, dst)
+    } else if op == .Divide || op == .Period {
+        graphdsp.Divide(a, b, dst, op == .Period)
+    } else if op == .Mix {
+        kudadsp.Blend(a, b, c, dst)
+    } else if op == .Clamp {
+        graphdsp.Clamp(a, b, c, dst)
+    } else if op == .Tanh {
+        synthdsp.Tanh(a, dst)
+    } else if op == .Exp2 {
+        synthdsp.PitchScale(a, dst)
+    } else if op == .Noise {
+        s.Noise = graphdsp.Noise(dst, s.Noise)
+    } else if op == .Env {
+        synthdsp.SweepEnvelope(a, b, dst, rate, false, &mut s.Curve)
+    } else if op == .Adsr {
+        graphdsp.QualityAdsr(a, b, c, input[n.Arg[3]].Samples[..count], input[n.Arg[4]].Samples[..count], dst, &mut s.Envelope, rate)
+    } else if op == .Svf {
+        graphdsp.QualitySvf(a, b, c, dst, &mut s.Filter, rate, graph_rate as f32)
+    } else if op == .Lowpass || op == .Highpass {
+        synthdsp.SweepPole(a, b, dst, rate, op == .Highpass, &mut s.Curve)
+    } else if op == .Ladder || op == .Diode {
+        synthdsp.LadderBlock(a, b, c, dst, rate, op == .Diode, &mut s.Ladder)
+    } else if op == .Comb || op == .Delay {
+        let ring = rings[id][n.Ring * 4096..(n.Ring + 1) * 4096]
+        if op == .Delay {
+            s.Write = graphdsp.Delay(a, b, dst, ring, s.Write, rate)
+        } else {
+            graphdsp.Comb(a, b, c, input[n.Arg[3]].Samples[..count], dst, ring, &mut s.Comb, rate)
+        }
+    } else if op == .Pm {
+        s.Phase = synthdsp.Sines(a, b, c, dst, rate, s.Phase)
+    } else if op == .Sine {
+        if spec.Quality {
+            s.Position = synthdsp.Sines64(a, dst, rate as f64, (graph_rate as f64) * 0.49, s.Position)
+        } else {
+            s.Phase = synthdsp.Sines(a, b[..0], c[..0], dst, rate, s.Phase)
+        }
+    } else if spec.Quality {
+        if op == .Pulse {
+            s.Position = acid.GraphWave(graph_rate, a, b, true, s.Position, dst)
+        } else {
+            s.Position = acid.GraphWave(graph_rate, a, b[..0], op == .Square, s.Position, dst)
+        }
+    } else {
+        s.Phase = kudadsp.Oscillator(a, dst, rate, s.Phase, op == .Square)
+    }
+}
+
+func graph_span(id: usize, frames: usize, frame: usize, v: &mut slot) {
+    var rate = graph_rate as f32
+    var count = frames
+    if spec.Quality {
+        rate *= 2.0
+        count *= 2
+    }
+    var gate: f32 = 0.0
+    if v.Held { gate = 1.0 }
+    graph_tuning(&mut v.Tuning, &mut v.Control, rate, columns[0].Samples[..count])
+    for i in 0..count {
+        columns[1].Samples[i] = gate
+        columns[2].Samples[i] = v.Velocity
+        columns[3].Samples[i] = rate
+    }
+    for i in 4..spec.Count {
+        let op = program[i].Op
+        if op == .Pressure || op == .Timbre || op == .Bend {
+            var value = v.Control.Pressure
+            if op == .Timbre { value = v.Control.Timbre }
+            if op == .Bend { value = v.Control.Bend }
+            for j in 0..count { columns[i].Samples[j] = value }
+        } else if op == .Lfo {
+            var sample = frame
+            if program[i].Arg[1] != 0 { sample = v.NoteFrame }
+            if spec.Quality { sample *= 2 }
+            graph_lfo(i, sample, rate as u32, columns[i].Samples[..count])
+        } else {
+            process_node(id, i, count, rate, &mut states[id][i], columns[..i], columns[i..])
+        }
+    }
+    v.NoteFrame += frames
+    v.Samples += count
+    if v.Samples == 256 {
+        v.Samples = 0
+        for i in 4..spec.Count {
+            states[id][i].Curve.Level = math.FlushSubnormalF32(states[id][i].Curve.Level)
+            if program[i].Op == .Ladder || program[i].Op == .Diode {
+                for j in 0..4 { states[id][i].Ladder.Filter[j] = math.FlushSubnormalF32(states[id][i].Ladder.Filter[j]) }
+            }
+        }
+    }
+    let src = columns[spec.Output].Samples[..count]
+    var down: [128]f32
+    if spec.Quality { v.Down = kudadsp.Decimate(taps[..], v.History[..], v.Down, src, down[..frames]) }
+    for i in 0..frames {
+        var y: f32 = src[i]
+        if spec.Quality {
+            y = down[i]
+            if v.Fade != 0 {
+                let t: f32 = (v.Fade as f32) / (fade_frames as f32)
+                let a: f32 = y * ((1.0 as f32) - t)
+                let b: f32 = v.Previous * t
+                y = a + b
+                v.Fade -= 1
+            }
+        }
+        if spec.Poly {
+            if y > v.Peak { v.Peak = y }
+            if -y > v.Peak { v.Peak = -y }
+            if !v.Held {
+                if spread && !spec.Envelope {
+                    v.Waited += 1
+                    if v.Waited >= fade_frames { y = 0.0 }
+                    else { y *= ((fade_frames - v.Waited) as f32) / (fade_frames as f32) }
+                }
+                if spec.Release || spread {
+                    var silent = y < 1.0e-7 && y > -1.0e-7
+                    if silent {
+                        var point = i
+                        if spec.Quality { point = i * 2 + 1 }
+                        for j in 4..spec.Count {
+                            if program[j].Op == .Adsr && columns[j].Samples[point] >= 1.0e-7 { silent = false }
+                            if program[j].Op == .Env {
+                                var level = states[id][j].Curve.Level
+                                if point + 1 < count { level = columns[j].Samples[point + 1] }
+                                if level >= 1.0e-7 { silent = false }
+                            }
+                        }
+                    }
+                    if silent { v.Quiet += 1 } else { v.Quiet = 0 }
+                    if spread && v.Quiet >= 64 {
+                        v.Remaining = 0
+                        v.Last = 0.0
+                        break
+                    }
+                    if v.Quiet >= quiet_frames { v.Remaining = 1 }
+                }
+                if !spread && v.Remaining <= release_frames { y *= (v.Remaining as f32) / (release_frames as f32) }
+                if v.Remaining != 0 { v.Remaining -= 1 }
+            }
+            if v.TailLeft > 0 {
+                let t: f32 = v.Tail * (v.TailLeft as f32)
+                y += t / (tail_frames as f32)
+                v.TailLeft -= 1
+            }
+        }
+        v.Last = y
+        graph_sum[i] += y as f64
+        if spread { graph_sum[i] = (graph_sum[i] as f32) as f64 }
+    }
+}
+
+func graph_block(track: usize, frame: usize, left: []mut f32, right: []mut f32) {
+    var at = 0usize
+    let voices = voice_count
+    while at < left.len {
+        var frames = left.len - at
+        for i in 0..voices {
+            let id = track * 8 + i
+            var remaining = 256 - slots[id].Samples
+            if spec.Quality { remaining /= 2 }
+            // A spread voice keeps its noise stream across notes. Stop
+            // at the first possible reset to avoid consuming extra values.
+            if spread && !slots[id].Held && slots[id].Remaining > 0 && slots[id].Quiet < 64 {
+                let limit = 64 - slots[id].Quiet
+                if limit < remaining { remaining = limit }
+            }
+            if remaining < frames { frames = remaining }
+            if slots[id].Remaining != 0 && slots[id].Remaining < frames { frames = slots[id].Remaining }
+        }
+        for i in 0..frames { graph_sum[i] = 0.0 }
+        for i in 0..voices {
+            let id = track * 8 + i
+            if spec.Poly && !slots[id].Held && slots[id].Remaining == 0 && slots[id].TailLeft == 0 {
+                slots[id].Last = 0.0
+                continue
+            }
+            graph_span(id, frames, frame + at, &mut slots[id])
+        }
+        for i in 0..frames {
+            if spread && pool_fade[track] > 0 {
+                let value: f32 = pool_tail[track] * (pool_fade[track] as f32)
+                graph_sum[i] += (value / (fade_frames as f32)) as f64
+                pool_fade[track] -= 1
+            }
+            left[at + i] = graph_sum[i] as f32
+            right[at + i] = left[at + i]
+        }
+        at += frames
+    }
+}

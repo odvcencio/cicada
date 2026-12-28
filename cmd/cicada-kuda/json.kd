@@ -1,0 +1,46 @@
+pkg cicada
+
+func wants_json() -> bool {
+    for i in 1..os.argc() {
+        if os.argv(i) == "--json" {
+            return true
+        }
+    }
+    return false
+}
+
+func schema() -> str {
+    if os.argc() >= 2 {
+        let op = os.argv(1)
+        if op == "check" {
+            return "cicada.kuda_check.v1"
+        }
+        if op == "parse" {
+            return "cicada.kuda_parse.v1"
+        }
+        if op == "inspect" {
+            return "cicada.kuda_inspect.v1"
+        }
+        if op == "render" {
+            return "cicada.kuda_render.v1"
+        }
+    }
+    return "cicada.kuda_cli.v1"
+}
+
+// Dynamic inputs (including user paths) never enter the JSON envelope.
+// All codes and messages are fixed diagnostics from the compiler or CLI.
+func failure(code: str, message: str, status: i32) -> i32 uses /io/stdout:wo, /io/stderr:wo {
+    if !wants_json() {
+        eprintln("cicada: {}", message)
+        return status
+    }
+    let format = schema()
+    print("{\"schema\":\"{}\",\"version\":1,", format)
+    if format == "cicada.kuda_check.v1" {
+        print("\"valid\":false,\"diagnostics\":[{\"message\":\"{}\"}],", message)
+    }
+    print("\"error\":{\"code\":\"{}\",\"message\":\"{}\"}", code, message)
+    println("}")
+    return status
+}

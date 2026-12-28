@@ -1,0 +1,118 @@
+// Hash the complete WAVs rendered from existing public examples. The
+// expected bytes come from cicada render at 48 kHz, PCM24, three-second
+// tail and default dither. This covers notes, stereo mix, latency and cica.
+pkg enginetest
+
+import (
+    cicada.audio
+    cicada.engine
+    cicada.schedule
+    kudac
+)
+
+var buffer: [7296068]u8
+
+func fixture(path: str, frames: usize, expected: u64) -> !bool uses /fs:ro {
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    let opts = engine.Defaults()
+    if root == 0 || !schedule.Compile(src, tables, root, opts.Rate) {
+        return false
+    }
+    let size = frames * 6 + 68
+    if engine.Render(buffer[..size - 1], &opts) != 0 {
+        return false
+    }
+    if engine.Render(buffer[..], &opts) != size {
+        return false
+    }
+    let w = audio.Parse(buffer[..size])
+    if w.Frames != frames || w.Rate != 48000 || w.Channels != 2 || w.Bits != 24 {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..size {
+        h = (h ^ (buffer[i] as u64)) * 1099511628211u64
+    }
+    return h == expected
+}
+
+func main() -> !i32 uses /fs:ro {
+    if !inserts() { return 16 }
+    if os.argc() == 1 { return independent() }
+    if os.argc() != 2 || os.argv(1) != "--compat" { return 2 }
+    return compatibility()?
+}
+
+// These hashes measure compatibility with the earlier renderer. They
+// cannot establish that the timing or signal path is correct.
+func compatibility() -> !i32 uses /fs:ro {
+    if !fixture("examples/keys/fm_bass.cicada", 570667, 0x02b4bbfeada95303u64)? {
+        return 1
+    }
+    if !fixture("examples/keys/poly_keys.cicada", 570667, 0x7d5d79fc20245233u64)? {
+        return 2
+    }
+    if !fixture("examples/acid-voice.cicada", 498462, 0x64abbf0e71ccae4au64)? {
+        return 9
+    }
+    if !fixture("examples/fx/bitcrush.cicada", 624000, 0x9b859f8e64cb77c6u64)? {
+        return 10
+    }
+    if !fixture(
+        "internal/styles/cards/techniques/mono-low-end/snippet.cicada",
+        329807,
+        0xe9499f33566b564du64,
+    )? {
+        return 11
+    }
+    if !fixture(
+        "internal/styles/cards/techniques/sampler-crunch/snippet.cicada",
+        400000,
+        0xd479323a3c869f3du64,
+    )? {
+        return 12
+    }
+    if !fixture("examples/feel/lane-swing.cicada", 272000, 0x01650353de33dfc5u64)? {
+        return 13
+    }
+    if !fixture(
+        "internal/styles/cards/techniques/nudge-layers/snippet.cicada",
+        329807,
+        0xe312cedb46ce7c3du64,
+    )? {
+        return 14
+    }
+    if !fixture("cmd/cicada/testdata/prove/strum60.cicada", 400000, 0xc735cec509157d8au64)? {
+        return 15
+    }
+    if !effect_renders()? { return 17 }
+    if !graph_renders()? { return 18 }
+    if !fixture("examples/first-song/main.cicada", 912000, 0x4599f9ecf897de56u64)? {
+        return 3
+    }
+    var o = engine.Defaults()
+    o.Bits = 32
+    if engine.Render(buffer[..], &o) != buffer.len {
+        return 4
+    }
+    if buffer[20] != 3 || buffer[34] != 32 {
+        return 5
+    }
+    o.Bits = 16
+    o.Tail = 0
+    o.Dither = false
+    if engine.Render(buffer[..], &o) != 3072068 {
+        return 6
+    }
+    if buffer[20] != 1 || buffer[34] != 16 {
+        return 7
+    }
+    o.Bits = 20
+    if engine.Render(buffer[..], &o) != 0 {
+        return 8
+    }
+    return 0
+}

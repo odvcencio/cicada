@@ -119,6 +119,8 @@ func main() -> !i32 uses /fs:ro {
     if !contacts(96000) {
         return 5
     }
+    if os.argc() == 1 { return 0 }
+    if os.argc() != 2 || os.argv(1) != "--compat" { return 2 }
     if !fixture("examples/modeled/conga.cicada", 2144072, 0x6547389a5b50d293u64)? {
         return 10
     }

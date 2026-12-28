@@ -1,0 +1,23 @@
+// One snapshot per sequenced track. Scratch buffers are overwritten on every block.
+pkg cicada.drums
+
+struct Snapshot {
+    lanes: [11]Lane,
+    hz: f64,
+}
+
+var saved: [16]Snapshot
+
+func Save(slot: usize) {
+    for i in 0..lanes.len {
+        saved[slot].lanes[i] = lanes[i]
+    }
+    saved[slot].hz = hz
+}
+
+func Load(slot: usize) {
+    for i in 0..lanes.len {
+        lanes[i] = saved[slot].lanes[i]
+    }
+    hz = saved[slot].hz
+}

@@ -1,0 +1,201 @@
+// An authored graph lane keeps a live voice and the previous strike
+// during its 1 ms fade. Other drum voices keep their own state in drums.
+pkg cicada.engine
+
+import (
+    cicada.drums
+    cicada.schedule
+    lib.sci
+)
+
+struct GraphLane {
+    Id: usize,
+    Accent: f64,
+    Previous: f64,
+    Fade: usize,
+    Choke: usize,
+    Bound: bool,
+    Active: bool,
+}
+
+var kit_graphs: [16][11]GraphLane
+
+var kit_count: [16]usize
+
+var kit_rows: [11]drums.GraphSpan
+
+func prepare_kit(track: usize, rate: u32) -> bool {
+    kit_count[track] = 0
+    serial[track] = 0
+    graph_rate = rate
+    var quality = false
+    for i in 0..11 {
+        let g = schedule.KitGraph(track, i)
+        kit_graphs[track][i] = GraphLane.{  }
+        if g.Count == 0 {
+            continue
+        }
+        let id = schedule.KitSlot(track, i)
+        if id + 1 >= slots.len {
+            return false
+        }
+        kit_graphs[track][i] = GraphLane.{ Bound: true, Id: id }
+        kit_count[track] += 1
+        spec = g
+        clear_slot(id, false)
+        clear_slot(id + 1, false)
+        if g.Quality {
+            quality = true
+        }
+    }
+    return !quality || sci.KaiserHalfbandF64(taps[..], 6.5)
+}
+
+func select_program(track: usize, lane: usize) {
+    spec = schedule.KitGraph(track, lane)
+    for j in 0..spec.Count {
+        program[j] = schedule.KitInstruction(track, lane, j)
+    }
+    spread = false
+    voice_count = 1
+    glide_alpha = 0.0
+    fade_frames = (graph_rate as usize) / 500
+}
+
+func release_lane(l: &mut GraphLane) {
+    if !l.Active {
+        return
+    }
+    slots[l.Id].Held = false
+    l.Choke = (graph_rate as usize) / 200
+}
+
+func kit_event(track: usize, event: schedule.Event) {
+    if !event.On {
+        drums.ReleaseAll()
+        if kit_count[track] != 0 {
+            for i in 0..11 {
+                release_lane(&mut kit_graphs[track][i])
+            }
+        }
+        return
+    }
+    drums.HitAccent(event.Note, event.Velocity, event.Accent)
+    if kit_count[track] == 0 {
+        return
+    }
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    if event.Note == notes[2] && schedule.KitChokesOpen(track) {
+        release_lane(&mut kit_graphs[track][3])
+    }
+    for i in 0..notes.len {
+        let lane = &mut kit_graphs[track][i]
+        if event.Note != notes[i] || !lane.Bound {
+            continue
+        }
+        select_program(track, i)
+        let id = lane.Id
+        if lane.Active {
+            slots[id + 1] = slots[id]
+            for j in 0..spec.Count {
+                states[id + 1][j] = states[id][j]
+            }
+            for j in 0..spec.Rings * 4096 {
+                rings[id + 1][j] = rings[id][j]
+            }
+            lane.Previous = lane.Accent
+            lane.Fade = (graph_rate as usize) / 1000
+        }
+        var hit = event
+        lane.Accent = 1.0
+        if hit.Accent {
+            hit.Velocity = 127
+            lane.Accent = 1.4142135623730951
+        }
+        graph_trigger(track, id, hit)
+        lane.Active = true
+        lane.Choke = 0
+        return
+    }
+}
+
+// A denormal sweep belongs to the voice that reached the boundary. The
+// fading predecessor and current strike can cross it on different frames.
+func lane_span(lane: &mut GraphLane, old: bool, frame: usize, dst: []mut f64) {
+    var id = lane.Id
+    var n = dst.len
+    if old {
+        id += 1
+        if n > lane.Fade {
+            n = lane.Fade
+        }
+    } else if lane.Choke != 0 && n > lane.Choke {
+        n = lane.Choke
+    }
+    var at = 0usize
+    while at < n {
+        var count = 256 - slots[id].Samples
+        if spec.Quality {
+            count /= 2
+        }
+        if count > n - at {
+            count = n - at
+        }
+        for j in 0..count {
+            graph_sum[j] = 0.0
+        }
+        graph_span(id, count, frame + at, &mut slots[id])
+        for j in 0..count {
+            if old {
+                dst[at + j] += graph_sum[j] * lane.Previous * (lane.Fade as f64) / ((graph_rate as f64) / 1000.0)
+                lane.Fade -= 1
+            } else {
+                var sample = graph_sum[j] * lane.Accent
+                if lane.Choke != 0 {
+                    sample *= (lane.Choke as f64) / ((graph_rate as f64) * 0.005)
+                    lane.Choke -= 1
+                    if lane.Choke == 0 {
+                        lane.Active = false
+                    }
+                }
+                dst[at + j] = sample
+            }
+        }
+        at += count
+    }
+}
+
+func kit_block(track: usize, frame: usize, left: []mut f32, right: []mut f32) {
+    if kit_count[track] == 0 {
+        drums.Block(left, right)
+        return
+    }
+    var at = 0usize
+    while at < left.len {
+        var n = left.len - at
+        if n > 128 {
+            n = 128
+        }
+        for i in 0..11 {
+            let lane = &mut kit_graphs[track][i]
+            if !lane.Bound {
+                continue
+            }
+            for j in 0..n {
+                kit_rows[i].Samples[j] = 0.0
+            }
+            if !lane.Active && lane.Fade == 0 {
+                continue
+            }
+            select_program(track, i)
+            if lane.Active {
+                lane_span(lane, false, frame + at, kit_rows[i].Samples[..n])
+            }
+            if lane.Fade != 0 {
+                lane_span(lane, true, frame + at, kit_rows[i].Samples[..n])
+            }
+        }
+        drums.GraphBlock(left[at..at + n], right[at..at + n], kit_rows[..])
+        at += n
+    }
+}

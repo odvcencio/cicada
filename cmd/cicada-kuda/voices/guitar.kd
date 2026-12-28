@@ -1,0 +1,182 @@
+// One physical string and a 4x oversampled amplifier. A slide changes
+// only the smoothed pitch target. A pluck starts new excitation while
+// preserving the control trajectory and deterministic noise stream.
+pkg cicada.voices
+
+import (
+    kudadsp
+    lib.math
+    lib.sci
+)
+
+// Bend (semitones), vibrato (cents), brightness, damping, pickup, drive.
+struct GuitarPatch {
+    Values: [6]f64,
+}
+
+func GuitarDefaults() -> GuitarPatch {
+    return GuitarPatch.{ Values: [0.0, 0.0, 0.7, 0.0, 0.22, 0.0] }
+}
+
+func GuitarRange(index: usize, value: f64) -> bool {
+    let v = value as f32
+    if index == 0 {
+        return v >= -12.0 && v <= 12.0
+    }
+    if index == 1 {
+        return v >= 0.0 && v <= 100.0
+    }
+    if index == 4 {
+        return v >= 0.05f32 && v <= 0.45f32
+    }
+    return index < 6 && v >= 0.0 && v <= 1.0
+}
+
+struct StringVoice {
+    Patch: GuitarPatch,
+    Pitch: f64,
+    Targets: kudadsp.GuitarParams,
+    State: kudadsp.GuitarState,
+    // 192 kHz maximum rate, with the model's 20 Hz delay headroom.
+    Delay: [9608]f64,
+    Size: usize,
+    Up1: [86]f64,
+    Up2: [86]f64,
+    Down1: [86]f64,
+    Down2: [86]f64,
+    Noise: u32,
+}
+
+var guitar: StringVoice
+
+var guitar_saved: [16]StringVoice
+
+var guitar_taps: [43]f64
+
+func targets() {
+    let p = &mut guitar.Targets
+    let v = &guitar.Patch
+    p.Target = math.ClampF64(guitar.Pitch * math.Exp2F64(v.Values[0] / 12.0), 40.0, 2000.0)
+    p.Vibrato = v.Values[1]
+    p.Brightness = v.Values[2]
+    p.Damping = v.Values[3]
+    p.Pickup = math.ClampF64(v.Values[4], 0.05, 0.45)
+    p.Drive = v.Values[5]
+}
+
+func ResetGuitar(rate: u32, patch: &GuitarPatch) -> bool {
+    if !begin_track(rate, 0) {
+        return false
+    }
+    for i in 0..patch.Values.len {
+        if !GuitarRange(i, patch.Values[i]) {
+            return false
+        }
+    }
+    if !sci.KaiserHalfbandF64(guitar_taps[..], 6.5) {
+        return false
+    }
+    let hz = rate as f64
+    guitar = StringVoice.{ Patch: *patch, Pitch: 110.0, Noise: 1, Size: ((rate / 20) as usize) + 8 }
+    guitar.Targets = kudadsp.GuitarParams.{
+        Rate: hz,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.008 * hz)),
+        Alpha: 1.0 - math.ExpF64(-34557.51918948773 / hz),
+        Released: true,
+    }
+    targets()
+    let p = &guitar.Targets
+    guitar.State = kudadsp.GuitarState.{
+        Hz: p.Target,
+        Vibrato: p.Vibrato,
+        Brightness: p.Brightness,
+        Damping: p.Damping,
+        Pickup: p.Pickup,
+        Drive: p.Drive,
+    }
+    instrument = 36
+    return true
+}
+
+func GuitarChange(id: u32, value: f32) {
+    let i = id as usize
+    if instrument == 36 && GuitarRange(i, value as f64) {
+        guitar.Patch.Values[i] = value as f64
+        targets()
+    }
+}
+
+func GuitarOn(note: u8, velocity: u8, slide: bool) {
+    if instrument != 36 || note > 127 || velocity > 127 {
+        return
+    }
+    guitar.Pitch = frequency(note as f64)
+    targets()
+    let p = &mut guitar.Targets
+    if slide && !p.Released {
+        return
+    }
+    p.Released = false
+    let s = &mut guitar.State
+    // Reset the filters and amplifier on each pluck. Keep the string
+    // write cursor, the five smoothed controls and the gain cache.
+    guitar.State = kudadsp.GuitarState.{
+        Hz: p.Target,
+        Pos: s.Pos,
+        Vibrato: s.Vibrato,
+        Brightness: s.Brightness,
+        Damping: s.Damping,
+        Pickup: s.Pickup,
+        Drive: s.Drive,
+        GainArg: s.GainArg,
+        Gain: s.Gain,
+    }
+    for i in 0..guitar.Up1.len {
+        guitar.Up1[i] = 0.0
+        guitar.Up2[i] = 0.0
+        guitar.Down1[i] = 0.0
+        guitar.Down2[i] = 0.0
+    }
+    for i in 0..guitar.Size {
+        guitar.Delay[i] = 0.0
+    }
+    let n = (p.Rate / p.Target) as usize
+    let gain = (velocity as f64) / 127.0
+    var pos = guitar.State.Pos as usize
+    var seed = guitar.Noise
+    for i in 0..n {
+        let x = (i as f64) / (n as f64)
+        var v = x / p.Pickup
+        if x > p.Pickup {
+            v = (1.0 - x) / (1.0 - p.Pickup)
+        }
+        seed = seed ^ (seed << 13)
+        seed = seed ^ (seed >> 17)
+        seed = seed ^ (seed << 5)
+        let noise = ((seed as i32) as f64) / 2147483648.0
+        guitar.Delay[pos] = gain * (0.65 * (2.0 * v - 1.0) + 0.06 * noise)
+        pos += 1
+        if pos == guitar.Size {
+            pos = 0
+        }
+    }
+    guitar.Noise = seed
+    guitar.State.Pos = pos as u32
+}
+
+func render_guitar(left: []mut f32, right: []mut f32) {
+    kudadsp.GuitarBlock(
+        &mut guitar.State,
+        &guitar.Targets,
+        guitar.Delay[..guitar.Size],
+        guitar_taps[..],
+        guitar.Up1[..],
+        guitar.Up2[..],
+        guitar.Down1[..],
+        guitar.Down2[..],
+        left,
+    )
+    for i in 0..left.len {
+        right[i] = left[i]
+    }
+}

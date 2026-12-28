@@ -1,0 +1,201 @@
+// CLI and Studio share the immutable score, compiled schedule and renderer.
+pkg cicada
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    kudac
+    lib.math
+    std.text
+)
+
+func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str {
+    if root == 0 {
+        return "invalid score syntax or parser limit reached"
+    }
+    if !schedule.Compile(data, blob, root, rate) {
+        return schedule.Error()
+    }
+    return ""
+}
+
+func score_duration(value: str) -> f64 {
+    if !value.ends_with("s") || value.len < 2 {
+        return -1.0
+    }
+    var end = value.len - 1
+    let ms = value.ends_with("ms")
+    if ms {
+        end -= 1
+    }
+    let n = text.ParseF64(value.bytes()[..end])
+    if !n.ok || n.consumed != end {
+        return -1.0
+    }
+    if ms {
+        return n.val / 1000.0
+    }
+    return n.val
+}
+
+func score_command(data: []u8, check: bool) -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw {
+    var opts = engine.Defaults()
+    var tail = 3.0
+    var bars = 0u32
+    var json = false
+    var i = 3usize
+    var output: str = ""
+    let argc = os.argc()
+    while i < argc {
+        let flag = os.argv(i)
+        i += 1
+        if flag == "--json" {
+            json = true
+        } else if !check && (flag == "--dither=false" || flag == "--dither=true") {
+            opts.Dither = flag == "--dither=true"
+        } else if !check && flag == "-o" && i < argc && output == "" {
+            output = os.argv(i)
+            i += 1
+        } else if !check && !flag.starts_with("-") && output == "" {
+            output = flag
+        } else if !check && (flag == "--from" || flag == "--bars") && i < argc {
+            let value = os.argv(i)
+            let n = text.ParseU64(value.bytes())
+            if !n.ok || n.consumed != value.len || n.val > 255744 {
+                return usage()
+            }
+            if flag == "--bars" {
+                bars = n.val as u32
+            } else {
+                if n.val == 0 {
+                    return usage()
+                }
+                opts.From = (n.val as u32) - 1
+            }
+            i += 1
+        } else if !check && flag == "--tail" && i < argc {
+            tail = score_duration(os.argv(i))
+            if !(tail >= 0.0 && tail <= 60.0) {
+                return usage()
+            }
+            i += 1
+        } else if i < argc && (flag == "--rate" || (!check && flag == "--bits")) {
+            let v = os.argv(i)
+            let n = text.ParseU64(v.bytes())
+            if !n.ok || n.consumed != v.len {
+                return usage()
+            }
+            if flag == "--rate" {
+                if n.val != 44100 && n.val != 48000 && n.val != 96000 {
+                    return usage()
+                }
+                opts.Rate = n.val as u32
+            } else {
+                if n.val != 16 && n.val != 24 && n.val != 32 {
+                    return usage()
+                }
+                opts.Bits = n.val as u32
+            }
+            i += 1
+        } else {
+            return usage()
+        }
+    }
+    if !check && !output.ends_with(".wav") {
+        return usage()
+    }
+    opts.Tail = math.CeilF64(tail * (opts.Rate as f64)) as usize
+    let blob = kudac.GrammarTables()
+    let root = kudac.GtsParse(blob, data)
+    let problem = compile_score(data, blob, root, opts.Rate)
+    if problem != "" {
+        return failure("score", problem, 1)
+    }
+    if check {
+        if json {
+            println(
+                "{\"schema\":\"cicada.kuda_check.v1\",\"version\":1,\"valid\":true,\"diagnostics\":[],\"tracks\":{},\"bars\":{},\"rate\":{},\"frames\":{}}",
+                schedule.Tracks(),
+                schedule.Bars(),
+                opts.Rate,
+                schedule.Frames(),
+            )
+        } else {
+            println(
+                "{} tracks, {} bars, {} frames at {} Hz",
+                schedule.Tracks(),
+                schedule.Bars(),
+                schedule.Frames(),
+                opts.Rate,
+            )
+        }
+        return 0
+    }
+    if opts.From >= schedule.Bars() || bars > schedule.Bars() - opts.From {
+        return failure("bar_range", "bar range must fit within the song", 1)
+    }
+    if bars != 0 && !schedule.EndAtBars(opts.From + bars) {
+        return failure("score", "could not schedule the selected bars", 1)
+    }
+    if fs.exists(output) {
+        return failure("output_exists", "choose a new output file", 1)
+    }
+    let size = engine.Layout(&opts)
+    if size == 0 {
+        return failure("wav_size", "output exceeds RIFF size limit", 1)
+    }
+    if size > result.len {
+        if engine.Stream(output, result[..], &opts) != size {
+            return failure("stream_failed", "could not stream complete WAV to disk", 1)
+        }
+    } else {
+        if engine.Render(result[..], &opts) != size {
+            return failure("render_failed", "score render failed", 1)
+        }
+        let written = fs.write_file(output, result[..size]) ?? 0usize
+        if written != size {
+            return failure("write_failed", "incomplete WAV write", 1)
+        }
+    }
+    let frames = schedule.Frames() - schedule.BarFrame(opts.From) + opts.Tail
+    if json {
+        println(
+            "{\"schema\":\"cicada.kuda_render.v1\",\"version\":1,\"tracks\":{},\"bars\":{},\"rate\":{},\"frames\":{},\"bits\":{},\"bytes\":{}}",
+            schedule.Tracks(),
+            schedule.Bars() - opts.From,
+            opts.Rate,
+            frames,
+            opts.Bits,
+            size,
+        )
+    } else {
+        println(
+            "{} bars, {} frames at {} Hz, {} bits",
+            schedule.Bars() - opts.From,
+            frames,
+            opts.Rate,
+            opts.Bits,
+        )
+    }
+    return 0
+}
+
+func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo {
+    let blob = kudac.GrammarTables()
+    let root = kudac.GtsParse(blob, data)
+    if root == 0 {
+        eprintln("cicada: invalid score syntax or parser limit reached in {}", path)
+        return 1
+    }
+    let opts = engine.Defaults()
+    var problem = compile_score(data, blob, root, opts.Rate)
+    var size = 0usize
+    if problem == "" {
+        size = engine.Render(result[..], &opts)
+        if size == 0 {
+            problem = "Render failed or exceeded the frame limit"
+        }
+    }
+    return studio.ScoreStudio(data, blob, root, basename(path), port, result[..size], problem)
+}

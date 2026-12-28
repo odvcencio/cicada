@@ -1,0 +1,61 @@
+pkg scoretest
+
+import kudac
+
+func main() -> i32 {
+    let tables = kudac.GrammarTables()
+    // A setting after a sequence of names starts with the same token
+    // as another item. The equals sign distinguishes the two.
+    let src = b"cicada 2\ntrack bass acid { chain = intro triplet chorus level = -8dB }\n"
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 {
+        return 1
+    }
+    var out: [512]u8
+    let n = kudac.GtsSExpr(tables, root, out[..])
+    let expected = "(source_file (integer) (track_decl (identifier) (identifier) (chain_decl (identifier) (identifier) (identifier)) (mix_setting (param_decl (identifier) (value (number))))))"
+    if out[0..n].as_str() != expected {
+        return 2
+    }
+    var walk = kudac.GtsBegin(root)
+    var tracks = 0usize
+    while kudac.GtsNext(tables, &mut walk) {
+        if !walk.Closing && walk.Name == "track_decl" {
+            if walk.End > src.len || walk.Start > walk.End {
+                return 3
+            }
+            if src[walk.Start..walk.End].as_str() != "track bass acid { chain = intro triplet chorus level = -8dB }" {
+                return 4
+            }
+            tracks += 1
+        }
+    }
+    if walk.Failed || tracks != 1 {
+        return 5
+    }
+    if kudac.GtsParse(tables, b"track bass acid {") != 0 {
+        return 6
+    }
+    if kudac.GtsParse(tables, b"tempo 120\n@") != 0 {
+        return 7
+    }
+    if kudac.GtsParse(tables, b"tempo 120\n") == 0 {
+        return 8
+    }
+    if kudac.GtsParse(tables[0..279], src) != 0 {
+        return 9
+    }
+    // A single named insert is ambiguous. Preserve the final named
+    // wrapper only on the accepting path, leaving earlier values alone.
+    let final = kudac.GtsParse(tables, b"bus music { insert = comp }\n")
+    let final_size = kudac.GtsSExpr(tables, final, out[..])
+    if out[0..final_size].as_str() != "(source_file (bus_decl (identifier) (mix_setting (param_decl (identifier) (value (insert_chain (identifier)))))))" {
+        return 10
+    }
+    let earlier = kudac.GtsParse(tables, b"bus music { insert = comp }\ntempo 120\n")
+    let early_size = kudac.GtsSExpr(tables, earlier, out[..])
+    if out[0..early_size].as_str() != "(source_file (bus_decl (identifier) (mix_setting (param_decl (identifier) (value (identifier))))) (tempo_decl (number)))" {
+        return 11
+    }
+    return 0
+}

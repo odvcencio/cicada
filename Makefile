@@ -141,6 +141,145 @@ build-plugin-worker:
 build-clap-freeze: build-plugin-worker
 	go build -o build/cicada-clap-freeze ./cmd/cicada-clap-freeze
 
+# Standalone Kuda + Shimu build. Reuse the checked-in score grammar.
+# The converter and the app are both compiled by the same Kuda compiler.
+KUDA_ROOT ?= ../kuda
+KUDA ?= $(or $(wildcard $(KUDA_ROOT)/dist/kuda-0.12.0),kuda)
+.PHONY: build-kuda test-kuda kuda-grammar
+kuda-grammar:
+	mkdir -p build/kuda-parser
+	"$(KUDA)" build --target=bin -o build/kuda-grammar "$(KUDA_ROOT)/cmd/kuda-grammar"
+	./build/kuda-grammar --self-test
+	./build/kuda-grammar --embed notation/cicada.bin > build/kuda-parser/grammar.tmp
+	mv build/kuda-parser/grammar.tmp build/kuda-parser/grammar.kd
+	ln -sfn "$(abspath $(KUDA_ROOT))/kudac/gtsv3.kd" build/kuda-parser/gtsv3.kd
+	ln -sfn "$(abspath $(KUDA_ROOT))/kudac/sexpr.kd" build/kuda-parser/sexpr.kd
+
+# Keep the canonical Kuda kernels as the only source of DSP code. Select
+# entry points from each file and resolve their transitive dependencies.
+PACK = ./build/kuda-pack build/kuda.gtsv3raw
+KERNELS = kernel/internal/kudadsp
+define pack_module
+	$(PACK) "$(1)" --map std lib --local-tables $(3) > "$(2).tmp"
+	mv "$(2).tmp" "$(2)"
+endef
+
+.PHONY: kuda-dsp
+kuda-dsp: kuda-grammar
+	"$(KUDA)" build --target=bin -o build/kuda-pack "$(KUDA_ROOT)/cmd/kuda-pack"
+	./build/kuda-grammar "$(KUDA_ROOT)/grammar/kuda.bin" > build/kuda.gtsv3raw.tmp
+	mv build/kuda.gtsv3raw.tmp build/kuda.gtsv3raw
+	./build/kuda-pack build/kuda.gtsv3raw --self-test
+	mkdir -p build/kuda-libraries
+	./build/kuda-pack --embed libraries \
+		std/keys/cicada.mod project/std/keys/cicada.mod \
+		std/keys project/std/keys/keys.cicada \
+		std/synth/cicada.mod project/std/synth/cicada.mod \
+		std/synth project/std/synth/synth.cicada \
+		std/transitions/cicada.mod project/std/transitions/cicada.mod \
+		std/transitions project/std/transitions/transitions.cicada \
+		std/drums/cicada.mod project/std/drums/cicada.mod \
+		std/drums project/std/drums/drums.cicada \
+		std/fx/cicada.mod project/std/fx/cicada.mod \
+		std/fx project/std/fx/fx.cicada \
+		std/dynamics/cicada.mod project/std/dynamics/cicada.mod \
+		std/dynamics project/std/dynamics/dynamics.cicada \
+		std/presets/cicada.mod project/std/presets/cicada.mod \
+		std/presets project/std/presets/presets.cicada \
+		std/palette/cicada.mod project/std/palette/cicada.mod \
+		std/palette project/std/palette/palette.cicada \
+		std/drum-machines/cicada.mod project/std/drum-machines/cicada.mod \
+		std/drum-machines project/std/drum-machines/machines.cicada \
+		std/afterglow/cicada.mod project/std/afterglow/cicada.mod \
+		std/afterglow project/std/afterglow/afterglow.cicada \
+		std/racks/cicada.mod project/std/racks/cicada.mod \
+		std/racks project/std/racks/racks.cicada \
+		std/dx/cicada.mod project/std/dx/cicada.mod \
+		std/dx project/std/dx/dx.cicada > build/kuda-libraries/scores.tmp
+	mv build/kuda-libraries/scores.tmp build/kuda-libraries/scores.kd
+	mkdir -p build/kuda-lib/math build/kuda-lib/core build/kuda-lib/media build/kuda-lib/sci build/kuda-lib/text
+	mkdir -p build/kuda-dsp/graphdsp build/kuda-dsp/kudadsp build/kuda-dsp/effectsdsp build/kuda-dsp/proeffectsdsp build/kuda-dsp/sendfxdsp
+	mkdir -p build/kuda-dsp/wavesdsp build/kuda-dsp/grainsdsp build/kuda-dsp/pianodsp build/kuda-dsp/voicesdsp build/kuda-dsp/synthdsp build/kuda-dsp/pcmdsp build/kuda-dsp/mixingdsp
+	$(call pack_module,$(KUDA_ROOT)/stdlib/math.kd,build/kuda-lib/math/math.kd)
+	$(call pack_module,$(KUDA_ROOT)/stdlib/core.kd,build/kuda-lib/core/core.kd)
+	$(call pack_module,$(KUDA_ROOT)/stdlib/media.kd,build/kuda-lib/media/media.kd,DitherSeed NextTPDF SkipTPDF QuantizePCM16 QuantizePCM24)
+	mkdir -p build/kuda-dsp/tapedsp build/kuda-dsp/modeleddsp
+	$(call pack_module,$(KERNELS)/tape.kd,build/kuda-dsp/tapedsp/tape.kd,TapeInterleaved)
+	$(call pack_module,$(KERNELS)/modeled.kd,build/kuda-dsp/modeleddsp/modeled.kd,ModeledBlock)
+	mkdir -p build/kuda-dsp/studiofxdsp
+	$(call pack_module,$(KERNELS)/studiofx.kd,build/kuda-dsp/studiofxdsp/studiofx.kd,StudioReverbBlock)
+	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
+	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
+	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
+	$(call pack_module,$(KERNELS)/voices.kd,build/kuda-dsp/voicesdsp/voices.kd,FmTrigger FmNoteOff FmPedalUp FmBlock PolyTrigger PolyNoteOff PolyPedalUp PolyBlock EpTrigger EpNoteOff EpBlock ClavTrigger ClavNoteOff ClavBlock OrganTrigger OrganNoteOff OrganBlock StringToneBlock StringEnsembleBuffers SamplePcm SampleHold SampleTail SampleAdd SampleLayers SampleWindow SampleSinc SampleStride)
+	$(call pack_module,$(KERNELS)/synth.kd,build/kuda-dsp/synthdsp/synth.kd,DrumControls DrumHit DrumMix Sines Sines64 SweepEnvelope SweepPole LadderBlock Tanh PitchScale)
+	$(call pack_module,$(KERNELS)/mixing.kd,build/kuda-dsp/mixingdsp/mixing.kd,Accumulate MixTrack TrimInput Limit Stereo SendPair PostFader BusFader MixTapped ReturnSend ReturnInputs)
+	$(call pack_module,$(KERNELS)/effects.kd,build/kuda-dsp/effectsdsp/effects.kd,Width Compress StudioCompress Deess AmpInput AmpSaturate Transient)
+	$(call pack_module,$(KERNELS)/sendfx.kd,build/kuda-dsp/sendfxdsp/sendfx.kd,DelayInterleaved ReverbBlock)
+	$(call pack_module,$(KERNELS)/proeffects.kd,build/kuda-dsp/proeffectsdsp/proeffects.kd,GuardedWidth Gate Clip Clip2xInterleaved StereoEq MidSide StudioLimiterBank DynamicEq Multiband Phaser StudioEq StudioPhaser)
+	$(call pack_module,$(KUDA_ROOT)/stdlib/sci.kd,build/kuda-lib/sci/sci.kd,IFFTWithStageRoots KaiserHalfbandF64 LerpF64 BiquadStepF64 BilerpF64)
+	$(call pack_module,$(KUDA_ROOT)/stdlib/text.kd,build/kuda-lib/text/text.kd,ParseF64Prefix ParseF64Scaled ParseU64 ParseF32Prefix)
+	$(call pack_module,$(KERNELS)/graph.kd,build/kuda-dsp/graphdsp/graph.kd,AcidWave Add Subtract Divide Clamp Noise QualityAdsr QualitySvf Delay Comb WavePoints TableWave TableCurve GraphPitch Lfo ChorusInterleaved)
+	$(call pack_module,$(KERNELS)/dsp.kd,build/kuda-dsp/kudadsp/dsp.kd,Upsample64 Decimate64 AcidFilter AcidOutput Saturate Crush DriveShape DriveTone DriveRamp UpsamplePre Decimate StudioDrive Product Oscillator Blend RingPair Resonator GuitarBlock CabinetBlock)
+	$(call pack_module,$(KERNELS)/pcm.kd,build/kuda-dsp/pcmdsp/pcm.kd)
+
+build-kuda: kuda-dsp
+	"$(KUDA)" build --target=bin -o build/cicada-kuda cmd/cicada-kuda
+
+# Whole-file hashes measure compatibility with the previous renderer.
+# Keep them separate from the notation, signal and file format tests.
+.PHONY: test-kuda-compat
+test-kuda-compat: build-kuda
+	"$(KUDA)" run cmd/cicada-kuda/tests/engine -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/drums_kit -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_extra -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_modal -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture -- --compat
+
+test-kuda: build-kuda
+	"$(KUDA)" lint --strict cmd/cicada-kuda
+	"$(KUDA)" run cmd/cicada-kuda/tests/wav
+	"$(KUDA)" run cmd/cicada-kuda/tests/clip
+	"$(KUDA)" run cmd/cicada-kuda/tests/server
+	"$(KUDA)" run cmd/cicada-kuda/tests/score
+	"$(KUDA)" run cmd/cicada-kuda/tests/schedule
+	"$(KUDA)" run cmd/cicada-kuda/tests/drums
+	"$(KUDA)" run cmd/cicada-kuda/tests/drums_kit
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_extra
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_modal
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_patch
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_guitar
+	"$(KUDA)" run cmd/cicada-kuda/tests/acid
+	"$(KUDA)" run cmd/cicada-kuda/tests/strip
+	"$(KUDA)" run cmd/cicada-kuda/tests/engine
+	./build/cicada-kuda check examples/first-song/main.cicada --json
+	./build/cicada-kuda check examples/std-synth/main.cicada --json
+	./build/cicada-kuda check examples/libraries/lib/demo/tone/tone.cicada --json
+	@set -eu; tmp=$$(mktemp -d); \
+	trap 'rm -f "$$tmp/entry.wav" "$$tmp/part.wav" "$$tmp/cicada.sum" "$$tmp/cicada.mod" "$$tmp/main.cicada"; rmdir "$$tmp"' EXIT; \
+	./build/cicada-kuda render examples/multifile/main.cicada -o "$$tmp/entry.wav"; \
+	./build/cicada-kuda render examples/multifile/parts/voices.cicada -o "$$tmp/part.wav"; \
+	cmp "$$tmp/entry.wav" "$$tmp/part.wav"; \
+	cp examples/std-synth/main.cicada examples/std-synth/cicada.mod "$$tmp/"; \
+	if ./build/cicada-kuda check "$$tmp/main.cicada" --json; then exit 1; fi; \
+	cp examples/std-synth/cicada.sum "$$tmp/cicada.sum"; \
+	./build/cicada-kuda check "$$tmp/main.cicada" --json; \
+	sed 's/sha256:./sha256:f/' examples/std-synth/cicada.sum > "$$tmp/cicada.sum"; \
+	if ./build/cicada-kuda check "$$tmp/main.cicada" --json; then exit 1; fi
+	@set -eu; code=0; \
+	message=$$(./build/cicada-kuda render examples/first-song/main.cicada --bits 20 --json) || code=$$?; \
+	test "$$code" = 2; \
+	test "$$message" = '{"schema":"cicada.kuda_render.v1","version":1,"error":{"code":"usage","message":"invalid command or arguments"}}'
+	./build/cicada-kuda parse examples/first-song/main.cicada > /dev/null
+	./build/cicada-kuda parse language/testdata/section-chain.cicada > /dev/null
+	./build/cicada-kuda inspect circuit-kit.wav
+	@set -eu; tmp=$$(mktemp -d); \
+	trap 'rm -f "$$tmp/clip.wav"; rmdir "$$tmp"' EXIT; \
+	./build/cicada-kuda render circuit-kit.wav "$$tmp/clip.wav" --start 12000 --end 300000 --reverse; \
+	./build/cicada-kuda inspect "$$tmp/clip.wav" | grep -F '"frames":288000'
+
 build-core:
 	mkdir -p build
 	GOFLAGS=-buildvcs=false go build -o build/cicada ./cmd/cicada

@@ -5,3 +5,4 @@ go.work.sum
 /llms-full.txt
 .cicada/
 /.eusocia/
+/cmd/cicada-kuda/.kuda/

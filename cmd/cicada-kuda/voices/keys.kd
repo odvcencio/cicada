@@ -315,6 +315,10 @@ func ResetCount(kind: u32, rate: u32, count: usize) -> bool {
         let patch = FmDefaults(kind)
         return ResetFm(rate, count, &patch)
     }
+    if kind == 36 && count == 0 {
+        let preset = GuitarDefaults()
+        return ResetGuitar(rate, &preset)
+    }
     if (kind == 34 || kind == 35) && count == 0 {
         let preset = TextureDefaults(kind)
         return ResetTexture(rate, &preset)
@@ -382,6 +386,8 @@ func NoteOff(note: u8) {
         release_grand(note)
     } else if instrument == 27 {
         release_bars()
+    } else if instrument == 36 {
+        guitar.Targets.Released = true
     } else if instrument == 34 || instrument == 35 {
         texture_off(note)
     } else if is_poly(instrument) {
@@ -391,6 +397,10 @@ func NoteOff(note: u8) {
 
 @assert_fact(allocates == none)
 func NoteOn(note: u8, velocity: u8) {
+    if instrument == 36 {
+        GuitarOn(note, velocity, false)
+        return
+    }
     if instrument == 34 || instrument == 35 {
         TextureOn(note, velocity, false)
         return
@@ -471,6 +481,10 @@ func Block(left: []mut f32, right: []mut f32) {
         }
         if instrument == 23 {
             render_strings(left, right)
+            return
+        }
+        if instrument == 36 {
+            render_guitar(left, right)
             return
         }
         if (instrument == 34 || instrument == 35) && TextureBlock(left, right) {

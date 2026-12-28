@@ -66,6 +66,8 @@ func Save(slot: usize) {
         wave_saved[slot] = wave
     } else if instrument == 35 {
         cloud_saved[slot] = cloud
+    } else if instrument == 36 {
+        guitar_saved[slot] = guitar
     } else if is_poly(instrument) {
         p.Poly = poly
         for i in 0..poly_voices.len {
@@ -119,6 +121,8 @@ func Load(slot: usize) {
         wave = wave_saved[slot]
     } else if instrument == 35 {
         cloud = cloud_saved[slot]
+    } else if instrument == 36 {
+        guitar = guitar_saved[slot]
     } else if is_poly(instrument) {
         poly = p.Poly
         for i in 0..poly_voices.len {

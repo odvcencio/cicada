@@ -1,0 +1,492 @@
+// Render one schedule into a caller-owned WAV. One instrument is live at a
+// time. Track order fixes the rounding order of the stereo mix.
+pkg cicada.engine
+
+import (
+    cicada.acid
+    cicada.drums
+    cicada.schedule
+    cicada.voices
+    lib.math
+    lib.media
+    mixingdsp
+    pcmdsp
+    shimu.audio.wav
+)
+
+struct Options {
+    Rate: u32,
+    Bits: u32,
+    Tail: usize,
+    Dither: bool,
+    From: u32,
+}
+
+func Defaults() -> Options {
+    return Options.{ Rate: 48000, Bits: 24, Tail: 144000, Dither: true }
+}
+
+const PageFrames: usize = 65536
+
+var cursor: [16]usize
+var control_cursor: [16]usize
+
+struct Fader {
+    Left: f32,
+    Right: f32,
+    TargetLeft: f32,
+    TargetRight: f32,
+    Pan: f32,
+    Level: f32,
+    Alpha: f32,
+}
+
+var faders: [16]Fader
+
+const BlockSize: usize = 4096
+
+// Allow 144 frames for the limiter and 10 ms at 96 kHz for insert lookahead.
+var mix_l: [66640]f32
+
+var mix_r: [66640]f32
+
+var track_l: [4096]f32
+
+var track_r: [4096]f32
+
+func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool) -> bool {
+    if schedule.Muted(track) && !schedule.HasKeys() {
+        return true
+    }
+    let kind = schedule.Kind(track)
+    if kind == 41 {
+        if !prepare_graph(track, rate, base == 0) { return false }
+    } else if base != 0 {
+        if kind == 1 {
+            drums.Load(track)
+        } else if kind == 6 {
+            acid.Load(track)
+        } else {
+            voices.Load(track)
+        }
+    } else if kind == 1 {
+        let controls = schedule.DrumControls(track)
+        if !drums.ResetConfigured(rate, schedule.Seed() as u32, &controls) || !schedule.BeginKit(track) || !prepare_kit(track, rate) {
+            return false
+        }
+    } else if kind == 6 {
+        let patch = schedule.AcidParams(track)
+        if !acid.Reset(rate, &patch) {
+            return false
+        }
+    } else if voices.IsFm(kind) {
+        let config = schedule.FmPatch(track)
+        if !voices.ResetFm(rate, schedule.Voices(track), &config) {
+            return false
+        }
+    } else {
+        if !schedule.BeginKeys(track, rate) {
+            return false
+        }
+        if kind == 24 || kind == 27 { voices.PianoSustain(schedule.PianoSustain(track)) }
+    }
+    var level = -6.0
+    if schedule.HasLevel(track) {
+        level = schedule.Level(track)
+    }
+    let amplitude = math.PowF64(10.0, level / 20.0)
+    let angle = (schedule.Pan(track) + 1.0) * 3.141592653589793 / 4.0
+    let gl = (amplitude * math.CosRadiansF64(angle)) as f32
+    let gr = (amplitude * math.SinRadiansF64(angle)) as f32
+    if base == 0 {
+        faders[track] = Fader.{
+            Left: gl, Right: gr, TargetLeft: gl, TargetRight: gr,
+            Pan: schedule.Pan(track) as f32, Level: level as f32,
+        }
+    }
+    let fader = &mut faders[track]
+    let count = schedule.Count(track)
+    var index = cursor[track]
+    var control_index = control_cursor[track]
+    let control_count = schedule.ControlCount(track)
+    var at = 0usize
+    while at < frames {
+        var end = at + BlockSize
+        if end > frames {
+            end = frames
+        }
+        // Scene controls take effect before notes on the same sample.
+        while control_index < control_count {
+            let change = schedule.ControlAt(track, control_index)
+            if change.Frame > base + at {
+                if change.Frame < base + end { end = change.Frame - base }
+                break
+            }
+            if change.Frame < base + at { return false }
+            if change.Kind == schedule.PedalChange {
+                voices.PianoSustain(change.Value as f32)
+            } else if change.Kind == schedule.GuitarChange {
+                voices.GuitarChange(change.Lane, change.Value as f32)
+            } else if change.Kind == schedule.CutoffChange {
+                acid.SetCutoff(change.Value as f32)
+            } else if change.Kind == schedule.ResonanceChange {
+                acid.SetResonance(change.Value as f32)
+            } else if change.Kind == schedule.EnvModChange {
+                acid.SetEnvMod(change.Value as f32)
+            } else if change.Kind == schedule.AccentChange {
+                acid.SetAccent(change.Value as f32)
+            } else if change.Kind == schedule.DrumPanChange || change.Kind == schedule.DrumLevelChange {
+                drums.SetMix(change.Lane, change.Kind == schedule.DrumPanChange, change.Value as f32)
+            } else if change.Kind == schedule.PanChange || change.Kind == schedule.LevelChange {
+                if change.Kind == schedule.PanChange {
+                    fader.Pan = change.Value as f32
+                } else {
+                    fader.Level = change.Value as f32
+                }
+                let target = ((fader.Pan as f64) + 1.0) * 3.141592653589793 / 4.0
+                let amp = math.PowF64(10.0, (fader.Level as f64) / 20.0)
+                fader.TargetLeft = (amp * math.CosRadiansF64(target)) as f32
+                fader.TargetRight = (amp * math.SinRadiansF64(target)) as f32
+                fader.Alpha = (1.0 - math.ExpF64(-1.0 / (0.005 * (rate as f64)))) as f32
+            } else {
+                return false
+            }
+            control_index += 1
+        }
+        while index < count {
+            let event = schedule.At(track, index)
+            if event.Frame > base + at {
+                if event.Frame < base + end {
+                    end = event.Frame - base
+                }
+                break
+            }
+            if event.Frame < base + at {
+                return false
+            }
+            if kind == 1 {
+                kit_event(track, event)
+            } else if kind == 6 {
+                if event.GroupExpression {
+                    acid.SetShared(event.Group, event.Bend)
+                } else {
+                    if event.On { acid.NoteOn(event.Note, event.Accent, event.Slide) }
+                    if event.On || event.HasExpression {
+                        acid.SetExpression(event.Group, event.Bend, event.Vibrato, event.Rate)
+                    }
+                    if !event.On && !event.Expression { acid.NoteOff() }
+                }
+            } else if kind == 41 {
+                graph_event(track, event)
+            } else if event.On && kind >= 25 && kind <= 33 {
+                voices.ModalOn(event.Note, event.Velocity, event.Slide)
+            } else if event.On && kind == 36 {
+                voices.GuitarOn(event.Note, event.Velocity, event.Slide)
+            } else if event.On && (kind == 34 || kind == 35) {
+                voices.TextureOn(event.Note, event.Velocity, event.Slide)
+            } else if event.On {
+                voices.NoteOn(event.Note, event.Velocity)
+            } else {
+                voices.NoteOff(event.Note)
+            }
+            index += 1
+        }
+        let left = track_l[..end - at]
+        let right = track_r[..end - at]
+        if kind == 1 {
+            kit_block(track, base + at, left, right)
+        } else if kind == 6 {
+            if !acid.Block(left, right) {
+                return false
+            }
+        } else {
+            if kind == 41 {
+                graph_block(track, base + at, left, right)
+            } else if kind == 34 || kind == 35 {
+                if !voices.TextureBlock(left, right) { return false }
+            } else {
+                voices.Block(left, right)
+            }
+        }
+        // Keep block processing for static gains, including when the
+        // f32 glide has converged a few representable steps from target.
+        var i = 0usize
+        while i < left.len && fader.Alpha > 0.0 {
+            let l = fader.Left + (fader.TargetLeft - fader.Left) * fader.Alpha
+            let r = fader.Right + (fader.TargetRight - fader.Right) * fader.Alpha
+            if l == fader.Left && r == fader.Right {
+                fader.Alpha = 0.0
+                break
+            }
+            fader.Left = l
+            fader.Right = r
+            finish_track(track, at + i, left[i..i + 1], right[i..i + 1], l, r)
+            i += 1
+        }
+        if i < left.len {
+            finish_track(track, at + i, left[i..], right[i..], fader.Left, fader.Right)
+        }
+        at = end
+    }
+    if !last {
+        cursor[track] = index
+        control_cursor[track] = control_index
+        if kind == 1 {
+            drums.Save(track)
+        } else if kind == 6 {
+            acid.Save(track)
+        } else {
+            if kind != 41 { voices.Save(track) }
+        }
+    }
+    return true
+}
+
+// The limiter and both independent dither streams persist across all pages.
+var ring_l: [145]f32
+
+var ring_r: [145]f32
+
+var times: [145]i64
+
+var peaks: [145]f64
+
+var limiter: mixingdsp.LimiterState
+
+var pcm: pcmdsp.PCMState
+
+var delay: usize
+
+func begin(opts: &Options) {
+    let seed = schedule.Seed() ^ 0xd17e0000u64
+    let left = media.DitherSeed(seed)
+    let right = media.DitherSeed(seed ^ 1)
+    reset_buses(opts.Rate)
+    delay = ((opts.Rate as usize) * 3 + 1000) / 2000
+    limiter = mixingdsp.LimiterState.{
+        Gain: 1.0,
+        Release: 1.0 - math.ExpF64(-1.0 / (0.05 * (opts.Rate as f64))),
+        Ceiling: math.PowF64(10.0, -0.3 / 20.0),
+    }
+    pcm = pcmdsp.PCMState.{ Gain: 1.0, Ceiling: limiter.Ceiling, Left: left.state, Right: right.state }
+    for i in 0..schedule.Tracks() {
+        cursor[i] = 0
+        control_cursor[i] = 0
+        reset_inserts(i, opts.Rate)
+    }
+}
+
+// Render at most PageFrames of input. Skip the leading limiter latency
+// once, and drain the same number of frames on the very last page.
+func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
+    var input = count
+    if last { input += insert_latency() }
+    if input > mix_l.len - delay { return 0 }
+    clear_buses(input)
+    var n = input
+    if last {
+        n += delay
+    }
+    for i in 0..n {
+        mix_l[i] = 0.0
+        mix_r[i] = 0.0
+    }
+    for track in 0..schedule.Tracks() {
+        if !track_audio(track, opts.Rate, base, input, last) {
+            return 0
+        }
+    }
+    if !finish_buses(input) { return 0 }
+    let size = delay + 1
+    var readings: [1]f64
+    let valid = mixingdsp.Limit(
+        mix_l[..n],
+        mix_r[..n],
+        ring_l[..size],
+        ring_r[..size],
+        times[..size],
+        peaks[..size],
+        &mut limiter,
+        readings[..0],
+    )
+    if valid != n {
+        return 0
+    }
+    var skip = 0usize
+    if base == 0 {
+        skip = delay + insert_latency()
+    }
+    let bytes = (n - skip) * ((opts.Bits as usize) / 4)
+    if bytes > dst.len || !pcmdsp.EncodePCM(dst[..bytes], mix_l[skip..n], mix_r[skip..n], opts.Bits, opts.Dither, 0, &mut pcm) {
+        return 0
+    }
+    return bytes
+}
+
+func word(dst: []mut u8, at: usize, n: u32) {
+    for i in 0..4 {
+        dst[at + i] = (n >> ((i as u32) * 8)) as u8
+    }
+}
+
+// The trailing cica chunk records musical duration separately from the tail.
+func metadata(dst: []mut u8, opts: &Options) {
+    word(dst, 0, 0x61636963)
+    word(dst, 4, (dst.len - 8) as u32)
+    word(dst, 8, 1)
+    word(dst, 12, schedule.TempoMilli())
+    word(dst, 16, schedule.Bars() - opts.From)
+    word(dst, 20, opts.Tail as u32)
+    let count = schedule.TempoCount(opts.From)
+    var pos = 24usize
+    if schedule.HasMeter() {
+        word(dst, 8, 3)
+        word(dst, 24, schedule.MeterBeats() | (schedule.MeterUnit() << 8))
+        pos = 28
+    } else if count > 0 {
+        word(dst, 8, 2)
+    }
+    for i in 0..count {
+        let change = schedule.TempoAt(opts.From, i)
+        word(dst, pos, change.Bar)
+        word(dst, pos + 4, change.Milli)
+        pos += 8
+    }
+}
+
+func Layout(opts: &Options) -> usize {
+    if opts.Rate != 44100 && opts.Rate != 48000 && opts.Rate != 96000 {
+        return 0
+    }
+    if opts.Bits != 16 && opts.Bits != 24 && opts.Bits != 32 {
+        return 0
+    }
+    if opts.Tail > 60 * (opts.Rate as usize) || schedule.Frames() == 0 {
+        return 0
+    }
+    let stride = (opts.Bits as usize) / 4
+    var overhead = wav.HeaderBytes + 24 + 8 * schedule.TempoCount(opts.From)
+    if schedule.HasMeter() {
+        overhead += 4
+    }
+    let limit = (4294967295usize - overhead) / stride
+    if opts.From >= schedule.Bars() || schedule.Frames() > limit - opts.Tail {
+        return 0
+    }
+    return overhead + (schedule.Frames() - schedule.BarFrame(opts.From) + opts.Tail) * stride
+}
+
+// Advance the actual instruments, limiter and dither streams before an
+// excerpt. The delay already accounted for by the first page is included
+// in the input position, never in the number of frames written.
+var discarded: [524288]u8
+
+func lead_in(opts: &Options) -> usize {
+    begin(opts)
+    if opts.From == 0 {
+        return 0
+    }
+    let stop = schedule.BarFrame(opts.From) + delay + insert_latency()
+    var at = 0usize
+    while at < stop {
+        var n = stop - at
+        if n > PageFrames {
+            n = PageFrames
+        }
+        if page(discarded[..], opts, at, n, false) == 0 {
+            return 0
+        }
+        at += n
+    }
+    return at
+}
+
+func Render(dst: []mut u8, opts: &Options) -> usize {
+    let size = Layout(opts)
+    if size == 0 || size > dst.len {
+        return 0
+    }
+    let frames = schedule.Frames() + opts.Tail
+    if !wav.HeaderFrames(dst[..size], 2, opts.Rate, opts.Bits as u16, frames - schedule.BarFrame(opts.From)) {
+        return 0
+    }
+    var at = lead_in(opts)
+    if opts.From != 0 && at == 0 {
+        return 0
+    }
+    var pos = wav.HeaderBytes
+    while at < frames {
+        var n = frames - at
+        if n > PageFrames {
+            n = PageFrames
+        }
+        let wrote = page(dst[pos..size], opts, at, n, at + n == frames)
+        if wrote == 0 {
+            return 0
+        }
+        at += n
+        pos += wrote
+    }
+    if pos != wav.HeaderBytes + (frames - schedule.BarFrame(opts.From)) * ((opts.Bits as usize) / 4) {
+        return 0
+    }
+    metadata(dst[pos..size], opts)
+    return size
+}
+
+func write_all(fd: i32, pos: usize, data: []u8) -> bool uses /fs:rw {
+    var at = 0usize
+    while at < data.len {
+        let n = fs.pwrite(fd, (pos + at) as u64, data[at..]) ?? 0usize
+        if n == 0 || n > data.len - at {
+            return false
+        }
+        at += n
+    }
+    return true
+}
+
+// Streaming uses the same page function as Studio. Publish a valid RIFF
+// header only after every sample and the cica trailer have been written.
+func Stream(path: str, scratch: []mut u8, opts: &Options) -> usize uses /fs:rw {
+    let size = Layout(opts)
+    if size == 0 || scratch.len < mix_l.len * 8 || fs.exists(path) {
+        return 0
+    }
+    var head: [44]u8
+    let frames = schedule.Frames() + opts.Tail
+    if !wav.StreamHeader(head[..], size, 2, opts.Rate, opts.Bits as u16, frames - schedule.BarFrame(opts.From)) {
+        return 0
+    }
+    let fd = fs.open_rw(path) ?? -1i32
+    if fd < 0 {
+        return 0
+    }
+    defer fs.close(fd)
+    var at = lead_in(opts)
+    if opts.From != 0 && at == 0 {
+        return 0
+    }
+    var pos = wav.HeaderBytes
+    while at < frames {
+        var n = frames - at
+        if n > PageFrames {
+            n = PageFrames
+        }
+        let wrote = page(scratch, opts, at, n, at + n == frames)
+        if wrote == 0 || !write_all(fd, pos, scratch[..wrote]) {
+            return 0
+        }
+        at += n
+        pos += wrote
+    }
+    if pos != wav.HeaderBytes + (frames - schedule.BarFrame(opts.From)) * ((opts.Bits as usize) / 4) {
+        return 0
+    }
+    let chunk = scratch[..size - pos]
+    metadata(chunk, opts)
+    if !write_all(fd, pos, chunk) || !write_all(fd, 0, head[..]) {
+        return 0
+    }
+    return size
+}

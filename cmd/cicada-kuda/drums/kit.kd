@@ -1,0 +1,232 @@
+// Source lanes keep their own trigger note, random stream and mix controls
+// even when several of them select the same drum recipe.
+pkg cicada.drums
+
+import (
+    lib.math
+    lib.text
+    synthdsp
+)
+
+struct Binding {
+    Profile: usize,
+    Tune: f64,
+    Decay: f64,
+    Position: f64,
+    Humanize: f64,
+    Level: f64,
+    Pan: f64,
+    Kind: u32,
+    Seen: u32,
+}
+
+struct Kit {
+    Bindings: [11]Binding,
+}
+
+func SourceLane(name: str) -> usize {
+    let names: [11]str = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "mt", "ht", "cb", "cy"]
+    for i in 0..names.len {
+        if names[i] == name {
+            return i
+        }
+    }
+    return names.len
+}
+
+func Bind(kit: &mut Kit, name: str, model: bool, target: str) -> bool {
+    let i = SourceLane(name)
+    if i == kit.Bindings.len || kit.Bindings[i].Kind != 0 {
+        return false
+    }
+    if !model {
+        let recipe = SourceLane(target)
+        if recipe == kit.Bindings.len {
+            return false
+        }
+        kit.Bindings[i] = Binding.{ Kind: 1, Profile: recipe }
+        return true
+    }
+    let names: [17]str = [
+        "kick",
+        "snare",
+        "rimshot",
+        "cross_stick",
+        "tom_low",
+        "tom_mid",
+        "tom_high",
+        "hat_closed",
+        "hat_pedal",
+        "hat_half_open",
+        "hat_open",
+        "ride_bow",
+        "ride_bell",
+        "crash",
+        "splash",
+        "brush_tap",
+        "brush_sweep",
+    ]
+    for j in 0..names.len {
+        if names[j] == target {
+            kit.Bindings[i] = Binding.{ Kind: 2, Profile: j, Tune: 1.0, Decay: 1.0, Position: 0.35, Humanize: 0.015, Level: -6.0 }
+            return true
+        }
+    }
+    return false
+}
+
+// A modeled kit uses dimensionless decay and relative tuning. tune_hz
+// selects the same tuning control using the articulation's fundamental.
+func SetBinding(kit: &mut Kit, field: str, token: str) -> bool {
+    if field.len < 4 || field[2] != 95 {
+        return false
+    }
+    let i = SourceLane(str.slice(field, 0, 2))
+    if i == kit.Bindings.len || kit.Bindings[i].Kind < 2 {
+        return false
+    }
+    let b = &mut kit.Bindings[i]
+    let key = str.slice(field, 3, field.len)
+    if b.Kind == 3 && key != "pan" && key != "level" {
+        return false
+    }
+    var n = token.len
+    var shift: i32
+    if key == "tune_hz" {
+        if suffix(token, "khz") {
+            n -= 3
+            shift = 3
+        } else if suffix(token, "hz") {
+            n -= 2
+        } else {
+            return false
+        }
+    } else if key == "level" {
+        if !suffix(token, "db") {
+            return false
+        }
+        n -= 2
+    } else if suffix(token, "%") {
+        shift = -2
+        n -= 1
+    }
+    let p = text.ParseF64Scaled(token.bytes()[..n], shift)
+    if !p.ok || p.consumed != n || !math.IsFiniteF64(p.val) {
+        return false
+    }
+    var value = p.val
+    var bit: u32
+    if key == "tune" || key == "tune_hz" {
+        if key == "tune_hz" {
+            let r = recipe_for(b.Profile)
+            value = value / r.Hz
+        }
+        if value < 0.5 || value > 2.0 {
+            return false
+        }
+        if key == "tune" {
+            bit = 1
+        } else {
+            bit = 2
+        }
+    } else if key == "decay" {
+        if value < 0.2 || value > 2.0 {
+            return false
+        }
+        bit = 4
+    } else if key == "position" {
+        if value < 0.0 || value > 1.0 {
+            return false
+        }
+        bit = 8
+    } else if key == "humanize" {
+        if value < 0.0 || value > 0.1 {
+            return false
+        }
+        bit = 16
+    } else if key == "level" {
+        if value < -60.0 || value > 6.0 {
+            return false
+        }
+        bit = 32
+    } else if key == "pan" {
+        if value < -1.0 || value > 1.0 {
+            return false
+        }
+        bit = 64
+    } else {
+        return false
+    }
+    if (b.Seen & bit) != 0 {
+        return false
+    }
+    b.Seen = b.Seen | bit
+    // Source parameter names are applied in sorted order. tune_hz wins
+    // even if an author spells it first.
+    if bit == 2 || (bit == 1 && (b.Seen & 2) == 0) {
+        b.Tune = value
+    }
+    if bit == 4 {
+        b.Decay = value
+    }
+    if bit == 8 {
+        b.Position = value
+    }
+    if bit == 16 {
+        b.Humanize = value
+    }
+    if bit == 32 {
+        b.Level = value
+    }
+    if bit == 64 {
+        b.Pan = value
+    }
+    return true
+}
+
+struct Builtin {
+    Params: synthdsp.DrumParams,
+    Initial: synthdsp.DrumState,
+    Trim: f64,
+}
+
+// Called immediately after ResetConfigured. Snapshot the recipes first so
+// a cycle of lane remappings does not overwrite a subsequent source.
+func UseKit(kit: &Kit) -> bool {
+    if hz == 0.0 {
+        return false
+    }
+    var bank: [11]Builtin
+    for i in 0..lanes.len {
+        let b = &kit.Bindings[i]
+        if b.Kind > 3 || (b.Kind == 1 && b.Profile >= bank.len) || (b.Kind == 2 && b.Profile >= 17) {
+            return false
+        }
+        bank[i] = Builtin.{ Params: lanes[i].params, Initial: lanes[i].initial, Trim: lanes[i].trim }
+    }
+    for i in 0..lanes.len {
+        let b = &kit.Bindings[i]
+        let lane = &mut lanes[i]
+        if b.Kind == 0 {
+            lane.disabled = true
+        } else if b.Kind == 1 {
+            lane.recipe = b.Profile as u32
+            lane.params = bank[b.Profile].Params
+            lane.initial = bank[b.Profile].Initial
+            lane.trim = bank[b.Profile].Trim
+        } else {
+            lane.model.Binding = *b
+            if b.Kind == 2 {
+                lane.model.Seed = lane.current.Noise
+                lane.model.Hit.FadeFrames = (hz / 1000.0) as u32
+                lane.model.Hit.ChokeFrames = (hz / 200.0) as u32
+                lane.model.Hit.Accent = 1.0
+            }
+            let angle = (b.Pan + 1.0) * 3.141592653589793 / 4.0
+            lane.pan_l = math.CosRadiansF64(angle)
+            lane.pan_r = math.SinRadiansF64(angle)
+            lane.level = math.PowF64(10.0, b.Level / 20.0)
+        }
+    }
+    return true
+}

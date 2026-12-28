@@ -1,0 +1,329 @@
+pkg kittest
+
+import (
+    cicada.audio
+    cicada.drums
+    cicada.engine
+    cicada.schedule
+    kudac
+    lib.math
+)
+
+var buffer: [3332642]u8
+
+func compile(src: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, 48000)
+}
+
+// Full reference renders include both kit tracks, authored controls and
+// seeded PCM24 dither, with three seconds of tail at 48 kHz.
+func example(path: str, n: usize, golden: u64) -> !bool uses /fs:ro {
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    if !compile(src) {
+        return false
+    }
+    let opts = engine.Defaults()
+    if engine.Render(buffer[..], &opts) != n {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..n {
+        h = (h ^ (buffer[i] as u64)) * 1099511628211u64
+    }
+    return h == golden
+}
+
+func silent(span: []f32) -> bool {
+    for i in 0..span.len {
+        if span[i] != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+func identical(a: []f32, b: []f32) -> bool {
+    for i in 0..a.len {
+        if math.f32_bits(a[i]) != math.f32_bits(b[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+func remap() -> bool {
+    var kit: drums.Kit
+    if !drums.Bind(&mut kit, "bd", false, "sd") || !drums.Bind(&mut kit, "sd", false, "bd") {
+        return false
+    }
+    if !drums.ResetSeed(48000, 17) || !drums.UseKit(&kit) {
+        return false
+    }
+    var l: [128]f32
+    var r: [128]f32
+    var a: [128]f32
+    var b: [128]f32
+    drums.Hit(42, 96)
+    drums.Block(l[..], r[..])
+    if !silent(l[..]) || !silent(r[..]) {
+        return false
+    }
+    drums.Hit(38, 96)
+    drums.Block(l[..], r[..])
+    // Match the kick recipe and compensate for its source lane's seed.
+    if !drums.ResetSeed(48000, 17u32 ^ 0x9e3779b9 ^ 0x3c6ef372) {
+        return false
+    }
+    drums.Hit(36, 96)
+    drums.Block(a[..], b[..])
+    return !silent(a[..]) && identical(a[..], l[..]) && identical(b[..], r[..])
+}
+
+func choke(rate: u32) -> bool {
+    var kit: drums.Kit
+    if !drums.Bind(&mut kit, "bd", true, "hat_open") || !drums.Bind(&mut kit, "cp", true, "hat_pedal") {
+        return false
+    }
+    if !drums.SetBinding(&mut kit, "bd_pan", "-1") || !drums.SetBinding(&mut kit, "cp_pan", "1") {
+        return false
+    }
+    if !drums.Reset(rate) || !drums.UseKit(&kit) {
+        return false
+    }
+    var l: [1024]f32
+    var r: [1024]f32
+    drums.Hit(36, 113)
+    drums.Block(l[..], r[..])
+    if silent(l[..]) || !silent(r[..]) {
+        return false
+    }
+    drums.Hit(39, 98)
+    drums.Block(l[..], r[..])
+    // The hard-right lane contributes a cos(pi/2) residual on the left.
+    let cutoff = (rate / 200) as usize
+    for j in cutoff..l.len {
+        if math.abs(l[j]) > 1.0e-12 {
+            return false
+        }
+    }
+    return !silent(l[..cutoff]) && !silent(r[cutoff..])
+}
+
+func snapshot(rate: u32) -> bool {
+    var kit: drums.Kit
+    if !drums.Bind(&mut kit, "sd", true, "brush_sweep") || !drums.Bind(&mut kit, "cb", true, "brush_tap") {
+        return false
+    }
+    if !drums.SetBinding(&mut kit, "sd_tune_hz", "220Hz") || !drums.SetBinding(&mut kit, "sd_tune", "0.9") {
+        return false
+    }
+    if kit.Bindings[1].Tune != 220.0 / 210.0 || drums.SetBinding(&mut kit, "sd_tune_hz", "210Hz") {
+        return false
+    }
+    if !drums.ResetSeed(rate, 313) || !drums.UseKit(&kit) {
+        return false
+    }
+    var l: [1024]f32
+    var r: [1024]f32
+    var a: [1024]f32
+    var b: [1024]f32
+    drums.Hit(38, 80)
+    drums.Block(l[..], r[..])
+    drums.NoteOff(38)
+    drums.Block(l[..37], r[..37])
+    drums.HitAccent(38, 55, true)
+    drums.Hit(56, 100)
+    drums.SetMix(9, true, 0.6)
+    drums.Save(15)
+    drums.Block(l[..], r[..])
+    if !drums.Reset(rate) {
+        return false
+    }
+    drums.Load(15)
+    drums.Block(a[..15], b[..15])
+    drums.Block(a[15..], b[15..])
+    if silent(l[..]) || !identical(l[..], a[..]) || !identical(r[..], b[..]) {
+        return false
+    }
+    drums.ReleaseAll()
+    drums.Block(l[..], r[..])
+    let cutoff = (rate / 200) as usize
+    return silent(l[cutoff..]) && silent(r[cutoff..])
+}
+
+func impact(rate: u32, velocity: u8) -> f64 {
+    var kit: drums.Kit
+    if !drums.Bind(&mut kit, "bd", true, "kick") || !drums.ResetSeed(rate, 99) || !drums.UseKit(&kit) {
+        return -1.0
+    }
+    var l: [4096]f32
+    var r: [4096]f32
+    drums.Hit(36, velocity)
+    drums.Block(l[..], r[..])
+    var energy = 0.0
+    for i in 0..l.len {
+        if !math.IsFiniteF32(l[i]) || l[i] != r[i] {
+            return -1.0
+        }
+        let x = l[i] as f64
+        energy += x * x
+    }
+    return energy
+}
+
+// Read only the first strike from the authored-kit fixture. Its source
+// lane is BD (MIDI note 36, about 65.406 Hz) and its graph is a sine.
+// The other graph controls and every prior kit must be silent on reset.
+func fundamental(rate: u32) -> !bool uses /fs:ro {
+    let src = fs.mmap_ro("examples/authored-kit.cicada")?
+    defer fs.munmap(src)
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 || !schedule.Compile(src, tables, root, rate) {
+        return false
+    }
+    let opts = engine.Options.{ Rate: rate, Bits: 24, Tail: (rate / 2) as usize, Dither: false }
+    let n = engine.Render(buffer[..], &opts)
+    if n == 0 {
+        return false
+    }
+    let result = buffer[..n]
+    let w = audio.Parse(result)
+    if w.Rate != rate || w.Channels != 2 || w.Frames < (rate as usize) {
+        return false
+    }
+    var last = 0usize
+    var count = 0usize
+    var previous = 0.0f32
+    for i in 0..((rate / 15) as usize) {
+        let x = audio.Sample(result, &w, i, 0)
+        if !math.IsFiniteF32(x) || x != audio.Sample(result, &w, i, 1) {
+            return false
+        }
+        if x > 0.0 && previous <= 0.0 {
+            if count != 0 {
+                let hz = (rate as f64) / ((i - last) as f64)
+                if hz < 65.1 || hz > 65.7 {
+                    return false
+                }
+            }
+            last = i
+            count += 1
+        }
+        previous = x
+    }
+    if count < 4 {
+        return false
+    }
+    for i in w.Frames - 1024..w.Frames {
+        if audio.Sample(result, &w, i, 0) != 0.0 || audio.Sample(result, &w, i, 1) != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+func graphs() -> bool {
+    if compile(
+        b"instrument tone { voice poly { out = sine(pitch) } } kit k { bd = tone } track t k {} scene s { t = off } song { s }",
+    ) {
+        return false
+    }
+    if compile(
+        b"instrument tone { voice mono { out = sine(pitch) } } kit k { bd = tone } track t k { bd_gain = 1 } scene s { t = off } song { s }",
+    ) {
+        return false
+    }
+    // Six eleven-lane kits would require 132 live and fading voices.
+    if compile(
+        b"instrument tone { voice mono { out = sine(pitch) } } kit k { bd = tone sd = tone ch = tone oh = tone cp = tone rs = tone mt = tone ht = tone lt = tone cb = tone cy = tone } track t1 k {} track t2 k {} track t3 k {} track t4 k {} track t5 k {} track t6 k {} scene s { t1 = off } song { s }",
+    ) || schedule.Error() != "graph voices and kit retriggers exceed 128 slots" {
+        return false
+    }
+    if !compile(
+        b"kit k { bd = tone } instrument tone { param gain = 0.5 voice mono { out = sine(pitch)*gain } } track direct tone {} track t k { bd_gain = 0.8 } track other k {} scene s { t = off other = off } song { s }",
+    ) {
+        return false
+    }
+    if schedule.KitSlot(0, 0) != 128 || schedule.KitSlot(1, 0) != 2 || schedule.KitSlot(2, 0) != 4 {
+        return false
+    }
+    let g = schedule.KitGraph(1, 0)
+    for i in 4..g.Count {
+        let a = schedule.KitInstruction(1, 0, i)
+        let b = schedule.KitInstruction(2, 0, i)
+        if a.Param != 0 {
+            return a.Value == 0.8f32 && b.Value == 0.5f32
+        }
+    }
+    return false
+}
+
+func main() -> !i32 uses /fs:ro {
+    if compile(b"kit k { bd = model.kick bd = builtin.sd } track t k {} scene s { t = off } song { s }") {
+        return 1
+    }
+    if compile(b"kit k { bd = model.unknown } track t k {} scene s { t = off } song { s }") {
+        return 2
+    }
+    if compile(b"kit k { sd = model.snare } track t k { bd_tune = 1 } scene s { t = off } song { s }") {
+        return 3
+    }
+    if compile(
+        b"kit k { sd = model.snare } track t k { sd_decay = 0.2s } scene s { t = off } song { s }",
+    ) {
+        return 4
+    }
+    if compile(
+        b"kit k { sd = model.snare } track t k { sd_humanize = 0.11 } scene s { t = off } song { s }",
+    ) {
+        return 5
+    }
+    if !remap() {
+        return 6
+    }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        if !choke(rates[i]) {
+            return 7
+        }
+        if !snapshot(rates[i]) {
+            return 8
+        }
+    }
+    if !graphs() {
+        return 12
+    }
+    for i in 0..rates.len {
+        let rate = rates[i]
+        if impact(rate, 0) != 0.0 {
+            return 13
+        }
+        let soft = impact(rate, 48)
+        if soft <= 0.0 || impact(rate, 110) <= soft {
+            return 14
+        }
+        if !fundamental(rate)? {
+            return 15 + (i as i32)
+        }
+    }
+    if os.argc() == 1 {
+        return 0
+    }
+    if os.argc() != 2 || os.argv(1) != "--compat" {
+        return 2
+    }
+    if !example("examples/modeled-kit/rock-before.cicada", 3332642, 0x85f9f21e1abdc65cu64)? {
+        return 9
+    }
+    if !example("examples/modeled-kit/rock-after.cicada", 3332642, 0x6b0bed6731a8c829u64)? {
+        return 10
+    }
+    if !example("language/testdata/modeled-kit.cicada", 1395764, 0x54c504f21d7bcb37u64)? {
+        return 11
+    }
+    return 0
+}
