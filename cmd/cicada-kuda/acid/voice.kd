@@ -15,12 +15,17 @@ struct State {
     PhaseSub: f64,
     Ratio: f64,
     PitchAlpha: f64,
-    Bend: f64,
+    VibratoDepth: f64,
+    VibratoStep: f64,
+    VibratoPhase: f64,
+    MemberBend: f32,
+    SharedBend: f32,
     CutoffTarget: f64,
     ResonanceTarget: f64,
     EnvModTarget: f64,
     AmountTarget: f64,
     ParamAlpha: f64,
+    Group: u16,
     Gate: bool,
     Attacking: bool,
     Envelope: f64,
@@ -136,7 +141,12 @@ func Reset(rate: u32, p: &Params) -> bool {
 }
 
 func NoteOn(note: u8, accent: bool, slide: bool) {
-    v.Bend = 0.0
+    v.Group = 0
+    v.SharedBend = 0.0
+    v.MemberBend = 0.0
+    v.VibratoDepth = 0.0
+    v.VibratoStep = 0.0
+    v.VibratoPhase = 0.0
     v.Target = math.Log2F64(440.0) + ((note as f64) - 69.0 + patch.Tune + patch.Fine / 100.0) / 12.0
     if slide && v.Gate {
         return
@@ -240,12 +250,27 @@ func controls(i: usize) {
     gain[i] = v.Envelope * v.Accent * v.Level
 }
 
-func SetBend(cents: f32) {
-    v.Bend = (cents as f64) / 1200.0
+// Member updates leave vibrato phase intact. Only a new note resets
+// it, and a shared gesture can still bend a released tail.
+func SetExpression(group: u16, cents: f32, depth: f32, rate: f32) {
+    v.Group = group
+    v.MemberBend = cents
+    v.VibratoDepth = depth as f64
+    v.VibratoStep = (rate as f64) / v.Rate
+}
+
+func SetShared(group: u16, cents: f32) {
+    if group != 0 && group == v.Group { v.SharedBend = cents }
 }
 
 func waves(dst: []mut f64) {
-    let pitch = v.Pitch + v.Bend
+    var cents = math.max(-9600.0, math.min(9600.0, (v.MemberBend + v.SharedBend) as f64))
+    if v.VibratoDepth != 0.0 && v.VibratoStep != 0.0 {
+        cents += v.VibratoDepth * math.SinPiF64(2.0 * v.VibratoPhase)
+        v.VibratoPhase += v.VibratoStep
+        if v.VibratoPhase >= 1.0 { v.VibratoPhase -= 1.0 }
+    }
+    let pitch = v.Pitch + cents / 1200.0
     let step = math.min(math.Exp2ChebyshevF64(pitch) / v.Rate, 0.49)
     v.Phase = oscillator(dst, pitch, v.Phase, step, patch.Width, patch.Wave, 0.0)
     if patch.Detune > 0.0 {
@@ -266,7 +291,7 @@ func waves(dst: []mut f64) {
 
 func span(dst: []mut f32) -> bool {
     let n = dst.len
-    let fixed = v.Pitch == v.Target
+    let fixed = v.Pitch == v.Target && (v.VibratoDepth == 0.0 || v.VibratoStep == 0.0)
     for i in 0..n {
         controls(i)
         if !fixed {

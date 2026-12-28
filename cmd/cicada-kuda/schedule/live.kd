@@ -1,0 +1,250 @@
+// Offline rendering has no external controller or director input. Resolve
+// these declarations against the completed score without launching scenes,
+// adding a count-in or changing the default mix.
+pkg cicada.schedule
+
+import (
+    lib.math
+    std.text
+)
+
+// An unconnected macro stays at its authored position. Reapplying a
+// constant destination every 128 samples is equivalent to setting that
+// target once, provided nothing else writes to it during playback.
+struct MacroMapping {
+    Name: usize,
+    Low: f32,
+    High: f32,
+    Exponential: bool,
+}
+
+var mappings: [16]MacroMapping
+var macro_controls: [16]Setting
+var macro_count: usize
+
+func macro_mix(a: f32, b: f32, at: f32, exponential: bool) -> f64 {
+    if at == 0.0 { return a as f64 }
+    if at == 1.0 { return b as f64 }
+    var target = a + (b - a) * at
+    if exponential {
+        let ratio = math.Log2SeriesF64((b as f64) / (a as f64))
+        target = ((a as f64) * math.Exp2ChebyshevF64(ratio * (at as f64))) as f32
+    }
+    if target < a && target < b { return math.min(a as f64, b as f64) }
+    if target > a && target > b { return math.max(a as f64, b as f64) }
+    return target as f64
+}
+
+func map_macro(node: usize, at: f32) -> bool {
+    if macro_count == macro_controls.len { return reject("more than 16 macro mappings") }
+    var lane: AutomationLane
+    if !automation_target(source_text(child(node, 1)), &mut lane) { return false }
+    if lane.Kind != LevelChange && lane.Kind != PanChange && lane.Kind != CutoffChange {
+        return reject("unsupported live macro destination")
+    }
+    var a: AutomationPoint
+    var b: AutomationPoint
+    if !control_value(&lane, child(node, 2), &mut a) || !control_value(&lane, child(node, 3), &mut b) {
+        return false
+    }
+    var curve = "linear"
+    if tree[child(node, 4)].Kind == N_IDENTIFIER { curve = source_text(child(node, 4)) }
+    if curve != "linear" && curve != "exp" { return reject("invalid macro curve") }
+    if (a.Value as f32) == (b.Value as f32) || (curve == "exp" && (a.Value <= 0.0 || b.Value <= 0.0)) {
+        return reject("invalid macro range")
+    }
+    for i in 0..macro_count {
+        if macro_controls[i].Target == lane.Target && macro_controls[i].Control.Kind == lane.Kind {
+            return reject("duplicate live macro destination")
+        }
+    }
+    for i in 0..setting_count {
+        if settings[i].Target == lane.Target && settings[i].Control.Kind == lane.Kind {
+            return reject("a scene and a live macro share a destination")
+        }
+    }
+    let value = macro_mix(a.Value as f32, b.Value as f32, at, curve == "exp")
+    mappings[macro_count] = MacroMapping.{
+        Name: child(node, 0), Low: a.Value as f32, High: b.Value as f32, Exponential: curve == "exp",
+    }
+    macro_controls[macro_count] = Setting.{
+        Target: lane.Target,
+        Control: Control.{ Kind: lane.Kind, Value: value },
+    }
+    macro_count += 1
+    return true
+}
+
+func live_number(value: str) -> f64 {
+    let n = text.ParseF64(value.bytes())
+    if !n.ok || n.consumed != value.len { return -1.0 }
+    return n.val
+}
+
+func live_time(value: str) -> f64 {
+    if value.ends_with("ms") { return live_number(str.slice(value, 0, value.len - 2)) }
+    if value.ends_with("s") { return 1000.0 * live_number(str.slice(value, 0, value.len - 1)) }
+    return -1.0
+}
+
+func bar_count_in(value: str, low: u64, high: u64) -> bool {
+    var n = value.len
+    if value.ends_with("bars") { n -= 4 }
+    else if value.ends_with("bar") { n -= 3 }
+    else { return false }
+    let count = text.ParseU64(value.bytes()[..n])
+    return count.ok && count.val >= low && count.val <= high
+}
+
+func live_timing(node: usize, index: usize, phrase: bool) -> bool {
+    var i = index
+    let quantize = child(node, i)
+    if tree[quantize].Kind == N_IDENTIFIER {
+        let q = source_text(quantize)
+        if q != "bar" && q != "beat" && (q != "phrase" || !phrase) { return reject("invalid live quantization") }
+        i += 1
+    }
+    let duration = child(node, i)
+    if duration == 0 { return true }
+    let ms = live_time(source_text(duration))
+    if ms < 0.0 || ms > 60000.0 { return reject("live crossfade must be 0 to 60 seconds") }
+    return true
+}
+
+func live_lookup(node: usize, kind: u32, key: str) -> bool {
+    var i = node + 1
+    while i < tree[node].After {
+        if tree[i].Kind == kind && source_text(child(i, 0)) == key { return true }
+        i = tree[i].After
+    }
+    return false
+}
+
+func live_layers(node: usize, rules: []mut bool) -> bool {
+    var seen: [16]bool
+    var thresholds: [3]f64
+    var n = 0usize
+    var i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        let field = source_text(child(i, 0))
+        if tree[i].Kind == N_LIVE_LAYER {
+            let track = find_track(field)
+            if track == track_count || seen[track] { return reject("unknown or duplicate layer track") }
+            seen[track] = true
+            rules[track] = true
+            let level = live_number(source_text(child(i, 1)))
+            if level < 0.0 || level > 1.0 { return reject("layer threshold must be 0 to 1") }
+            var j = 0usize
+            while j < n && thresholds[j] != level { j += 1 }
+            if j == n {
+                if n == thresholds.len { return reject("more than three distinct thresholds") }
+                thresholds[n] = level
+                n += 1
+            }
+        } else if tree[i].Kind == N_LIVE_ATTACK {
+            if !bar_count_in(field, 1, 1) { return reject("live attack must be one bar") }
+        } else if tree[i].Kind == N_LIVE_RELEASE {
+            if !bar_count_in(field, 1, 16) { return reject("live release must be 1 to 16 bars") }
+        } else { return reject("unsupported layer setting") }
+        i = tree[i].After
+    }
+    return true
+}
+
+func validate_live(node: usize) -> bool {
+    if node == 0 { return true }
+    var macro_names: [16]str
+    var macro_values: [16]f32
+    var smoothing: [16]f64
+    var macros = 0usize
+    var states = 0usize
+    var stingers = 0usize
+    var transitions = 0usize
+    var layers: [16]bool
+    var phrase = false
+    var i = node + 1
+    while i < tree[node].After {
+        let kind = tree[i].Kind
+        let name = source_text(child(i, 0))
+        let value = source_text(child(i, 1))
+        var prior = node + 1
+        while prior < i {
+            if kind != N_LIVE_MACRO_MAP && tree[prior].Kind == kind && (kind <= N_LIVE_RECORD || source_text(child(prior, 0)) == name) {
+                if kind != N_LIVE_TRANSITION || source_text(child(prior, 1)) == value {
+                    return reject("duplicate live setting")
+                }
+            }
+            prior = tree[prior].After
+        }
+        if kind == N_LIVE_LAND {
+            if name != "now" && name != "beat" && name != "bar" && name != "2bars" && name != "4bars" && name != "phrase" {
+                return reject("invalid landing setting")
+            }
+        } else if kind == N_LIVE_PHRASE {
+            if !bar_count_in(name, 1, 64) { return reject("live phrase must be 1 to 64 bars") }
+            phrase = true
+        } else if kind == N_LIVE_COUNT_IN {
+            if !bar_count_in(name, 0, 8) { return reject("live count-in must be 0 to 8 bars") }
+        } else if kind == N_LIVE_RECORD {
+            if grid_ticks(name) == 0 { return reject("invalid live record grid") }
+        } else if kind == N_LIVE_MACRO || kind == N_LIVE_MACRO_MAP {
+            var slot = 0usize
+            while slot < macros && macro_names[slot] != name { slot += 1 }
+            var time = child(i, 2)
+            if kind == N_LIVE_MACRO_MAP {
+                time = child(i, 4)
+                if tree[time].Kind == N_IDENTIFIER { time = child(i, 5) }
+            }
+            var ms = 0.0
+            if time != 0 { ms = live_time(source_text(time)) }
+            if ms < 0.0 || (slot < macros && time != 0 && smoothing[slot] != ms) {
+                return reject("invalid macro smoothing")
+            }
+            if slot == macros {
+                if macros == macro_names.len || name.len > 64 { return reject("live macro limit exceeded") }
+                macro_names[slot] = name
+                smoothing[slot] = ms
+                macros += 1
+            } else if kind == N_LIVE_MACRO {
+                return reject("duplicate live macro")
+            }
+            if kind == N_LIVE_MACRO {
+                let level = live_number(value)
+                if level < 0.0 || level > 1.0 { return reject("invalid live macro") }
+                macro_values[slot] = level as f32
+            } else if !map_macro(i, macro_values[slot]) { return false }
+        } else if kind == N_LIVE_LAYERS {
+            if !live_lookup(node, N_LIVE_MACRO, name) { return reject("unknown layer macro") }
+            if !live_layers(i, layers[..]) { return false }
+        } else if kind == N_LIVE_STATE {
+            states += 1
+            if states > 64 || name.len > 64 || find_scene(value) == scene_count { return reject("invalid live state") }
+        } else if kind == N_LIVE_STINGER {
+            stingers += 1
+            if stingers > 64 || name.len > 64 { return reject("invalid live stinger") }
+        } else if kind == N_LIVE_TRANSITION {
+            transitions += 1
+            if transitions > 256 { return reject("more than 256 live transitions") }
+            if !live_lookup(node, N_LIVE_STATE, name) || !live_lookup(node, N_LIVE_STATE, value) {
+                return reject("unknown transition state")
+            }
+        } else { return reject("unsupported live setting") }
+        i = tree[i].After
+    }
+    i = node + 1
+    while i < tree[node].After {
+        if tree[i].Kind == N_LIVE_STINGER {
+            let t = find_track(source_text(child(i, 1)))
+            let p = find_pattern(source_text(child(i, 2)))
+            if t == track_count || p == pattern_count || layers[t] { return reject("invalid stinger track or pattern") }
+            for s in 0..scene_count {
+                if scenes[s].Bindings[t] > 1 { return reject("stinger needs a dedicated track") }
+            }
+            if !live_timing(i, 3, phrase) || !bind_pattern(t, p) { return false }
+        } else if tree[i].Kind == N_LIVE_TRANSITION && !live_timing(i, 2, phrase) {
+            return false
+        }
+        i = tree[i].After
+    }
+    return true
+}

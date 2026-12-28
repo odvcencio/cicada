@@ -1,0 +1,160 @@
+pkg cicada.schedule
+
+import std.text
+
+// A performed pattern is a loop of authored gates in ticks. Keep its
+// transitions separate from the grid so short releases retain their time.
+struct TimedNote {
+    Start: usize,
+    End: usize,
+    First: usize,
+    After: usize,
+    Group: u16,
+    Note: u8,
+    Velocity: u8,
+}
+
+var performed: [512]TimedNote
+var performed_count: usize
+var is_performance: bool
+var full_pitch_range: bool
+
+func read_performed_note(node: usize, kind: u32) -> bool {
+    if performed_count >= performed.len { return reject("more than 512 performed notes") }
+    let pitch_value = text.ParseU64(source_text(child(node, 0)).bytes())
+    let velocity = text.ParseU64(source_text(child(node, 3)).bytes())
+    if !pitch_value.ok || pitch_value.val > 127 || !velocity.ok || velocity.val == 0 || velocity.val > 127 {
+        return reject("invalid performed pitch or velocity")
+    }
+    let start = musical_tick(source_text(child(node, 1)), true)
+    let ticks = musical_tick(source_text(child(node, 2)), false)
+    if start == INVALID_TICK || ticks == 0 || ticks == INVALID_TICK || start >= grid || ticks > grid - start {
+        return reject("performed gate must fit its loop")
+    }
+    let midi = (pitch_value.val as i32) + transpose
+    if midi < 0 || midi > 127 || (!full_pitch_range && (midi < 21 || midi > 108)) {
+        return reject("invalid performed pitch for track")
+    }
+    var note = TimedNote.{ Start: start, End: start + ticks, Note: midi as u8, Velocity: velocity.val as u8 }
+    if !note_gestures(node, kind, &mut note) { return false }
+    for i in 0..performed_count {
+        let other = performed[i]
+        if note.Note == other.Note && note.Start < other.End && other.Start < note.End {
+            return reject("same-pitch performed gates cannot overlap")
+        }
+    }
+    performed[performed_count] = note
+    performed_count += 1
+    return true
+}
+
+func load_performance(index: usize) -> bool {
+    let node = patterns[index].Node
+    length = 1
+    grid = 0
+    performed_count = 0
+    gesture_group_count = 0
+    expression_count = 0
+    var has_transpose = false
+    var i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        if tree[i].Kind == N_PATTERN_ATTR {
+            let name = source_text(child(i, 0))
+            let value = attribute_value(i)
+            if name == "length" && grid == 0 {
+                if !value.ends_with("ticks") { return reject("performance length must use ticks") }
+                grid = musical_tick(value, false)
+                if grid < 30 || grid == INVALID_TICK { return reject("invalid performance length") }
+            } else if name == "transpose" && !has_transpose {
+                let n = text.ParseI64(value.bytes())
+                if !n.ok || n.val < -24 || n.val > 24 { return reject("invalid transpose") }
+                transpose = n.val as i32
+                has_transpose = true
+            } else {
+                return reject("unsupported or repeated performance attribute")
+            }
+        } else if tree[i].Kind == N_PERFORMED_GROUP {
+            if patterns[index].Kind != 6 && patterns[index].Kind != 41 {
+                return reject("gestures require acid or an authored synth")
+            }
+            if grid == 0 || !read_group(i) { return false }
+        } else if tree[i].Kind != N_PERFORMED_NOTE {
+            return reject("unsupported performance element")
+        }
+        i = tree[i].After
+    }
+    if grid == 0 { return reject("performance requires a loop length") }
+    i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        if tree[i].Kind == N_PERFORMED_NOTE && !read_performed_note(i, patterns[index].Kind) { return false }
+        i = tree[i].After
+    }
+    if performed_count == 0 { return reject("performance requires at least one note") }
+    timings[index] = Timing.{ Room: 1000, Performance: true }
+    return true
+}
+
+// Insert the transitions of each loop in chronological order. At the
+// same tick offs precede ons, member expressions and group expressions.
+func insert_transition(track: usize, first: usize, event: Event) -> bool {
+    if !append_event(track, event) { return false }
+    let base = track * EVENTS_PER_TRACK
+    var i = tracks[track].Count - 1
+    while i > first {
+        let prev = events[base + i - 1]
+        if prev.Frame < event.Frame || (prev.Frame == event.Frame && note_priority(prev) <= note_priority(event)) { break }
+        events[base + i] = prev
+        i -= 1
+    }
+    events[base + i] = event
+    return true
+}
+
+func performance_events(track: usize, start: usize, end: usize, next: usize, restart: bool) -> bool {
+    var origin = start
+    if !restart { origin -= start % grid }
+    while origin < end {
+        let first = tracks[track].Count
+        if !group_events(track, first, origin, start, end) { return false }
+        for i in 0..performed_count {
+            let note = performed[i]
+            let onset = origin + note.Start
+            if onset < start || onset >= end { continue }
+            var release = origin + note.End
+            if release > end {
+                if next >= 2 { return reject("performed gate crosses a change of pattern") }
+                release = end
+            }
+            // Performed acid notes select the accent circuit by velocity.
+            let accent = tracks[track].Kind == 6 && note.Velocity >= 96
+            let on = Event.{
+                Frame: frame_at(onset), Note: note.Note, Velocity: note.Velocity, On: true, Accent: accent,
+                Group: note.Group, Timbre: 0.5,
+            }
+            var off = Event.{ Frame: frame_at(release), Note: note.Note, Group: note.Group }
+            if !insert_transition(track, first, on) { return false }
+            if note.Group != 0 {
+                var group = group_chase(note.Group, note.Start)
+                group.Frame = on.Frame
+                if !insert_transition(track, first, group) { return false }
+            }
+            for j in note.First..note.After {
+                let point = expression_points[j]
+                if onset + point.Tick > release { break }
+                var expression = point.Value
+                expression.Note = note.Note
+                expression.Group = note.Group
+                expression.Frame = frame_at(onset + point.Tick)
+                if expression.Frame == off.Frame {
+                    if note.Group != 0 {
+                        expression.Expression = false
+                        off = expression
+                    }
+                } else if !insert_transition(track, first, expression) { return false }
+            }
+            if !insert_transition(track, first, off) { return false }
+        }
+        origin += grid
+    }
+    return true
+}

@@ -1,0 +1,130 @@
+pkg cicada.schedule
+
+import (
+    cicada.acid
+    lib.text
+)
+
+var patches: [16]acid.Params
+
+var patch_mask: [16]u32
+
+func reset_acid(track: usize) {
+    patches[track] = acid.Defaults()
+    patch_mask[track] = 0
+}
+
+func AcidParams(track: usize) -> acid.Params {
+    if Kind(track) != 6 {
+        return acid.Defaults()
+    }
+    return patches[track]
+}
+
+func acid_control(track: usize, field: str, value: str) -> bool {
+    var p = patches[track]
+    var bit = 0u32
+    if field == "filter" {
+        if value != "diode" && value != "ladder" {
+            return reject("acid filter requires diode or ladder")
+        }
+        p.Ladder = value == "ladder"
+        bit = 1
+    } else if field == "savage" {
+        if value != "on" && value != "true" && value != "off" && value != "false" {
+            return reject("savage requires on or off")
+        }
+        p.Savage = value == "on" || value == "true"
+        bit = 2
+    } else {
+        let parsed = text.ParseF64Prefix(value.bytes())
+        if !parsed.ok || parsed.consumed > value.len {
+            return reject("invalid acid parameter")
+        }
+        let suffix = str.slice(value, parsed.consumed, value.len)
+        var v = parsed.val
+        if field == "cutoff" {
+            if suffix == "kHz" || suffix == "khz" {
+                v = text.ParseF64Scaled(value.bytes()[..parsed.consumed], 3).val
+            } else if suffix != "Hz" && suffix != "hz" {
+                return reject("cutoff requires Hz or kHz")
+            }
+            if v < 20.0 || v > 8000.0 {
+                return reject("cutoff must be 20 to 8000 Hz")
+            }
+            p.Cutoff = v
+            bit = 4
+        } else if field == "decay" || field == "release" || field == "slide" {
+            if suffix == "s" {
+                v = text.ParseF64Scaled(value.bytes()[..parsed.consumed], 3).val
+            } else if suffix != "ms" {
+                return reject("acid time requires ms or s")
+            }
+            v = v / 1000.0
+            if field == "decay" && v >= 0.1 && v <= 3.0 {
+                p.Decay = v
+                bit = 8
+            }
+            if field == "release" && v >= 0.005 && v <= 0.5 {
+                p.Release = v
+                bit = 16
+            }
+            if field == "slide" && v >= 0.02 && v <= 0.2 {
+                p.Slide = v
+                bit = 32
+            }
+        } else if suffix == "" || suffix == "%" {
+            if suffix == "%" {
+                v = text.ParseF64Scaled(value.bytes()[..parsed.consumed], -2).val
+            }
+            if field == "tune" && v >= -12.0 && v <= 12.0 {
+                p.Tune = v
+                bit = 64
+            }
+            if field == "fine" && v >= -100.0 && v <= 100.0 {
+                p.Fine = v
+                bit = 128
+            }
+            if field == "detune" && v >= 0.0 && v <= 50.0 {
+                p.Detune = v
+                bit = 256
+            }
+            if field == "pw" && v >= 0.1 && v <= 0.9 {
+                p.Width = v
+                bit = 512
+            }
+            if v >= 0.0 && v <= 1.0 {
+                if field == "wave" {
+                    p.Wave = v
+                    bit = 1024
+                }
+                if field == "sub" {
+                    p.Sub = v
+                    bit = 2048
+                }
+                if field == "reso" {
+                    p.Resonance = v
+                    bit = 4096
+                }
+                if field == "envmod" {
+                    p.EnvMod = v
+                    bit = 8192
+                }
+                if field == "accent" {
+                    p.Accent = v
+                    bit = 16384
+                }
+                if field == "drive" {
+                    p.Drive = v
+                    bit = 32768
+                }
+            }
+        }
+    }
+    if bit == 0 || (patch_mask[track] & bit) != 0 {
+        return reject("invalid, repeated or unsupported acid parameter")
+    }
+    patches[track] = p
+    patch_mask[track] = patch_mask[track] | bit
+    return true
+}

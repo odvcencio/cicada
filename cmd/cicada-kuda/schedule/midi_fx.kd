@@ -1,0 +1,250 @@
+// Pattern MIDI effects run once per loop, before event scheduling. Each
+// transform works on one bounded set of pitches. The resulting notes
+// share the performance scheduler's timing and release ordering.
+pkg cicada.schedule
+
+import std.text
+
+struct MidiFx {
+    Mode: str,
+    Octaves: usize,
+    Rate: usize,
+    Gate: usize,
+    Chord: usize,
+    Scale: usize,
+    Seen: u32,
+}
+
+func midi_fx_field(name: str) -> bool {
+    return name == "arp" || name == "arp_octaves" || name == "arp_gate" || name == "arp_rate" ||
+        name == "chord" || name == "scale_lock"
+}
+
+func configure_fx(fx: &mut MidiFx, name: str, value: str) -> bool {
+    var bit = 0u32
+    if name == "arp" {
+        bit = 1
+        if value != "off" {
+            if value != "up" && value != "down" && value != "updown" && value != "random" && value != "chord" {
+                return reject("unknown arpeggiator mode")
+            }
+            fx.Mode = value
+        }
+    } else if name == "arp_octaves" {
+        bit = 2
+        let n = text.ParseU64(value.bytes())
+        if !n.ok || n.val < 1 || n.val > 4 { return reject("arp_octaves must be 1 to 4") }
+        fx.Octaves = n.val as usize
+    } else if name == "arp_rate" {
+        bit = 4
+        fx.Rate = grid_ticks(value)
+        if fx.Rate == 0 { return reject("invalid arpeggiator rate") }
+    } else if name == "arp_gate" {
+        bit = 8
+        fx.Gate = gate_value(value)
+        if fx.Gate == 0 { return reject("arp_gate must be 10 to 100 percent") }
+    } else if name == "chord" {
+        bit = 16
+        let modes: [11]str = [
+            "off", "triad", "maj7", "min7", "dom7", "sus2", "sus4", "fifth", "octaves", "dim", "aug",
+        ]
+        while fx.Chord < modes.len && modes[fx.Chord] != value { fx.Chord += 1 }
+        if fx.Chord == modes.len { return reject("unknown chord mode") }
+    } else if name == "scale_lock" {
+        bit = 32
+        let modes: [13]str = [
+            "major", "minor", "dorian", "phrygian", "harmonic_minor", "mixolydian", "pent", "lydian",
+            "locrian", "melodic", "majpent", "blues", "off",
+        ]
+        if value == "on" {
+            fx.Scale = mode_index
+            if blues_scale { fx.Scale = 11 }
+        } else {
+            fx.Scale = 0
+            while fx.Scale < modes.len && modes[fx.Scale] != value { fx.Scale += 1 }
+            if fx.Scale == modes.len { return reject("unknown scale lock") }
+        }
+    }
+    if (fx.Seen & bit) != 0 { return reject("duplicate pattern MIDI effect") }
+    fx.Seen = fx.Seen | bit
+    return true
+}
+
+func lock_pitch(note: u8, scale: usize) -> usize {
+    if scale == 12 { return note as usize }
+    var nearest = note as i32
+    var best = 13i32
+    for i in 0..8 {
+        var offset = 6i32
+        if i == 7 {
+            if scale != 11 { break }
+        } else {
+            var mode = scale
+            if mode == 11 { mode = 6 }
+            offset = scale_interval(mode, i)
+            if offset < 0 { continue }
+        }
+        let delta = ((note as i32) + 24 - tonic - offset) % 12
+        let low = (note as i32) - delta
+        if low >= 0 && delta <= best {
+            nearest = low
+            best = delta
+        }
+        if low + 12 <= 127 && 12 - delta < best {
+            nearest = low + 12
+            best = 12 - delta
+        }
+    }
+    return nearest as usize
+}
+
+struct PitchPool {
+    Pitches: [64]u8,
+    Count: usize,
+}
+
+func expand_pitches(fx: &MidiFx, step: usize, pool: &mut PitchPool) -> bool {
+    // Each four-column row ends with 255 when the chord has fewer
+    // than four intervals. A singleton leaves the original pitch.
+    let chords: [44]u8 = [
+        0, 255, 255, 255, 0, 4, 7, 255, 0, 4, 7, 11, 0, 3, 7, 10,
+        0, 4, 7, 10, 0, 2, 7, 255, 0, 5, 7, 255, 0, 7, 255, 255,
+        0, 12, 255, 255, 0, 3, 6, 255, 0, 4, 8, 255,
+    ]
+    var pitches: [128]bool
+    var octaves = 1usize
+    if fx.Mode != "" { octaves = fx.Octaves }
+    for i in 0..cells[step].Count {
+        let root = lock_pitch(cells[step].Notes[i], fx.Scale)
+        for j in 0..4 {
+            let interval = chords[fx.Chord * 4 + j]
+            if interval == 255 { break }
+            for octave in 0..octaves {
+                let pitch = root + (interval as usize) + octave * 12
+                if pitch < 128 { pitches[pitch] = true }
+            }
+        }
+    }
+    for i in 0..pitches.len {
+        if pitches[i] {
+            if !full_pitch_range && (i < 21 || i > 108) { return reject("keyboard pitches must be 21 to 108") }
+            pool.Pitches[pool.Count] = i as u8
+            pool.Count += 1
+        }
+    }
+    return pool.Count != 0
+}
+
+func arp_index(mode: str, count: usize, slot: usize, event: usize, at: usize) -> usize {
+    if mode == "down" { return count - 1 - (slot % count) }
+    if mode == "updown" && count > 2 {
+        let cycle = count * 2 - 2
+        let index = slot % cycle
+        if index >= count { return cycle - index }
+        return index
+    }
+    if mode == "random" {
+        let draw = pattern_seed * 0x9e3779b97f4a7c15u64 ^ ((event + 1) as u64) * 0x517cc1b727220a95u64 ^
+            (slot as u64) * 0x94d049bb133111ebu64 ^ (at as u64)
+        return (random_bits(draw + 0x9e3779b97f4a7c15u64) % (count as u64)) as usize
+    }
+    return slot % count
+}
+
+func fx_note(note: u8, velocity: u8, start: usize, end: usize) -> bool {
+    if start >= end { return true }
+    if performed_count == performed.len { return reject("more than 512 performed notes after MIDI effects") }
+    var at = performed_count
+    while at > 0 {
+        let prior = performed[at - 1]
+        if prior.Start < start || (prior.Start == start && prior.Note < note) { break }
+        performed[at] = prior
+        at -= 1
+    }
+    performed[at] = TimedNote.{ Start: start, End: end, Note: note, Velocity: velocity }
+    performed_count += 1
+    return true
+}
+
+func fx_slot(fx: &MidiFx, pool: &PitchPool, velocity: u8, start: usize, end: usize, index: usize) -> bool {
+    let arp = fx.Mode != ""
+    var slot = 0usize
+    var at = start
+    while at < end {
+        var stop = end
+        if arp {
+            let gate = (fx.Rate * fx.Gate + 50) / 100
+            if stop > at + gate { stop = at + gate }
+        }
+        if !arp || fx.Mode == "chord" {
+            for i in 0..pool.Count {
+                var delay = 0usize
+                if pool.Count > 1 {
+                    var n = i
+                    var spread = strum
+                    if spread < 0 {
+                        n = pool.Count - 1 - i
+                        spread = -spread
+                    }
+                    delay = (n * (spread as usize) + (pool.Count - 1) / 2) / (pool.Count - 1)
+                }
+                if at + delay >= stop { return reject("strum must fit before the chord release") }
+                if !fx_note(pool.Pitches[i], velocity, at + delay, stop) { return false }
+            }
+        } else {
+            let p = arp_index(fx.Mode, pool.Count, slot, index, start)
+            if !fx_note(pool.Pitches[p], velocity, at, stop) { return false }
+        }
+        if !arp { break }
+        slot += 1
+        at += fx.Rate
+    }
+    return true
+}
+
+// Keep this order in sync with project.ApplyMIDIFX. Precompute one
+// performance loop rather than re-running a transform on each repeat.
+func transform_grid(index: usize, fx: &MidiFx) -> bool {
+    let arp = fx.Mode != ""
+    let loop = grid * length
+    performed_count = 0
+    gesture_group_count = 0
+    var event = 0usize
+    for step in 0..length {
+        if cells[step].Count == 0 { continue }
+        let draw = pattern_seed ^ ((step as u64) << 48)
+        if !fires(draw, cells[step].Chance[0]) { continue }
+        var pool: PitchPool
+        if !expand_pitches(fx, step, &mut pool) { return false }
+        var after = step + 1
+        while after < length && cells[after].Tie { after += 1 }
+        let start = step * grid + step % 2 * odd_delay
+        var end = after * grid + after % 2 * odd_delay
+        if end > loop { end = loop }
+        var hits = cells[step].Hits[0] as usize
+        if hits == 0 { hits = 1 }
+        let stride = (end - start) / hits
+        let original = ((cells[step].Notes[0] as i32) - transpose) as u64
+        for hit in 0..hits {
+            let tick = start + stride * hit
+            var release = end
+            if hit + 1 < hits { release = tick + stride }
+            if !arp {
+                var duration = ((release - tick) * gate + 50) / 100
+                if after > step + 1 && hits == 1 && gate != 100 {
+                    duration = (after - step - 1) * grid + (grid * gate + 50) / 100
+                }
+                if tick + duration < release { release = tick + duration }
+            }
+            let velocity = adjusted_velocity(cells[step].Velocity[0], draw, hit, original)
+            if !fx_slot(fx, &pool, velocity, tick, release, event) { return false }
+            event += 1
+        }
+    }
+    if performed_count == 0 { return true }
+    length = 1
+    grid = loop
+    is_performance = true
+    timings[index] = Timing.{ Room: 1000, Performance: true }
+    return true
+}

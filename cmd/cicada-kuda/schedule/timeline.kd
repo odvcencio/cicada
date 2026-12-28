@@ -1,0 +1,376 @@
+pkg cicada.schedule
+
+// Reduce 60000/960 to 125/2 before multiplying. Even at 96000 Hz,
+// 256 entries of 999 bars of 30720 ticks now fit in u64. Round up
+// only once, at each absolute event time, to avoid drift across bars.
+func sample_at(tick: u64) -> u64 {
+    var tempo = tempo_milli
+    var origin = 0u64
+    var sample = 0u64
+    let count = anchors_through(tick)
+    if count > 0 {
+        let anchor = anchors[count - 1]
+        tempo = anchor.Step.Milli as u64
+        origin = anchor.Tick
+        sample = anchor.Sample
+    }
+    let denominator = tempo * 2
+    let numerator = (tick - origin) * 125 * sample_rate
+    return sample + (numerator + denominator - 1) / denominator
+}
+
+func frame_at(tick: usize) -> usize {
+    return sample_at(tick as u64) as usize
+}
+
+func append_event(track: usize, event: Event) -> bool {
+    let index = tracks[track].Count
+    if index >= EVENTS_PER_TRACK { return reject("more than 8192 events on one track") }
+    events[track * EVENTS_PER_TRACK + index] = event
+    tracks[track].Count += 1
+    return true
+}
+
+func note_tick(tick: usize) -> usize {
+    if (tick / grid) % 2 == 0 { return tick + note_delay }
+    return tick + note_delay + odd_delay
+}
+
+// A tie holds the entire chord until the end of the last tied cell,
+// including ties at the start of the next pattern iteration.
+func release_tick(tick: usize, step: usize, onset: usize) -> usize {
+    var duration = (note_tick(tick + grid) - onset) * gate / 100
+    if duration < 30 { duration = 30 }
+    var release = onset + duration
+    var i = 1usize
+    while i < length && cells[(step + i) % length].Tie {
+        release = note_tick(tick + (i + 1) * grid)
+        i += 1
+    }
+    return release
+}
+
+// One monophonic gate spans a chain of acid slides. The engine ignores
+// releases belonging to an old note after the next one takes over.
+var carry_slide: bool
+
+// Strum converts keyboard chords to individual performance notes. The
+// reference numbers notes by onset then pitch. Offs retain that order.
+func strummed_step(track: usize, tick: usize, step: usize, end: usize, next: usize) -> bool {
+    let count = cells[step].Count
+    var after = step + 1
+    while after < length && cells[after].Tie { after += 1 }
+    var start = tick
+    if step % 2 == 1 { start += odd_delay }
+    var stop = tick + (after - step) * grid
+    if after < length && after % 2 == 1 { stop += odd_delay }
+    // A tied performance holds all complete cells, then applies the
+    // gate to the final cell. Ordinary step ties use a different rule.
+    var duration = ((stop - start) * gate + 50) / 100
+    if after > step + 1 && gate < 100 {
+        duration = (after - step - 1) * grid + (grid * gate + 50) / 100
+    }
+    var release = start + duration
+    if release > stop { release = stop }
+    if release > end {
+        if next >= 2 { return reject("a strummed chord crosses a change of pattern") }
+        release = end
+    }
+    // Spread low to high for a positive strum, high to low for a
+    // negative one. Several offsets may round to the same tick.
+    var notes: [4]u8
+    var delays: [4]usize
+    var span = strum
+    if span < 0 { span = -span }
+    for i in 0..count {
+        let note = cells[step].Notes[i]
+        var rank = 0usize
+        for j in 0..count {
+            if strum > 0 && cells[step].Notes[j] < note { rank += 1 }
+            if strum < 0 && cells[step].Notes[j] > note { rank += 1 }
+        }
+        var delay = 0usize
+        if count > 1 { delay = (rank * (span as usize) + (count - 1) / 2) / (count - 1) }
+        if start + delay >= release { return reject("strum must fit before the chord release") }
+        var j = i
+        while j > 0 && (delays[j - 1] > delay || (delays[j - 1] == delay && notes[j - 1] > note)) {
+            delays[j] = delays[j - 1]
+            notes[j] = notes[j - 1]
+            j -= 1
+        }
+        delays[j] = delay
+        notes[j] = note
+    }
+    for i in 0..count {
+        let on = Event.{ Frame: frame_at(start + delays[i]), Note: notes[i], Velocity: cells[step].Velocity[0], On: true }
+        if !append_event(track, on) { return false }
+    }
+    for i in 0..count {
+        if !append_event(track, Event.{ Frame: frame_at(release), Note: notes[i] }) { return false }
+    }
+    return true
+}
+
+// Playback slots are per track, in pattern declaration order, with
+// explicit slot assignments reserved before all automatic ones.
+var track_slots: [64]usize
+
+func assign_slots(track: usize) -> bool {
+    var used: [64]bool
+    for s in 0..scene_count {
+        let slot = scenes[s].Bindings[track]
+        if slot >= 2 { used[slot - 2] = true }
+    }
+    if chain_nodes[track] != 0 {
+        for i in 0..runs[track].Count { used[runs[track].Slots[i] - 2] = true }
+    }
+    for p in 0..placement_count {
+        if placements[p].Track == track { used[placements[p].Slot - 2] = true }
+    }
+    var reserved: [16]bool
+    for p in 0..pattern_count {
+        if !used[p] || requested_slots[p] == 0 { continue }
+        let slot = requested_slots[p] - 1
+        if reserved[slot] { return reject("pattern slot already occupied on this track") }
+        reserved[slot] = true
+        track_slots[p] = slot
+    }
+    var free = 0usize
+    for p in 0..pattern_count {
+        if !used[p] || requested_slots[p] != 0 { continue }
+        while free < reserved.len && reserved[free] { free += 1 }
+        if free == reserved.len { return reject("more than 16 pattern slots on one track") }
+        track_slots[p] = free
+        free += 1
+    }
+    return true
+}
+
+// Match kernel/seq.ProbabilityHit and HumanizeVelocity. A step owns its
+// draw, so changing the render block size or excerpt never changes a hit.
+func random_bits(value: u64) -> u64 {
+    let a = (value ^ (value >> 30)) * 0xbf58476d1ce4e5b9u64
+    let b = (a ^ (a >> 27)) * 0x94d049bb133111ebu64
+    return b ^ (b >> 31)
+}
+
+func step_draw(track: usize, slot: usize, local: usize) -> u64 {
+    let id = pattern_seed ^ ((track as u64) << 32) ^ ((track_slots[slot - 2] as u64) << 40)
+    return id ^ (((local % length) as u64) << 48) ^ (((local / length) as u64) * 0x9e3779b97f4a7c15u64)
+}
+
+func fires(draw: u64, chance: u8) -> bool {
+    if chance == 0 { return true }
+    let sample = random_bits(draw + 0x9e3779b97f4a7c15u64) >> 40
+    return sample * 100 < ((chance as u64) << 24)
+}
+
+func adjusted_velocity(value: u8, draw: u64, hit: usize, note: u64) -> u8 {
+    if humanize == 0 { return value }
+    let x = draw ^ ((hit as u64) << 56) ^ (note * 0xd6e8feb86659fd93u64)
+    let offset = random_bits(x + 0x632be59bd9b4e019u64) % (humanize * 2 + 1)
+    let v = (value as u64) + offset
+    if v <= humanize { return 1 }
+    if v > humanize + 127 { return 127 }
+    return (v - humanize) as u8
+}
+
+// Subdivide the swung interval. Any remainder belongs to the last hit.
+// Drum lanes can have different delays, so merge the hits by timestamp.
+func drum_events(track: usize, first: usize, tick: usize, step: usize, end: usize, draw: u64) -> bool {
+    let odd = (tick / grid) % 2 != 0
+    for lane in 0..11 {
+        let velocity = cells[step].Velocity[lane]
+        if velocity == 0 || !fires(draw, cells[step].Chance[lane]) { continue }
+        var start = tick + even_delay[lane]
+        var stop = tick + grid + lane_delay[lane]
+        if odd {
+            start = tick + lane_delay[lane]
+            stop = tick + grid + even_delay[lane]
+        }
+        var hits = cells[step].Hits[lane] as usize
+        if hits == 0 { hits = 1 }
+        var drum_id = lane
+        // The choke order reverses open and closed hats in the event list.
+        if lane == 2 { drum_id = 3 }
+        if lane == 3 { drum_id = 2 }
+        for hit in 0..hits {
+            let at = start + hit * ((stop - start) / hits)
+            if at >= end { break }
+            let event = Event.{
+                Frame: frame_at(at),
+                Note: cells[step].Notes[lane],
+                Velocity: adjusted_velocity(velocity, draw, hit, drum_id as u64),
+                On: true,
+                Accent: cells[step].Accent[lane],
+            }
+            if !insert_transition(track, first, event) { return false }
+        }
+    }
+    return true
+}
+
+var slide_key: u8
+
+func note_target(track: usize, slot: usize, local: usize) -> bool {
+    let step = local % length
+    return cells[step].Count == 1 && fires(step_draw(track, slot, local), cells[step].Chance[0])
+}
+
+func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, restart: bool, restart_next: bool) -> bool {
+    if slot < 2 { return true }
+    var target = false
+    if tracks[track].Kind != 1 && next >= 2 {
+        if !load_pattern(next - 2) { return false }
+        var at = end / grid
+        if restart_next { at = 0 }
+        target = !is_performance && note_target(track, next, at)
+    }
+    if !load_pattern(slot - 2) { return false }
+    if is_performance { return performance_events(track, start, end, next, restart) }
+    let drums = tracks[track].Kind == 1
+    let keys = !drums && tracks[track].Kind != 6 && tracks[track].Kind != 36 && tracks[track].Kind != 41
+    let first = tracks[track].Count
+    var tick = start
+    while tick < end {
+        // Scene slots share the song clock. Chains and local placements
+        // restart their own pattern while swing follows absolute grid parity.
+        var local = tick / grid
+        if restart { local = (tick - start) / grid }
+        let step = local % length
+        let draw = step_draw(track, slot, local)
+        if drums {
+            if !drum_events(track, first, tick, step, end, draw) { return false }
+            tick += grid
+            continue
+        }
+        let count = cells[step].Count
+        if count == 0 || !fires(draw, cells[step].Chance[0]) {
+            tick += grid
+            continue
+        }
+        if strum != 0 {
+            if !strummed_step(track, tick, step, end, next) { return false }
+            tick += grid
+            continue
+        }
+        let onset = note_tick(tick)
+        if onset >= end { break }
+        let following = note_tick(tick + grid)
+        var hits = cells[step].Hits[0] as usize
+        if hits == 0 { hits = 1 }
+        let stride = (following - onset) / hits
+        if stride < 30 { return reject("ratchet interval is shorter than the minimum gate") }
+        let original = ((cells[step].Notes[0] as i32) - transpose) as u64
+        for hit in 0..hits {
+            let at = onset + hit * stride
+            if at >= end { break }
+            let frame = frame_at(at)
+            if carry_slide && keys {
+                // Keyboard slides release the old pitch at the new attack.
+                if !append_event(track, Event.{ Frame: frame, Note: slide_key }) { return false }
+            }
+            let velocity = adjusted_velocity(cells[step].Velocity[0], draw, hit, original)
+            for n in 0..count {
+                var on = expression_cells[step]
+                on.Frame = frame
+                on.Note = cells[step].Notes[n]
+                on.Velocity = velocity
+                on.Accent = cells[step].Accent[n]
+                on.On = true
+                on.Slide = carry_slide
+                if !append_event(track, on) { return false }
+            }
+            carry_slide = false
+            var release = at + stride * gate / 100
+            if release < at + 30 { release = at + 30 }
+            if hit + 1 == hits {
+                release = release_tick(tick, step, at)
+                if expression_cells[step].HasExpression {
+                    var tied = 1usize
+                    while tied < length && cells[(step + tied) % length].Tie {
+                        let change = note_tick(tick + grid * tied)
+                        if change >= end { break }
+                        // A tied step always applies its expression. Use the
+                        // actual grid even on repeats beyond a render page.
+                        var held = expression_cells[(step + tied) % length]
+                        held.Expression = true
+                        held.Frame = frame_at(change)
+                        held.Note = cells[step].Notes[0]
+                        if !append_event(track, held) { return false }
+                        tied += 1
+                    }
+                }
+                if cells[step].Slide {
+                    let wraps = note_target(track, slot, local + 1)
+                    if tick + grid < end {
+                        carry_slide = wraps && following < end
+                    } else if tick + grid == end && next >= 2 {
+                        carry_slide = target
+                    } else if wraps {
+                        // A live slide target holds until transport stop.
+                        release = end
+                    }
+                    if carry_slide {
+                        slide_key = cells[step].Notes[0]
+                        continue
+                    }
+                }
+            }
+            if release > end {
+                if next >= 2 { return reject("a held note crosses a change of pattern") }
+                release = end
+            }
+            for n in 0..count {
+                let off = Event.{ Frame: frame_at(release), Note: cells[step].Notes[n] }
+                if !append_event(track, off) { return false }
+            }
+        }
+        tick += grid
+    }
+    // A drum stop releases the kit at the boundary, even if the final
+    // cell was silent. Keep this event distinct from individual strikes.
+    if drums && next == 1 {
+        return append_event(track, Event.{ Frame: frame_at(end) })
+    }
+    return true
+}
+
+func timeline() -> bool {
+    if !shared_shift() || !schedule_settings() { return false }
+    return score_events()
+}
+
+func score_events() -> bool {
+    let frames = sample_at((bars as u64) * (bar_ticks as u64))
+    total_frames = frames as usize
+    if (total_frames as u64) != frames { return reject("song exceeds the frame range on this platform") }
+    // Resolve runs of the same pattern together. A keep binding or the
+    // same slot in a later scene must not interrupt sustained notes.
+    for track in 0..track_count {
+        if !assign_slots(track) { return false }
+        carry_slide = false
+        if has_arrangement() {
+            if !placement_events(track, (bars as usize) * bar_ticks) { return false }
+            continue
+        }
+        if chain_nodes[track] != 0 {
+            if !chain_events(track, (bars as usize) * bar_ticks) { return false }
+            continue
+        }
+        var active = 1usize
+        var tick = 0usize
+        var start = 0usize
+        for i in 0..entry_count {
+            let next = scenes[entries[i].Scene].Bindings[track]
+            if next != 0 && next != active {
+                if !segment(track, active, start, tick, next, false, false) { return false }
+                active = next
+                start = tick
+            }
+            tick += entries[i].Bars * bar_ticks
+        }
+        if !segment(track, active, start, tick, 1, false, false) { return false }
+    }
+    return true
+}

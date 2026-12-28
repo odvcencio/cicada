@@ -1,0 +1,385 @@
+// Compile instrument expressions in declaration order. The first four nodes
+// are always present because each noise stream is seeded by its node index.
+pkg cicada.schedule
+
+import (
+    lib.math
+    lib.text
+)
+
+enum GraphOp : u8 {
+    Literal = 0,
+    Pitch = 1,
+    Gate = 2,
+    Velocity = 3,
+    Rate = 4,
+    Add = 5,
+    Subtract = 6,
+    Multiply = 7,
+    Divide = 8,
+    Period = 9,
+    Saw = 10,
+    Square = 11,
+    Sine = 12,
+    Pm = 13,
+    Noise = 14,
+    Env = 15,
+    Adsr = 16,
+    Pulse = 17,
+    Svf = 18,
+    Ladder = 19,
+    Diode = 20,
+    Lowpass = 21,
+    Highpass = 22,
+    Comb = 23,
+    Delay = 24,
+    Mix = 25,
+    Tanh = 26,
+    Exp2 = 27,
+    Clamp = 28,
+    Lfo = 29,
+    Pressure = 30,
+    Timbre = 31,
+    Bend = 32,
+}
+
+func graph_op(name: str) -> GraphOp {
+    if name == "+" { return GraphOp.Add }
+    if name == "-" { return GraphOp.Subtract }
+    if name == "*" { return GraphOp.Multiply }
+    if name == "/" { return GraphOp.Divide }
+    if name == "period" { return GraphOp.Period }
+    if name == "saw" { return GraphOp.Saw }
+    if name == "square" { return GraphOp.Square }
+    if name == "sine" { return GraphOp.Sine }
+    if name == "pm" { return GraphOp.Pm }
+    if name == "noise" { return GraphOp.Noise }
+    if name == "env" { return GraphOp.Env }
+    if name == "adsr" { return GraphOp.Adsr }
+    if name == "pulse" { return GraphOp.Pulse }
+    if name == "svf" { return GraphOp.Svf }
+    if name == "ladder" { return GraphOp.Ladder }
+    if name == "diode" { return GraphOp.Diode }
+    if name == "lowpass" { return GraphOp.Lowpass }
+    if name == "highpass" { return GraphOp.Highpass }
+    if name == "comb" { return GraphOp.Comb }
+    if name == "delay" { return GraphOp.Delay }
+    if name == "mix" { return GraphOp.Mix }
+    if name == "tanh" { return GraphOp.Tanh }
+    if name == "exp2" { return GraphOp.Exp2 }
+    if name == "clamp" { return GraphOp.Clamp }
+    return GraphOp.Literal
+}
+
+struct GraphNode {
+    Op: GraphOp,
+    Unit: u8,
+    Value: f32,
+    Arg: [5]usize,
+    Ring: usize,
+    Param: usize,
+}
+
+struct GraphSpec {
+    Glide: f64,
+    Count: usize,
+    Output: usize,
+    Rings: usize,
+    Chords: bool,
+    Envelope: bool,
+    Poly: bool,
+    Quality: bool,
+    Release: bool,
+}
+
+struct instrument {
+    Spec: GraphSpec,
+    Nodes: [128]GraphNode,
+    Name: usize,
+    Octave: i32,
+    Stateful: usize,
+}
+
+var instruments: [64]instrument
+var instrument_count: usize
+var instrument_tracks: [16]usize
+var controls: [16][128]f32
+var overridden: [16][128]bool
+var names: [256]usize
+var indices: [256]usize
+var bindings: usize
+const invalid: usize = 128
+
+func Graph(track: usize) -> GraphSpec {
+    if Kind(track) != 41 { return GraphSpec.{} }
+    return instruments[instrument_tracks[track]].Spec
+}
+
+func Instruction(track: usize, i: usize) -> GraphNode {
+    if Kind(track) != 41 || i >= instruments[instrument_tracks[track]].Spec.Count { return GraphNode.{} }
+    var n = instruments[instrument_tracks[track]].Nodes[i]
+    if n.Param != 0 { n.Value = controls[track][i] }
+    return n
+}
+
+// Units use the initial byte of the notation type, matching call signatures.
+const UNIT_AUDIO: u8 = 97
+const UNIT_GATE: u8 = 103
+const UNIT_HZ: u8 = 104
+const UNIT_MS: u8 = 109
+const UNIT_RATIO: u8 = 117
+
+func matches_unit(unit: u8, name: str) -> bool {
+    return (name == "hz" || name == "unit" || name == "ms" || name == "db") && unit == name[0]
+}
+
+func graph_number(value: str) -> GraphNode {
+    let parsed = text.ParseF32Prefix(value.bytes())
+    if !parsed.ok { return GraphNode.{} }
+    let suffix = str.slice(value, parsed.consumed, value.len)
+    var unit = "unit"
+    var scale = 1.0
+    if suffix == "Hz" || suffix == "hz" || suffix == "HZ" {
+        unit = "hz"
+    } else if suffix == "kHz" || suffix == "khz" || suffix == "KHz" {
+        unit = "hz"
+        scale = 1000.0
+    } else if suffix == "ms" || suffix == "s" {
+        unit = "ms"
+        if suffix == "s" { scale = 1000.0 }
+    } else if suffix == "dB" || suffix == "db" {
+        unit = "db"
+    } else if suffix == "%" {
+        scale = 0.01
+    } else if suffix.len != 0 { return GraphNode.{} }
+    // Cicada rounds the mantissa to binary32 before converting units.
+    let v = ((parsed.val as f64) * scale) as f32
+    if !math.IsFiniteF32(v) { return GraphNode.{} }
+    return GraphNode.{ Op: GraphOp.Literal, Unit: unit[0], Value: v }
+}
+
+func emit_node(n: GraphNode) -> usize {
+    let i = instruments[instrument_count].Spec.Count
+    if i >= invalid || n.Unit == 0 { return invalid }
+    instruments[instrument_count].Nodes[i] = n
+    instruments[instrument_count].Spec.Count += 1
+    return i
+}
+
+func reference(name: str) -> usize {
+    if name == "pitch" { return 0 }
+    if name == "gate" { return 1 }
+    if name == "velocity" { return 2 }
+    if name == "sample_rate" { return 3 }
+    if name == "pressure" || name == "timbre" || name == "pitch_bend" {
+        var op = GraphOp.Pressure
+        if name == "timbre" { op = GraphOp.Timbre }
+        if name == "pitch_bend" { op = GraphOp.Bend }
+        for i in 4..instruments[instrument_count].Spec.Count {
+            if instruments[instrument_count].Nodes[i].Op == op { return i }
+        }
+        return emit_node(GraphNode.{ Op: op, Unit: UNIT_RATIO })
+    }
+    for i in 0..bindings {
+        if source_text(names[i]) == name { return indices[i] }
+    }
+    return invalid
+}
+
+func define(name: usize, id: usize) -> bool {
+    if id == invalid || bindings >= names.len { return reject("invalid expression, unit or graph limit") }
+    if reference(source_text(name)) != invalid { return reject("duplicate instrument symbol") }
+    names[bindings] = name
+    indices[bindings] = id
+    bindings += 1
+    return true
+}
+
+func binary_unit(op: str, a: u8, b: u8) -> u8 {
+    if a == UNIT_GATE || b == UNIT_GATE { return 0 }
+    if op == "+" || op == "-" {
+        if a == b { return a }
+    } else if op == "*" {
+        if a == UNIT_RATIO { return b }
+        if b == UNIT_RATIO || (a == UNIT_AUDIO && b == UNIT_AUDIO) { return a }
+    } else if op == "/" {
+        if a == UNIT_RATIO && b == UNIT_HZ { return UNIT_MS }
+        if b == UNIT_RATIO { return a }
+        if a == b && a != UNIT_AUDIO { return UNIT_RATIO }
+    }
+    return 0
+}
+
+func signature(op: str) -> str {
+    if op == "saw" || op == "sine" || op == "square" { return "h" }
+    if op == "noise" { return "" }
+    if op == "pm" { return "hau" }
+    if op == "env" { return "gm" }
+    if op == "adsr" { return "gmmum" }
+    if op == "pulse" { return "hu" }
+    if op == "svf" || op == "ladder" || op == "diode" { return "ahu" }
+    if op == "lowpass" || op == "highpass" { return "ah" }
+    if op == "comb" { return "amuu" }
+    if op == "delay" { return "am" }
+    if op == "mix" { return "aau" }
+    if op == "tanh" { return "a" }
+    if op == "exp2" { return "u" }
+    if op == "clamp" { return "uuu" }
+    return "?"
+}
+
+func expression(node: usize) -> usize {
+    if tree[node].Kind == N_IDENTIFIER { return reference(source_text(node)) }
+    if tree[node].Kind == N_NUMBER { return emit_node(graph_number(source_text(node))) }
+    let first = child(node, 0)
+    if tree[node].Kind == N_EXPRESSION {
+        let second = child(node, 1)
+        let a = expression(first)
+        if a == invalid || second == 0 { return a }
+        let b = expression(second)
+        if b == invalid { return invalid }
+        var op = source[tree[first].End..tree[second].Start].as_str().trim()
+        let u = binary_unit(op, instruments[instrument_count].Nodes[a].Unit, instruments[instrument_count].Nodes[b].Unit)
+        if u == UNIT_MS && op == "/" && instruments[instrument_count].Nodes[a].Unit == UNIT_RATIO { op = "period" }
+        var binary = GraphNode.{ Op: graph_op(op), Unit: u }
+        binary.Arg[0] = a
+        binary.Arg[1] = b
+        return emit_node(binary)
+    }
+    if tree[node].Kind != N_CALL_EXPR { return invalid }
+    let name = source_text(first)
+    if name == "lfo" {
+        let frequency = graph_number(source_text(child(node, 1)))
+        let wave = source_text(child(node, 2))
+        let mode = child(node, 3)
+        if frequency.Unit != UNIT_HZ || frequency.Value < 0.01f32 || frequency.Value > 20.0 ||
+            (mode != 0 && source_text(mode) != "note") || child(node, 4) != 0 { return invalid }
+        var n = GraphNode.{ Op: GraphOp.Lfo, Unit: UNIT_RATIO, Value: frequency.Value }
+        if wave == "triangle" { n.Arg[0] = 1 }
+        else if wave == "square" { n.Arg[0] = 2 }
+        else if wave == "sample-hold" { n.Arg[0] = 3 }
+        else if wave != "sine" { return invalid }
+        if mode != 0 { n.Arg[1] = 1 }
+        instruments[instrument_count].Stateful += 1
+        if instruments[instrument_count].Stateful > 32 { return invalid }
+        return emit_node(n)
+    }
+    let sig = signature(name)
+    if sig == "?" || child(node, sig.len + 1) != 0 { return invalid }
+    var n = GraphNode.{ Op: graph_op(name), Unit: UNIT_AUDIO }
+    for i in 0..sig.len {
+        let id = expression(child(node, i + 1))
+        if id == invalid || instruments[instrument_count].Nodes[id].Unit != sig[i] { return invalid }
+        n.Arg[i] = id
+    }
+    if name == "env" || name == "adsr" || name == "exp2" || name == "clamp" { n.Unit = UNIT_RATIO }
+    if name != "tanh" && name != "exp2" && name != "clamp" && name != "mix" {
+        instruments[instrument_count].Stateful += 1
+        if instruments[instrument_count].Stateful > 32 { return invalid }
+    }
+    if name == "adsr" || name == "pulse" || name == "svf" { instruments[instrument_count].Spec.Quality = true }
+    if name == "adsr" || name == "env" { instruments[instrument_count].Spec.Envelope = true }
+    if name == "adsr" { instruments[instrument_count].Spec.Release = true }
+    if name == "delay" || name == "comb" {
+        n.Ring = instruments[instrument_count].Spec.Rings
+        if n.Ring == 4 { return invalid }
+        instruments[instrument_count].Spec.Rings += 1
+    }
+    return emit_node(n)
+}
+
+func find_instrument(name: str) -> usize {
+    for i in 0..instrument_count {
+        if source_text(instruments[i].Name) == name { return i }
+    }
+    return instrument_count
+}
+
+func add_instrument(node: usize) -> bool {
+    let name = child(node, 0)
+    let k = instrument_count
+    if k == instruments.len || find_instrument(source_text(name)) != k {
+        return reject("duplicate instrument or instrument limit exceeded")
+    }
+    bindings = 0
+    instruments[k].Name = name
+    instruments[k].Octave = 2
+    instruments[k].Stateful = 0
+    instruments[k].Spec = GraphSpec.{ Glide: 60.0 }
+    emit_node(GraphNode.{ Op: GraphOp.Pitch, Unit: UNIT_HZ })
+    emit_node(GraphNode.{ Op: GraphOp.Gate, Unit: UNIT_GATE })
+    emit_node(GraphNode.{ Op: GraphOp.Velocity, Unit: UNIT_RATIO })
+    emit_node(GraphNode.{ Op: GraphOp.Rate, Unit: UNIT_HZ })
+    var i = tree[name].After
+    while i < tree[node].After && tree[i].Kind != N_VOICE_DECL {
+        let field = child(i, 0)
+        if tree[i].Kind == N_INSTRUMENT_OCTAVE {
+            let oct = text.ParseU64(source_text(field).bytes())
+            if !oct.ok || oct.val > 6 { return reject("instrument octave must be 0 to 6") }
+            instruments[k].Octave = oct.val as i32
+        } else if tree[i].Kind == N_INSTRUMENT_GLIDE {
+            let glide = graph_number(source_text(field))
+            if glide.Unit != UNIT_MS || glide.Value < 0.0 { return reject("invalid glide time") }
+            instruments[k].Spec.Glide = glide.Value as f64
+        } else if tree[i].Kind == N_INSTRUMENT_PARAM {
+            var value = child(i, 1)
+            let typed = child(i, 2) != 0
+            if typed { value = child(i, 2) }
+            var n = graph_number(source_text(value))
+            if typed && !matches_unit(n.Unit, source_text(child(i, 1))) { return reject("wrong parameter unit") }
+            n.Param = field
+            if !define(field, emit_node(n)) { return false }
+        } else { return reject("unsupported instrument property") }
+        i = tree[i].After
+    }
+    if i >= tree[node].After { return reject("expected voice declaration") }
+    let mode = child(i, 0)
+    instruments[k].Spec.Poly = source_text(mode) == "poly"
+    if !instruments[k].Spec.Poly && source_text(mode) != "mono" { return reject("expected mono or poly") }
+    var stmt = tree[mode].After
+    while stmt < tree[i].After && tree[stmt].Kind == N_LET_STMT {
+        if !define(child(stmt, 0), expression(child(stmt, 1))) { return false }
+        stmt = tree[stmt].After
+    }
+    if stmt >= tree[i].After || tree[stmt].Kind != N_OUT_STMT { return reject("expected instrument output") }
+    let result = expression(child(stmt, 0))
+    if result == invalid || instruments[k].Nodes[result].Unit != UNIT_AUDIO {
+        return reject("instrument output must be a supported audio expression")
+    }
+    instruments[k].Spec.Output = result
+    instrument_count += 1
+    return true
+}
+
+func bind_instrument(track: usize, index: usize) -> i32 {
+    instrument_tracks[track] = index
+    for i in 0..instruments[index].Spec.Count {
+        controls[track][i] = instruments[index].Nodes[i].Value
+        overridden[track][i] = false
+    }
+    return instruments[index].Octave
+}
+
+// Chords select the four-slot cohort engine for every use of the
+// instrument. Single-note sequences use the eight-slot phase spread.
+func bind_graph_pattern(track: usize, node: usize) {
+    let k = instrument_tracks[track]
+    for i in node + 1..tree[node].After {
+        if tree[i].Kind == N_CHORD_NOTE { instruments[k].Spec.Chords = true }
+    }
+}
+
+func graph_control(track: usize, name: str, value: str) -> bool {
+    let k = instrument_tracks[track]
+    for i in 4..instruments[k].Spec.Count {
+        let n = instruments[k].Nodes[i]
+        if n.Param != 0 && source_text(n.Param) == name {
+            let v = graph_number(value)
+            if v.Unit != n.Unit || overridden[track][i] { return reject("incorrect unit or duplicate parameter") }
+            controls[track][i] = v.Value
+            overridden[track][i] = true
+            return true
+        }
+    }
+    return reject("unknown instrument parameter")
+}

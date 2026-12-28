@@ -1,0 +1,251 @@
+pkg cicada.schedule
+
+import (
+    cicada.drums
+    lib.text as values
+    std.text
+)
+
+// Effects occupy their effect index after the sixteen track channels.
+const PedalChange: u32 = 1
+const PanChange: u32 = 2
+const CutoffChange: u32 = 3
+const DrumPanChange: u32 = 4
+const DrumLevelChange: u32 = 5
+const DELAY_TIME: u32 = 6
+const FeedbackChange: u32 = 7
+const WidthChange: u32 = 8
+const PingPongChange: u32 = 9
+const MixChange: u32 = 10
+const FrequencyChange: u32 = 11
+const ThresholdChange: u32 = 12
+const HighpassChange: u32 = 13
+const WowChange: u32 = 14
+const FlutterChange: u32 = 15
+const SaturationChange: u32 = 16
+const LevelChange: u32 = 17
+const ResonanceChange: u32 = 18
+const EnvModChange: u32 = 19
+const AccentChange: u32 = 20
+const MASTER_TARGET: usize = 144
+
+struct Control {
+    Frame: usize,
+    Value: f64,
+    Beats: f64,
+    Kind: u32,
+    Lane: u32,
+}
+
+struct Setting {
+    Control: Control,
+    Scene: usize,
+    Target: usize,
+}
+
+var settings: [1024]Setting
+var setting_count: usize
+var scene_tempo: [64]u32
+var scheduled_controls: [8192]Control
+var control_counts: [145]usize
+var control_starts: [145]usize
+
+func reset_actions() {
+    setting_count = 0
+    automation_count = 0
+    macro_count = 0
+    for s in 0..scene_tempo.len { scene_tempo[s] = 0 }
+    for i in 0..control_counts.len { control_counts[i] = 0 }
+}
+
+func ControlCount(track: usize) -> usize {
+    if !ready || track >= track_count { return 0 }
+    return control_counts[track]
+}
+
+func ControlAt(track: usize, index: usize) -> Control {
+    if index >= ControlCount(track) { return Control.{ } }
+    return scheduled_controls[control_starts[track] + index]
+}
+
+func MasterControlCount() -> usize {
+    if !ready { return 0 }
+    return control_counts[MASTER_TARGET]
+}
+
+func MasterControlAt(index: usize) -> Control {
+    if index >= MasterControlCount() { return Control.{ } }
+    return scheduled_controls[control_starts[MASTER_TARGET] + index]
+}
+
+func EffectControlCount(index: usize) -> usize {
+    if !ready || index >= effect_count { return 0 }
+    return control_counts[16 + index]
+}
+
+func EffectControlAt(index: usize, event: usize) -> Control {
+    if event >= EffectControlCount(index) { return Control.{ } }
+    return scheduled_controls[control_starts[16 + index] + event]
+}
+
+func add_setting(scene: usize, target: usize, value: Control) -> bool {
+    if setting_count == settings.len { return reject("more than 1024 scene settings") }
+    var i = setting_count
+    while i > 0 && settings[i - 1].Scene == scene {
+        i -= 1
+        let prior = settings[i]
+        if prior.Target == target && prior.Control.Kind == value.Kind && prior.Control.Lane == value.Lane {
+            return reject("duplicate scene setting")
+        }
+    }
+    settings[setting_count] = Setting.{ Scene: scene, Target: target, Control: value }
+    setting_count += 1
+    return true
+}
+
+func cutoff_value(value: str) -> f64 {
+    let parsed = values.ParseF64Prefix(value.bytes())
+    if !parsed.ok || parsed.consumed > value.len { return -1.0 }
+    let suffix = str.slice(value, parsed.consumed, value.len)
+    if suffix == "kHz" || suffix == "khz" {
+        return values.ParseF64Scaled(value.bytes()[..parsed.consumed], 3).val
+    }
+    if suffix == "Hz" || suffix == "hz" { return parsed.val }
+    return -1.0
+}
+
+// A qualified imported name such as fx.delay owns the parameter
+// following the last dot in fx.delay.feedback.
+func control_separator(path: str) -> usize {
+    var at = path.len
+    while at > 0 {
+        at -= 1
+        if path[at] == 46 { return at }
+    }
+    return path.len
+}
+
+func scene_setting(scene: usize, path: str, node: usize) -> bool {
+    let value = source_text(node)
+    if path == "tempo" {
+        if scene_tempo[scene] != 0 { return reject("duplicate scene tempo") }
+        let bpm = text.ParseF64(value.bytes())
+        if !bpm.ok || bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
+            return reject("scene tempo must be 20 to 300 BPM")
+        }
+        scene_tempo[scene] = (bpm.val * 1000.0 + 0.5) as u32
+        return true
+    }
+    let split = control_separator(path)
+    if split == path.len { return reject("expected a track or a scene setting") }
+    let name = str.slice(path, 0, split)
+    let field = str.slice(path, split + 1, path.len)
+    let fx = find_effect(name)
+    if fx != effect_count && effects[fx].Params.Kind == Comp && (field == "threshold" || field == "mix") {
+        var patch = Insert.{ Kind: Comp }
+        if effect_setting(&mut patch, field, value, node) == 0 { return reject("invalid scene compressor setting") }
+        if field == "mix" {
+            return add_setting(scene, 16 + fx, Control.{ Kind: MixChange, Value: patch.Mix })
+        }
+        return add_setting(scene, 16 + fx, Control.{ Kind: ThresholdChange, Value: patch.Threshold })
+    }
+    if fx != effect_count && effects[fx].Params.Kind == Delay {
+        var patch = Insert.{ Kind: Delay }
+        if effect_setting(&mut patch, field, value, node) == 0 { return reject("invalid scene delay setting") }
+        if field == "time" {
+            return add_setting(scene, 16 + fx, Control.{ Kind: DELAY_TIME, Value: patch.TimeMs, Beats: patch.Beats })
+        }
+        if field == "width" {
+            return add_setting(scene, 16 + fx, Control.{ Kind: WidthChange, Value: patch.Width })
+        }
+        if field == "pingpong" {
+            var ping = 0.0
+            if patch.Ping { ping = 1.0 }
+            return add_setting(scene, 16 + fx, Control.{ Kind: PingPongChange, Value: ping })
+        }
+        if field == "feedback" {
+            return add_setting(scene, 16 + fx, Control.{ Kind: FeedbackChange, Value: patch.Feedback })
+        }
+        return reject("unsupported scene delay setting")
+    }
+    let track = find_track(name)
+    if track == track_count { return reject("unknown scene setting target") }
+    let kind = tracks[track].Kind
+    if kind == 36 { return guitar_scene(scene, track, field, value) }
+    if field == "pan" {
+        let pan = text.ParseF64(value.bytes())
+        if !pan.ok || pan.consumed != value.len || pan.val < -1.0 || pan.val > 1.0 || strips[track].Dual {
+            return reject("invalid scene pan")
+        }
+        return add_setting(scene, track, Control.{ Kind: PanChange, Value: pan.val })
+    }
+    if kind == 6 && field == "cutoff" {
+        let hz = cutoff_value(value)
+        if hz < 20.0 || hz > 8000.0 { return reject("cutoff must be 20 to 8000 Hz") }
+        return add_setting(scene, track, Control.{ Kind: CutoffChange, Value: hz })
+    }
+    if kind == 1 {
+        let mix = drums.MixValue(field, value)
+        if !mix.Ok { return reject("unsupported scene drum setting") }
+        var key = DrumLevelChange
+        if mix.IsPan { key = DrumPanChange }
+        return add_setting(scene, track, Control.{ Kind: key, Value: mix.Value, Lane: mix.Lane })
+    }
+    if (kind == 24 || kind == 27) && field == "sustain" {
+        let n = text.ParseF64(value.bytes())
+        if !n.ok || n.consumed != value.len || n.val < 0.0 || n.val > 1.0 { return reject("invalid sustain value") }
+        return add_setting(scene, track, Control.{ Kind: PedalChange, Value: n.val })
+    }
+    return reject("unsupported scene setting")
+}
+
+// Group control changes by track or effect. Within each group preserve
+// scene order and use the same anchored clock as notes and excerpts.
+func schedule_settings() -> bool {
+    if !has_arrangement() { anchor_count = 0 }
+    for i in 0..control_counts.len { control_counts[i] = 0 }
+    var tick = 0usize
+    var count = macro_count
+    for m in 0..macro_count { control_counts[macro_controls[m].Target] += 1 }
+    for i in 0..entry_count {
+        let scene = entries[i].Scene
+        let milli = scene_tempo[scene]
+        if milli != 0 && !anchor_tempo(tick, milli) { return false }
+        for j in 0..setting_count {
+            if settings[j].Scene != scene { continue }
+            if count == scheduled_controls.len { return reject("more than 8192 scheduled scene controls") }
+            control_counts[settings[j].Target] += 1
+            count += 1
+        }
+        tick += entries[i].Bars * bar_ticks
+    }
+    if !prepare_automation() { return false }
+    if count + automation_used > scheduled_controls.len { return reject("more than 8192 prepared controls") }
+    if count + automation_used == 0 { return true }
+    var pos = 0usize
+    for i in 0..control_counts.len {
+        control_starts[i] = pos
+        pos += control_counts[i]
+        control_counts[i] = 0
+    }
+    for m in 0..macro_count {
+        let target = macro_controls[m].Target
+        scheduled_controls[control_starts[target] + control_counts[target]] = macro_controls[m].Control
+        control_counts[target] += 1
+    }
+    tick = 0
+    for i in 0..entry_count {
+        let scene = entries[i].Scene
+        for j in 0..setting_count {
+            if settings[j].Scene != scene { continue }
+            let target = settings[j].Target
+            var value = settings[j].Control
+            value.Frame = frame_at(tick)
+            scheduled_controls[control_starts[target] + control_counts[target]] = value
+            control_counts[target] += 1
+        }
+        tick += entries[i].Bars * bar_ticks
+    }
+    merge_automation()
+    return true
+}

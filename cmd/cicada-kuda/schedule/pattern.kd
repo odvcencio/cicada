@@ -1,0 +1,521 @@
+pkg cicada.schedule
+
+import std.text
+
+// One pattern is expanded at a time. A melodic cell has up to four
+// simultaneous pitches. Drum lanes have independent velocity and accent.
+struct Cell {
+    Count: usize,
+    Notes: [11]u8,
+    Chance: [11]u8,
+    Hits: [11]u8,
+    Velocity: [11]u8,
+    Accent: [11]bool,
+    Tie: bool,
+    Slide: bool,
+}
+
+var cells: [64]Cell
+var length: usize
+var grid: usize
+var gate: usize
+var transpose: i32
+var acid_pattern: bool
+var odd_delay: usize
+var lane_delay: [11]usize
+
+// The same probability and ratchet syntax applies to both individual
+// notes and drum hits. Omitted modifiers retain their full defaults.
+func hit_modifiers(token: str, cell: &mut Cell, lane: usize) -> bool {
+    var pos = 0usize
+    while pos < token.len {
+        let kind = token[pos]
+        pos += 1
+        let start = pos
+        while pos < token.len && token[pos] >= 48 && token[pos] <= 57 { pos += 1 }
+        let n = text.ParseU64(token.bytes()[start..pos])
+        if kind == 42 {
+            if !n.ok || n.val < 2 || n.val > 8 { return reject("ratchet must be 2 to 8") }
+            cell.Hits[lane] = n.val as u8
+        } else if kind == 63 || kind == 37 {
+            if !n.ok || n.val < 1 || n.val > 99 { return reject("probability must be 1 to 99") }
+            cell.Chance[lane] = n.val as u8
+        } else {
+            return reject("unsupported hit modifier")
+        }
+    }
+    return true
+}
+
+var pattern_seed: u64
+var humanize: u64
+var requested_slots: [64]usize
+
+func melodic_step(node: usize, octave: i32) -> bool {
+    let token = source_text(node)
+    if token == "|" { return true }
+    if length >= cells.len { return reject("more than 64 steps in pattern") }
+    let at = length
+    length += 1
+    if token == "." { return true }
+    if token == "-" {
+        cells[at].Tie = true
+        return true
+    }
+    let note = child(node, 0)
+    if tree[note].Kind == N_ACID_NOTE {
+        return add_pitch(note, octave, &mut cells[at])
+    }
+    if acid_pattern { return reject("acid tuplets are not supported") }
+    if tree[note].Kind != N_CHORD_NOTE { return reject("unsupported note syntax") }
+    var i = note + 1
+    while i < tree[note].After {
+        if tree[i].Kind == N_CHORD_PITCH {
+            if !add_pitch(i, octave, &mut cells[at]) { return false }
+        } else if source_text(i) == "^" {
+            for j in 0..cells[at].Count { cells[at].Accent[j] = true }
+        } else if source_text(i).starts_with("?") || source_text(i).starts_with("%") {
+            if !hit_modifiers(source_text(i), &mut cells[at], 0) { return false }
+        } else {
+            return reject("only accents and probability are supported on chords")
+        }
+        i = tree[i].After
+    }
+    if cells[at].Count < 2 { return reject("a chord needs at least two pitches") }
+    return true
+}
+
+// Match engine.patternEventBefore. An open hat must start before a
+// simultaneous closed hat can choke it.
+func lane_index(name: str) -> usize {
+    let names: [11]str = ["bd", "sd", "oh", "ch", "cp", "rs", "lt", "mt", "ht", "cb", "cy"]
+    for i in 0..names.len {
+        if names[i] == name { return i }
+    }
+    return names.len
+}
+
+func drum_lane(node: usize, seen: []mut bool) -> bool {
+    let notes: [11]u8 = [36, 38, 46, 42, 39, 37, 45, 47, 50, 56, 49]
+    let label = child(node, 0)
+    var name = source_text(label)
+    if tree[label].Kind == N_DRUM_LANE_LABEL {
+        name = str.slice(name, 0, name.len - 1)
+    }
+    let lane = lane_index(name)
+    if lane >= seen.len || seen[lane] { return reject("unknown or repeated drum lane") }
+    seen[lane] = true
+    var step = 0usize
+    var i = tree[label].After
+    while i < tree[node].After {
+        if step >= cells.len { return reject("more than 64 drum steps") }
+        let token = source_text(i)
+        if token != "." {
+            var velocity = 100u8
+            if token.len == 0 || (token[0] != 88 && token[0] != 120) { return reject("malformed drum hit") }
+            if token[0] == 88 {
+                cells[step].Accent[lane] = true
+                velocity = 127
+            }
+            var pos = 1usize
+            if token.len > 1 && token[1] >= 49 && token[1] <= 57 {
+                velocity = (token[1] - 48) * 14
+                pos = 2
+            }
+            if pos < token.len && !hit_modifiers(str.slice(token, pos, token.len), &mut cells[step], lane) {
+                return false
+            }
+            cells[step].Notes[lane] = notes[lane]
+            cells[step].Velocity[lane] = velocity
+        }
+        i = tree[i].After
+        step += 1
+    }
+    if step == 0 || (length != 0 && step != length) {
+        return reject("drum lanes must have the same nonzero length")
+    }
+    length = step
+    return true
+}
+
+// A step is a fraction of a whole note in every meter. Restrict scene
+// transitions to whole cells by requiring an exact number per bar.
+func grid_ticks(value: str) -> usize {
+    var slash = 0usize
+    while slash < value.len && value[slash] != 47 { slash += 1 }
+    if slash == 0 || slash + 1 >= value.len { return 0 }
+    if value[0] == 48 || value[slash + 1] == 48 { return 0 }
+    var last = value.len
+    var num = TICKS_PER_WHOLE as u64
+    var den = 1u64
+    if value[last - 1] == 84 || value[last - 1] == 116 {
+        last -= 1
+        num *= 2
+        den = 3
+    } else if value[last - 1] == 46 {
+        last -= 1
+        num *= 3
+        den = 2
+    }
+    let top = text.ParseU64(value.bytes()[0..slash])
+    let bottom = text.ParseU64(value.bytes()[slash + 1..last])
+    if !top.ok || !bottom.ok || top.val > 4294967295u64 || bottom.val > 4294967295u64 { return 0 }
+    num *= top.val
+    den *= bottom.val
+    if den == 0 || num % den != 0 { return 0 }
+    let ticks = num / den
+    if ticks < 30 || ticks > 3840 || (bar_ticks as u64) % ticks != 0 { return 0 }
+    return ticks as usize
+}
+
+// Swing is specified in hundredths of a percent, then rounded to
+// thousandths of one cell. Keep zero distinct from an explicit 50%.
+func swing_value(value: str) -> usize {
+    var n = value.len
+    if n > 0 && value[n - 1] == 37 { n -= 1 }
+    var percent = 0usize
+    var scale = 0usize
+    for i in 0..n {
+        let c = value[i]
+        if c == 46 && scale == 0 && i != 0 {
+            scale = 1
+            continue
+        }
+        if c < 48 || c > 57 || scale >= 100 || percent > 7500 { return 0 }
+        percent = percent * 10 + (c - 48) as usize
+        scale *= 10
+    }
+    if scale == 1 { return 0 }
+    if scale == 0 { scale = 1 }
+    percent *= 100 / scale
+    if percent < 5000 || percent > 7500 { return 0 }
+    return (percent - 5000 + 2) / 5 + 1
+}
+
+// Convert to ticks without rounding the tempo or milliseconds first.
+// Milliseconds keep three decimal places. Exact half ticks round away
+// from zero. Use a sentinel outside the valid range, as zero is valid.
+const NO_OFFSET: i32 = 1000
+
+func offset_ticks(value: str) -> i32 {
+    if value == "0" { return 0 }
+    if value.ends_with("ticks") {
+        let n = text.ParseI64(value.bytes()[..value.len - 5])
+        if !n.ok || n.val < -240 || n.val > 240 { return NO_OFFSET }
+        return n.val as i32
+    }
+    if !value.ends_with("ms") { return NO_OFFSET }
+    var start = 0usize
+    if value[0] == 45 || value[0] == 43 { start = 1 }
+    let end = value.len - 2
+    let dot = text.SplitNextEnd(value.bytes(), start, 46)
+    var stop = end
+    if dot < stop { stop = dot }
+    let whole = text.ParseU64(value.bytes()[start..stop])
+    if !whole.ok || whole.val > 120 { return NO_OFFSET }
+    var milli = whole.val * 1000
+    var place = 100u64
+    var i = stop + 1
+    while i < end {
+        let c = value[i]
+        if c < 48 || c > 57 || (whole.val == 120 && c != 48) { return NO_OFFSET }
+        milli += ((c - 48) as u64) * place
+        place /= 10
+        i += 1
+    }
+    let ticks = ((milli * tempo_milli + 31250000) / 62500000) as i32
+    if value[0] == 45 { return -ticks }
+    return ticks
+}
+
+// Only played parts set the shared shift. A silent lane still needs
+// valid syntax and must respect the quarter-cell nudge limit.
+struct Timing {
+    Earliest: i32,
+    Room: i32,
+    Strum: bool,
+    Performance: bool,
+}
+
+var timings: [64]Timing
+var shift: i32
+var note_delay: usize
+var even_delay: [11]usize
+var strum: i32
+
+func delay_after_shift(ticks: i32) -> usize {
+    if ticks + shift < 0 { return 0 }
+    return (ticks + shift) as usize
+}
+
+func swing_offsets(index: usize, swing: usize, overrides: []usize, nudge: i32, nudges: []i32) -> bool {
+    let limit = (grid / 4) as i32
+    if nudge < -limit || nudge > limit { return reject("nudge exceeds a quarter of a step") }
+    var permille = 0usize
+    if swing != 0 { permille = swing - 1 }
+    odd_delay = (grid * permille + 500) / 1000
+    note_delay = delay_after_shift(nudge)
+    var timing = Timing.{ Room: grid as i32, Strum: strum != 0 }
+    if !patterns[index].Drums {
+        if grid - odd_delay < 30 { return reject("swing shortens a keyboard step below the minimum 30-tick gate") }
+        if nudge < 0 { timing.Earliest = nudge }
+        timing.Room = ((grid - odd_delay) as i32) - nudge
+        timings[index] = timing
+        return true
+    }
+    for lane in 0..lane_delay.len {
+        var offset = nudge
+        if nudges[lane] != NO_OFFSET { offset = nudges[lane] }
+        if offset < -limit || offset > limit { return reject("lane nudge exceeds a quarter of a step") }
+        var swing_ticks = odd_delay
+        if overrides[lane] != 0 {
+            swing_ticks = (grid * (overrides[lane] - 1) + 500) / 1000
+        }
+        even_delay[lane] = delay_after_shift(offset)
+        lane_delay[lane] = even_delay[lane] + swing_ticks
+        for j in 0..length {
+            if cells[j].Velocity[lane] == 0 { continue }
+            if offset < timing.Earliest { timing.Earliest = offset }
+            let room = ((grid - swing_ticks) as i32) - offset
+            if room < timing.Room { timing.Room = room }
+            break
+        }
+    }
+    timings[index] = timing
+    return true
+}
+
+func shared_shift() -> bool {
+    shift = 0
+    for i in 0..pattern_count {
+        if patterns[i].Used && -timings[i].Earliest > shift { shift = -timings[i].Earliest }
+    }
+    for i in 0..pattern_count {
+        if !patterns[i].Used { continue }
+        if timings[i].Performance && shift > 0 { return reject("an early nudge cannot shift a performance") }
+        if timings[i].Strum && shift > 0 { return reject("an early nudge cannot shift a strummed pattern") }
+        if shift >= timings[i].Room { return reject("nudge and swing delay a step past its next grid line") }
+    }
+    return true
+}
+
+func gate_value(value: str) -> usize {
+    var n = value.len
+    if n > 0 && value[n - 1] == 37 { n -= 1 }
+    let g = text.ParseU64(value.bytes()[0..n])
+    if !g.ok || g.val < 10 || g.val > 100 { return 0 }
+    return g.val as usize
+}
+
+// The grammar hides _signed_tick_count from the named tree. Recover
+// only that final token, leaving any preceding comments out of it.
+func attribute_value(node: usize) -> str {
+    let token = child(node, 1)
+    if token != 0 { return source_text(token) }
+    let attr = source_text(node)
+    if !attr.ends_with("ticks") { return "" }
+    var i = attr.len - 5
+    while i > 0 && attr[i - 1] >= 48 && attr[i - 1] <= 57 { i -= 1 }
+    if i == 0 || attr[i - 1] != 45 { return "" }
+    return str.slice(attr, i - 1, attr.len)
+}
+
+// The named tree retains numbers. Holding dots are anonymous grammar
+// tokens, so read only the gaps between numbers and skip line comments.
+func velocity_row(node: usize) -> bool {
+    var i = node + 1
+    var at = tree[node].Start
+    var step = 0usize
+    var velocity = 0u8
+    while at < tree[node].End {
+        if i < tree[node].After && tree[i].Start == at {
+            let n = text.ParseU64(source_text(i).bytes())
+            if !n.ok || n.val == 0 || n.val > 127 { return reject("velocity must be 1 to 127 or a dot") }
+            velocity = n.val as u8
+            at = tree[i].End
+            i = tree[i].After
+        } else if source[at] == 46 {
+            at += 1
+        } else {
+            if source[at] == 47 && at + 1 < tree[node].End && source[at + 1] == 47 {
+                while at < tree[node].End && source[at] != 10 { at += 1 }
+            } else {
+                at += 1
+            }
+            continue
+        }
+        if step >= length { return reject("velocity row must match the expanded pattern length") }
+        if velocity == 0 && cells[step].Count != 0 { return reject("velocity dot needs an earlier value") }
+        for n in 0..cells[step].Count { cells[step].Velocity[n] = velocity }
+        step += 1
+    }
+    if step != length { return reject("velocity row must match the expanded pattern length") }
+    return true
+}
+
+func unrestricted_pitch(kind: u32) -> bool {
+    return kind == 6 || (kind >= 25 && kind <= 36) || kind == 40 || kind == 41
+}
+
+// A plain notes pattern is compiled once with the representative track's
+// octave and gate. A second voice can reuse those pitches if it can play
+// them without reinterpreting chords, tuplets, or voice-specific controls.
+func shared_melody(index: usize, kind: u32) -> bool {
+    if !load_pattern(index) { return false }
+    if is_performance || strum != 0 { return reject("unsupported shared performance pattern") }
+    let node = patterns[index].Node
+    var i = node + 1
+    while i < tree[node].After {
+        if tree[i].Kind == N_EXPRESSION_ROW { return reject("shared expression requires matching voices") }
+        i = tree[i].After
+    }
+    for step in 0..length {
+        if cells[step].Count > 1 { return reject("a chord cannot be shared with an acid track") }
+        if cells[step].Slide && kind == 40 { return reject("unsupported sampler slide") }
+        if cells[step].Count == 1 && !unrestricted_pitch(kind) {
+            let note = cells[step].Notes[0]
+            if note < 21 || note > 108 { return reject("keyboard pitches must be in the range 21 to 108") }
+        }
+    }
+    return true
+}
+
+func load_pattern(index: usize) -> bool {
+    let octave = patterns[index].Octave
+    acid_pattern = patterns[index].Acid
+    let node = patterns[index].Node
+    length = 0
+    grid = 240
+    gate = patterns[index].Gate
+    if gate == 0 { gate = 55 }
+    transpose = 0
+    phrase_transpose = 0
+    pattern_seed = seed
+    humanize = 0
+    requested_slots[index] = 0
+    full_pitch_range = unrestricted_pitch(patterns[index].Kind)
+    is_performance = tree[node].Kind == N_PERFORMANCE_PATTERN
+    if is_performance { return load_performance(index) }
+    for i in 0..cells.len {
+        cells[i] = Cell.{ }
+        expression_cells[i] = Event.{ Timbre: 0.5, Rate: 5.0 }
+    }
+    var lanes: [11]bool
+    var swing = 0usize
+    var overrides: [11]usize
+    var steps = 0usize
+    var nudge = NO_OFFSET
+    var nudges: [11]i32
+    for lane in 0..nudges.len { nudges[lane] = NO_OFFSET }
+    strum = NO_OFFSET
+    var expressions = 0u32
+    var has_velocity = false
+    var fx = MidiFx.{ Octaves: 1, Rate: 240, Gate: 80, Scale: 12 }
+    var has_gate = false
+    var has_seed = false
+    var has_humanize = false
+    var has_step = false
+    var has_transpose = false
+    var i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        let kind = tree[i].Kind
+        if kind == N_PATTERN_ATTR {
+            let name = source_text(child(i, 0))
+            let value = attribute_value(i)
+            if midi_fx_field(name) && !patterns[index].Drums && !acid_pattern {
+                if !configure_fx(&mut fx, name, value) { return false }
+            } else if name == "gate" && !has_gate {
+                gate = gate_value(value)
+                if gate == 0 { return reject("gate must be 10 to 100 percent") }
+                has_gate = true
+            } else if name == "seed" && !has_seed {
+                let n = text.ParseU64(value.bytes())
+                if !n.ok || n.val > 4294967295u64 { return reject("pattern seed must fit in 32 bits") }
+                pattern_seed = n.val
+                has_seed = true
+            } else if name == "humanize" && !has_humanize {
+                let n = text.ParseU64(value.bytes())
+                if !n.ok || n.val > 32 { return reject("humanize must be 0 to 32") }
+                humanize = n.val
+                has_humanize = true
+            } else if name == "slot" && requested_slots[index] == 0 {
+                let n = text.ParseU64(value.bytes())
+                if !n.ok || n.val > 15 { return reject("slot must be 0 to 15") }
+                requested_slots[index] = (n.val as usize) + 1
+            } else if name == "swing" && swing == 0 {
+                swing = swing_value(value)
+                if swing == 0 { return reject("swing must be 50 to 75 percent with up to two decimals") }
+            } else if name.starts_with("swing_") && patterns[index].Drums {
+                let lane = lane_index(str.slice(name, 6, name.len))
+                if lane >= overrides.len || overrides[lane] != 0 { return reject("unknown or repeated swing lane") }
+                overrides[lane] = swing_value(value)
+                if overrides[lane] == 0 { return reject("lane swing must be 50 to 75 percent") }
+            } else if name == "nudge" && nudge == NO_OFFSET {
+                nudge = offset_ticks(value)
+                if nudge < -240 || nudge > 240 { return reject("invalid nudge in ms or ticks") }
+            } else if name.starts_with("nudge_") && patterns[index].Drums {
+                let lane = lane_index(str.slice(name, 6, name.len))
+                if lane >= nudges.len || nudges[lane] != NO_OFFSET { return reject("unknown or repeated nudge lane") }
+                nudges[lane] = offset_ticks(value)
+                if nudges[lane] < -240 || nudges[lane] > 240 { return reject("invalid lane nudge in ms or ticks") }
+            } else if name == "strum" && strum == NO_OFFSET && !patterns[index].Drums && !acid_pattern {
+                strum = offset_ticks(value)
+                if strum == NO_OFFSET { return reject("invalid strum in ms or ticks") }
+            } else if name == "step" && !has_step {
+                grid = grid_ticks(value)
+                if grid == 0 { return reject("step must divide the bar into exact 30 to 3840 tick cells") }
+                has_step = true
+            } else if name == "steps" && steps == 0 {
+                let n = text.ParseU64(value.bytes())
+                if !n.ok || n.val < 1 || n.val > 64 { return reject("steps must be 1 to 64") }
+                steps = n.val as usize
+            } else if name == "transpose" && !has_transpose {
+                let t = text.ParseI64(value.bytes())
+                if !t.ok || t.val < -24 || t.val > 24 || (patterns[index].Drums && t.val != 0) {
+                    return reject("invalid transpose")
+                }
+                transpose = t.val as i32
+                has_transpose = true
+            } else {
+                return reject("unsupported or repeated pattern attribute")
+            }
+        } else if kind == N_EXPRESSION_ROW {
+            if !expression_row(i, patterns[index].Kind, &mut expressions) { return false }
+        } else if kind == N_VELOCITY_ROW {
+            if has_velocity { return reject("duplicate velocity row") }
+            if !velocity_row(i) { return false }
+            has_velocity = true
+        } else if kind == N_PHRASE_USE {
+            if !expand_phrase(i, octave) { return false }
+        } else if kind == N_ACID_STEP {
+            if !melodic_step(i, octave) { return false }
+        } else if kind == N_DRUM_LANE {
+            if !drum_lane(i, lanes[..]) { return false }
+        } else {
+            return reject("unsupported pattern element")
+        }
+        i = tree[i].After
+    }
+    if length == 0 || (steps != 0 && length != steps) {
+        return reject("empty pattern or declared step count mismatch")
+    }
+    if nudge == NO_OFFSET { nudge = 0 }
+    if strum == NO_OFFSET { strum = 0 }
+    if strum != 0 && nudge != 0 { return reject("strum cannot be combined with nudge") }
+    for j in 0..length {
+        if cells[j].Slide && cells[(j + 1) % length].Count > 1 { return reject("a slide cannot target a chord") }
+        if cells[j].Slide && patterns[index].Kind == 40 { return reject("unsupported sampler slide") }
+        if strum != 0 && (cells[j].Chance[0] != 0 || cells[j].Hits[0] != 0 || cells[j].Slide || humanize != 0) {
+            return reject("unsupported step modifier in strummed pattern")
+        }
+    }
+    if expressions != 0 && (strum != 0 || fx.Mode != "" || fx.Chord != 0 || fx.Scale != 12) {
+        return reject("unsupported MIDI effects on expressed steps")
+    }
+    if !swing_offsets(index, swing, overrides[..], nudge, nudges[..]) { return false }
+    if fx.Mode != "" || fx.Chord != 0 || fx.Scale != 12 {
+        if nudge != 0 { return reject("unsupported nudge with MIDI effects") }
+        return transform_grid(index, &fx)
+    }
+    return true
+}

@@ -1,0 +1,460 @@
+pkg cicada.schedule
+
+import std.text
+
+struct Pattern {
+    Kind: u32,
+    NameNode: usize,
+    Node: usize,
+    Gate: usize,
+    Octave: i32,
+    Acid: bool,
+    Drums: bool,
+    Used: bool,
+}
+
+struct Scene {
+    NameNode: usize,
+    Node: usize,
+    Bindings: [16]usize,
+}
+
+struct Entry {
+    Scene: usize,
+    Bars: usize,
+}
+
+var patterns: [64]Pattern
+var scenes: [64]Scene
+var entries: [256]Entry
+var pattern_count: usize
+var scene_count: usize
+var entry_count: usize
+
+func tempo(value: str) -> bool {
+    var whole = 0u64
+    var places = 0u64
+    for i in 0..value.len {
+        let c = value[i]
+        if c == 46 && places == 0 && i > 0 {
+            places = 1
+            continue
+        }
+        if c < 48 || c > 57 || places >= 1000 || whole > 300000 { return false }
+        whole = whole * 10 + (c - 48) as u64
+        places *= 10
+    }
+    if places == 1 { return false }
+    if places == 0 { places = 1 }
+    tempo_milli = whole * (1000 / places)
+    return tempo_milli >= 20000 && tempo_milli <= 300000
+}
+
+// A meter changes the bar clock. Beat groups mark accents for export
+// and display without shifting any step or changing its velocity.
+func read_meter(value: str, groups: str) -> bool {
+    let split = text.SplitNextEnd(value.bytes(), 0, 47)
+    if split == value.len { return reject("expected a meter fraction") }
+    let beats = text.ParseU64(value.bytes()[..split])
+    let unit = text.ParseU64(value.bytes()[split + 1..])
+    if !beats.ok || beats.val < 1 || beats.val > 32 || !unit.ok ||
+        (unit.val != 2 && unit.val != 4 && unit.val != 8 && unit.val != 16) {
+        return reject("meter requires 1 to 32 beats and a unit of 2, 4, 8 or 16")
+    }
+    bar_ticks = (beats.val as usize) * (TICKS_PER_WHOLE / (unit.val as usize))
+    if bar_ticks > 8 * TICKS_PER_WHOLE { return reject("a bar may last at most 30720 ticks") }
+    if groups.len != 0 {
+        var pos = 0usize
+        var sum = 0u64
+        while pos < groups.len {
+            let end = text.SplitNextEnd(groups.bytes(), pos, 43)
+            let n = text.ParseU64(groups.bytes()[pos..end])
+            if !n.ok || n.val < 1 || n.val > 32 { return reject("beat groups must be 1 to 32") }
+            sum += n.val
+            pos = end + 1
+        }
+        if sum != beats.val { return reject("beat groups must add up to the meter numerator") }
+    }
+    meter_beats = beats.val as u32
+    meter_unit = unit.val as u32
+    meter_in_header = meter_beats != 4 || meter_unit != 4 || groups.len != 0
+    return true
+}
+
+func find_track(name: str) -> usize {
+    for i in 0..track_count {
+        if source_text(tracks[i].NameNode) == name { return i }
+    }
+    return track_count
+}
+
+var imported_keys: bool
+
+func add_track(node: usize) -> bool {
+    let name = source_text(child(node, 0))
+    let voice = child(node, 1)
+    var kind = source_text(voice)
+    let preset = find_preset(kind)
+    if preset != 0 {
+        kind = source_text(find_setting(preset, "instrument", false))
+    }
+    let builtin = kind.starts_with("builtin.")
+    if builtin {
+        kind = str.slice(kind, 8, kind.len)
+    } else if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && find_instrument(kind) == instrument_count && find_kit(kind) == kit_count {
+        if !imported_keys || source_text(child(voice, 0)) != "keys" || child(voice, 2) != 0 {
+            return reject("unknown instrument namespace")
+        }
+        kind = source_text(child(voice, 1))
+        if kind == "acid" || kind == "drums" { return reject("unknown std/keys preset") }
+    }
+    if track_count >= tracks.len { return reject("more than 16 tracks") }
+    if find_track(name) != track_count { return reject("duplicate track name") }
+    var t = Track.{ NameNode: child(node, 0), Octave: 2 }
+    if kind == "drums" { t.Kind = 1 }
+    if kind == "fm_bass" { t.Kind = 2 }
+    if kind == "poly_keys" { t.Kind = 3 }
+    if kind == "fm_ep" { t.Kind = 4 }
+    if kind == "bell_keys" { t.Kind = 5 }
+    if kind == "acid" { t.Kind = 6 }
+    if t.Kind == 0 { t.Kind = extra_kind(kind) }
+    if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && t.Kind >= 24 { return reject("unknown std/keys preset") }
+    if !builtin {
+        let index = find_instrument(kind)
+        if index != instrument_count {
+            t.Kind = 41
+            t.Octave = bind_instrument(track_count, index)
+        }
+    }
+    if t.Kind == 0 && !builtin && use_kit(track_count, kind) { t.Kind = 1 }
+    if t.Kind == 0 { return reject("unsupported track voice") }
+    chains[track_count] = Chain.{ }
+    reset_strip(track_count)
+    if t.Kind == 6 { reset_acid(track_count) }
+    if t.Kind == 24 || t.Kind == 27 { reset_piano(track_count) }
+    reset_extra(track_count, t.Kind)
+    if fm_kind(t.Kind) { reset_fm(track_count, t.Kind) }
+    if t.Kind == 1 { reset_drum_controls(track_count) }
+    var seen = false
+    var seen_level = false
+    var seen_mute = false
+    var seen_pan = false
+    var i = tree[voice].After
+    var limit = tree[node].After
+    var defaults = false
+    while i < limit || (!defaults && preset != 0) {
+        if i >= limit {
+            defaults = true
+            i = tree[child(preset, 0)].After
+            limit = tree[preset].After
+            continue
+        }
+        if tree[i].Kind == N_CHAIN_DECL {
+            if !add_chain(track_count, i) { return false }
+            i = tree[i].After
+            continue
+        }
+        var param = child(i, 0)
+        if defaults {
+            param = i
+            let name = source_text(child(i, 0))
+            if name == "instrument" || find_setting(node, name, true) != 0 {
+                i = tree[i].After
+                continue
+            }
+        }
+        if tree[i].Kind == N_MIX_SETTING && tree[param].Kind == N_SEND_DECL {
+            if !add_send(track_count, param) { return false }
+            i = tree[i].After
+            continue
+        }
+        if (!defaults && tree[i].Kind != N_MIX_SETTING) || tree[param].Kind != N_PARAM_DECL {
+            return reject("unsupported track setting")
+        }
+        let field = source_text(child(param, 0))
+        let value = source_text(child(param, 1))
+        if field == "octave" && t.Kind != 1 && !seen {
+            let n = text.ParseU64(value.bytes())
+            if !n.ok || n.val > 6 { return reject("octave must be 0 to 6") }
+            t.Octave = n.val as i32
+            seen = true
+        } else if field == "voices" && t.Kind != 1 && t.Kind != 6 && t.Voices == 0 {
+            let n = text.ParseU64(value.bytes())
+            if !n.ok || n.val < 1 || n.val > 8 { return reject("voices must be 1 to 8") }
+            if t.Kind >= 25 && t.Kind <= 36 { return reject("instrument has a fixed voice count") }
+            if t.Kind == 24 && n.val != 8 { return reject("piano requires eight voices") }
+            t.Voices = n.val as usize
+        } else if field == "insert" {
+            if chains[track_count].Value != 0 { return reject("repeated insert setting") }
+            chains[track_count].Value = child(param, 1)
+        } else if field == "out" || field == "bus" || field == "send_pre" || field == "send_a" || field == "send_b" {
+            if !route_param(track_count, field, value, child(param, 1)) { return false }
+        } else if strip_field(field) {
+            if !strip_control(track_count, field, value) { return false }
+        } else if field == "pan" {
+            let v = text.ParseF64(value.bytes())
+            if seen_pan || !v.ok || v.consumed != value.len || v.val < -1.0 || v.val > 1.0 {
+                return reject("pan must be one unitless value from -1 to 1")
+            }
+            t.Pan = v.val
+            seen_pan = true
+        } else if field == "mute" {
+            if seen_mute || (value != "on" && value != "true" && value != "off" && value != "false") {
+                return reject("mute must be on or off")
+            }
+            t.Muted = value == "on" || value == "true"
+            seen_mute = true
+        } else if field == "level" && !seen_level && value == "off" {
+            t.Muted = true
+            seen_level = true
+        } else if field == "level" && !seen_level {
+            if value.len < 3 { return reject("level requires a dB value") }
+            let unit = str.slice(value, value.len - 2, value.len)
+            if unit != "dB" && unit != "db" { return reject("level requires a dB value") }
+            let v = text.ParseF64(value.bytes()[..value.len - 2])
+            if !v.ok || v.consumed != value.len - 2 || v.val < -60.0 || v.val > 6.0 {
+                return reject("level must be -60 to 6 dB")
+            }
+            t.Level = v.val
+            t.HasLevel = true
+            seen_level = true
+        } else if t.Kind == 6 && field == "gate" && t.Gate == 0 {
+            t.Gate = gate_value(value)
+            if t.Gate == 0 { return reject("gate must be 10 to 100 percent") }
+        } else if t.Kind == 6 && field != "gate" && field != "level" && field != "octave" {
+            if !acid_control(track_count, field, value) { return false }
+        } else if t.Kind == 1 && field != "level" {
+            if !kit_control(track_count, field, value) { return false }
+        } else if (t.Kind == 24 || t.Kind == 27) && field == "sustain" {
+            if !piano_sustain(track_count, value) { return false }
+        } else if t.Kind == 41 {
+            if !graph_control(track_count, field, value) { return false }
+        } else if extra_patch(t.Kind) {
+            if !extra_control(track_count, field, value) { return false }
+        } else if fm_kind(t.Kind) {
+            if !fm_control(track_count, field, value) { return false }
+        } else {
+            return reject("unsupported or repeated track setting")
+        }
+        i = tree[i].After
+    }
+    if extra_patch(t.Kind) && !extra_valid(track_count) { return false }
+    if fm_kind(t.Kind) && !fm_valid(track_count) { return false }
+    if !strip_valid(track_count, t.Pan) { return false }
+    tracks[track_count] = t
+    track_count += 1
+    return true
+}
+
+func find_pattern(name: str) -> usize {
+    for i in 0..pattern_count {
+        if source_text(patterns[i].NameNode) == name { return i }
+    }
+    return pattern_count
+}
+
+func find_scene(name: str) -> usize {
+    for i in 0..scene_count {
+        if source_text(scenes[i].NameNode) == name { return i }
+    }
+    return scene_count
+}
+
+func bind_pattern(t: usize, p: usize) -> bool {
+    if p == pattern_count { return reject("unknown pattern in scene") }
+    if patterns[p].Drums != (tracks[t].Kind == 1) {
+        return reject("pattern does not match track kind")
+    }
+    if tracks[t].Kind == 41 { bind_graph_pattern(t, patterns[p].Node) }
+    let acid = tracks[t].Kind == 6
+    if tree[patterns[p].Node].Kind == N_ACID_PATTERN && !acid {
+        return reject("acid patterns require an acid track")
+    }
+    if !patterns[p].Used {
+        // The project compiler resolves each pattern once, using
+        // its first scene binding to choose the home octave.
+        patterns[p].Kind = tracks[t].Kind
+        patterns[p].Octave = tracks[t].Octave
+        patterns[p].Gate = tracks[t].Gate
+        patterns[p].Acid = acid
+        patterns[p].Used = true
+        if !load_pattern(p) { return false }
+    } else if acid != patterns[p].Acid {
+        return shared_melody(p, tracks[t].Kind)
+    }
+    return true
+}
+
+// Bindings use zero for keep, one for stop and two plus the pattern index
+// for a slot. An explicit pattern named stop takes priority over that alias.
+func bind_scene(index: usize) -> bool {
+    let node = scenes[index].Node
+    var assigned: [16]bool
+    var i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        let target = child(child(i, 0), 0)
+        let value = child(child(i, 1), 0)
+        if tree[target].Kind != N_IDENTIFIER || source_text(target) == "tempo" {
+            if !scene_setting(index, source_text(target), value) { return false }
+            i = tree[i].After
+            continue
+        }
+        if tree[value].Kind != N_IDENTIFIER && tree[value].Kind != N_QUALIFIED_NAME {
+            return reject("expected a pattern name in scene")
+        }
+        let t = find_track(source_text(target))
+        if t == track_count || assigned[t] { return reject("unknown or repeated track in scene") }
+        assigned[t] = true
+        let name = source_text(value)
+        let p = find_pattern(name)
+        if name == "off" || (name == "stop" && p == pattern_count) {
+            scenes[index].Bindings[t] = 1
+        } else if name != "keep" {
+            if !bind_pattern(t, p) { return false }
+            scenes[index].Bindings[t] = p + 2
+        }
+        i = tree[i].After
+    }
+    return true
+}
+
+func read_song(node: usize) -> bool {
+    var i = node + 1
+    while i < tree[node].After {
+        if entry_count >= entries.len { return reject("more than 256 song entries") }
+        let scene = find_scene(source_text(child(i, 0)))
+        if scene == scene_count { return reject("unknown scene in song") }
+        var span = 1usize
+        let count = child(i, 1)
+        if count != 0 {
+            let n = text.ParseU64(source_text(count).bytes())
+            if !n.ok || n.val < 1 || n.val > 999 { return reject("song entry requires 1 to 999 bars") }
+            span = n.val as usize
+        }
+        bars += span as u32
+        entries[entry_count] = Entry.{ Scene: scene, Bars: span }
+        entry_count += 1
+        i = tree[i].After
+    }
+    if entry_count == 0 { return reject("a nonempty song is required") }
+    return true
+}
+
+func declarations() -> bool {
+    reset_notation()
+    reset_kits()
+    instrument_count = 0
+    preset_count = 0
+    var decl = 2usize
+    while decl < tree[1].After {
+        if tree[decl].Kind == N_PRESET_DECL && !add_preset(decl) { return false }
+        if tree[decl].Kind == N_INSTRUMENT_DECL && !add_instrument(decl) { return false }
+        decl = tree[decl].After
+    }
+    // Lane programs can be declared after their kit.
+    decl = 2
+    while decl < tree[1].After {
+        if tree[decl].Kind == N_KIT_DECL && !add_kit(decl) { return false }
+        decl = tree[decl].After
+    }
+    imported_keys = false
+    var live = 0usize
+    var midi = 0usize
+    var song = 0usize
+    var edition = 1u32
+    var has_key = false
+    var has_seed = false
+    var has_title = false
+    var has_tempo = false
+    var has_meter = false
+    var i = 2usize
+    while i < tree[1].After {
+        let kind = tree[i].Kind
+        let name = source_text(child(i, 0))
+        if kind == N_INTEGER {
+            if source_text(i) != "1" && source_text(i) != "2" { return reject("unsupported score edition") }
+            if source_text(i) == "2" { edition = 2 }
+        } else if kind == N_IMPORT_DECL {
+            if edition != 2 || name != "\"std/keys\"" || imported_keys || child(i, 1) != 0 {
+                return reject("unsupported or repeated import")
+            }
+            imported_keys = true
+        } else if kind == N_LIVE_DECL {
+            if live != 0 { return reject("duplicate live block") }
+            live = i
+        } else if kind == N_MIDI_DECL {
+            if midi != 0 || edition != 2 { return reject("MIDI requires edition 2 and one block") }
+            midi = i
+        } else if kind == N_AUTOMATE_DECL {
+            if edition != 2 { return reject("automation requires edition 2") }
+            if !add_automation(i) { return false }
+        } else if kind == N_EXPORT_DECL {
+            if !check_export(i) { return false }
+        } else if kind == N_FX_DECL {
+            if !add_effect(i, edition) { return false }
+        } else if kind == N_TITLE_DECL {
+            if has_title { return reject("duplicate title") }
+            has_title = true
+        } else if kind == N_TEMPO_DECL {
+            if has_tempo || !tempo(name) { return reject("expected one tempo from 20 to 300 BPM") }
+            has_tempo = true
+        } else if kind == N_METER_DECL {
+            if has_meter { return reject("duplicate meter") }
+            if !read_meter(name, source_text(child(i, 1))) { return false }
+            has_meter = true
+        } else if kind == N_SEED_DECL {
+            let n = text.ParseU64(name.bytes())
+            if has_seed || !n.ok || n.val > 4294967295u64 { return reject("expected one 32-bit seed") }
+            seed = n.val
+            has_seed = true
+        } else if kind == N_KEY_DECL {
+            if has_key || !key(name, source_text(child(i, 1))) { return reject("invalid or duplicate key") }
+            has_key = true
+        } else if kind == N_INSTRUMENT_DECL || kind == N_PRESET_DECL || kind == N_KIT_DECL {
+            // Compiled before track binding so forward references work.
+        } else if kind == N_TRACK_DECL {
+            if !add_track(i) { return false }
+        } else if kind == N_DRUM_PATTERN || kind == N_NOTE_PATTERN || kind == N_ACID_PATTERN || kind == N_PERFORMANCE_PATTERN {
+            if pattern_count >= patterns.len { return reject("more than 64 patterns") }
+            if find_pattern(name) != pattern_count { return reject("duplicate pattern name") }
+            patterns[pattern_count] = Pattern.{
+                NameNode: child(i, 0),
+                Node: i,
+                Octave: 2,
+                Acid: kind == N_ACID_PATTERN,
+                Drums: kind == N_DRUM_PATTERN,
+            }
+            pattern_count += 1
+        } else if kind == N_SCENE_DECL {
+            if scene_count >= scenes.len { return reject("more than 64 scenes") }
+            if find_scene(name) != scene_count { return reject("duplicate scene name") }
+            scenes[scene_count] = Scene.{ NameNode: child(i, 0), Node: i }
+            scene_count += 1
+        } else if kind == N_BUS_DECL || kind == N_MASTER_DECL {
+            if !add_bus(i) { return false }
+        } else if kind == N_PHRASE_DECL {
+            if !add_phrase(i) { return false }
+        } else if kind == N_ARRANGE_DECL {
+            if edition != 2 { return reject("arrange requires edition 2") }
+            if !add_arrangement(i) { return false }
+        } else if kind == N_SONG_DECL {
+            if song != 0 { return reject("duplicate song") }
+            song = i
+        } else {
+            return reject("unsupported score declaration")
+        }
+        i = tree[i].After
+    }
+    if track_count == 0 || (!has_arrangement() && song == 0) { return reject("a track and a song are required") }
+    if !bind_inserts() { return false }
+    for s in 0..scene_count {
+        if !bind_scene(s) { return false }
+    }
+    if !bind_arrangement(song) { return false }
+    if !plan_kit_slots() { return false }
+    if !validate_live(live) || !validate_midi(midi) { return false }
+    for p in 0..pattern_count {
+        if !patterns[p].Used && !load_pattern(p) { return false }
+    }
+    return song == 0 || read_song(song)
+}

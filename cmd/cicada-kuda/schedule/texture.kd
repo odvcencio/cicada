@@ -1,0 +1,290 @@
+pkg cicada.schedule
+
+import (
+    cicada.voices
+    lib.text
+)
+
+struct texture_settings {
+    Patch: voices.Texture,
+    Seen: [26]bool,
+}
+
+var textures: [16]texture_settings
+
+func reset_texture(track: usize, kind: u32) {
+    textures[track] = texture_settings.{ Patch: voices.TextureDefaults(kind) }
+}
+
+func texture_kind(track: usize) -> bool {
+    return textures[track].Patch.Kind != 0
+}
+
+func texture_valid(track: usize) -> bool {
+    if !voices.ValidTexture(&textures[track].Patch) {
+        return reject("wavetable or granular parameter outside its range")
+    }
+    return true
+}
+
+func texture_value(field: str, value: str) -> text.ParseF64Result {
+    let x = text.ParseF64Prefix(value.bytes())
+    if !x.ok {
+        return x
+    }
+    let unit = str.slice(value, x.consumed, value.len)
+    if field == "attack" || field == "decay" || field == "release" || field == "grain_ms" || field == "filter_attack" || field == "filter_decay" || field == "glide" {
+        var ms = x
+        if unit == "s" || unit == "S" {
+            ms = text.ParseF64Scaled(value.bytes()[..x.consumed], 3)
+        } else if unit != "ms" && unit != "MS" && unit != "mS" && unit != "Ms" {
+            return text.ParseF64Result.{  }
+        }
+        if field != "grain_ms" {
+            ms.val /= 1000.0
+        }
+        return ms
+    }
+    if field == "cutoff" || field == "lfo_rate" {
+        if unit == "hz" || unit == "Hz" || unit == "hZ" || unit == "HZ" {
+            return x
+        }
+        return text.ParseF64Result.{  }
+    }
+    if unit == "%" {
+        return text.ParseF64Scaled(value.bytes()[..x.consumed], -2)
+    }
+    if unit == "" {
+        return x
+    }
+    return text.ParseF64Result.{  }
+}
+
+func table_index(value: str) -> usize {
+    if value == "basic" {
+        return 0
+    }
+    if value == "reese" {
+        return 1
+    }
+    if value == "formant" {
+        return 2
+    }
+    if value == "bell" {
+        return 3
+    }
+    if value == "vocal" {
+        return 4
+    }
+    if value == "analog" {
+        return 5
+    }
+    if value == "pwm" {
+        return 6
+    }
+    if value == "acid" {
+        return 7
+    }
+    if value == "fm_bass" {
+        return 8
+    }
+    if value == "pluck" {
+        return 9
+    }
+    if value == "organ" {
+        return 10
+    }
+    if value == "pad" {
+        return 11
+    }
+    return 255
+}
+
+func source_index(value: str) -> u8 {
+    if value == "shimmer" {
+        return 0
+    }
+    if value == "choir" {
+        return 1
+    }
+    if value == "glass" {
+        return 2
+    }
+    if value == "warm" {
+        return 3
+    }
+    if value == "air" {
+        return 4
+    }
+    if value == "cloud" {
+        return 5
+    }
+    if value == "tape_pad" {
+        return 6
+    }
+    if value == "crystal" {
+        return 7
+    }
+    if value == "sub_drone" {
+        return 8
+    }
+    if value == "vocal_halo" {
+        return 9
+    }
+    return 255
+}
+
+func filter_index(value: str) -> u8 {
+    if value == "svf" {
+        return 0
+    }
+    if value == "ladder" {
+        return 1
+    }
+    if value == "bandpass" {
+        return 2
+    }
+    if value == "highpass" {
+        return 3
+    }
+    return 255
+}
+
+func texture_control(track: usize, field: str, value: str) -> bool {
+    var p = textures[track].Patch
+    var id = 0usize
+    if field == "table" && p.Kind == 34 {
+        p.Table = table_index(value)
+    } else if field == "source" && p.Kind == 35 {
+        p.Source = source_index(value)
+    } else if field == "filter" && p.Kind == 34 {
+        id = 1
+        p.Filter = filter_index(value)
+    } else {
+        let n = texture_value(field, value)
+        if !n.ok {
+            return reject("invalid wavetable or granular setting or unit")
+        }
+        let x = n.val
+        if field == "attack" {
+            id = 2
+            p.Attack = x
+        } else if field == "decay" {
+            id = 3
+            p.Decay = x
+        } else if field == "sustain" {
+            id = 4
+            p.Sustain = x
+        } else if field == "release" {
+            id = 5
+            p.Release = x
+        } else if p.Kind == 34 {
+            if field == "unison" {
+                if !(x >= 1.0 && x <= 7.0) || ((x as u32) as f64) != x {
+                    return reject("unison must be an integer from 1 to 7")
+                }
+                id = 6
+                p.Unison = x as u32
+            } else if field == "morph" {
+                id = 7
+                p.Wave.Morph = x
+            } else if field == "detune" {
+                id = 8
+                p.Wave.Detune = x
+            } else if field == "cutoff" {
+                id = 9
+                p.Wave.Cutoff = x
+            } else if field == "res" {
+                id = 10
+                p.Wave.Res = x
+            } else if field == "env_amt" {
+                id = 11
+                p.Wave.EnvAmt = x
+            } else if field == "gain" {
+                id = 12
+                p.Wave.Gain = x
+            } else if field == "drive" {
+                id = 13
+                p.Wave.Drive = x
+            } else if field == "sub" {
+                id = 14
+                p.Wave.Sub = x
+            } else if field == "filter_attack" {
+                id = 15
+                p.FilterAttack = x
+            } else if field == "filter_decay" {
+                id = 16
+                p.FilterDecay = x
+            } else if field == "filter_sustain" {
+                id = 17
+                p.FilterSustain = x
+            } else if field == "vel_cutoff" {
+                id = 18
+                p.Wave.VelCutoff = x
+            } else if field == "keytrack" {
+                id = 19
+                p.Wave.Keytrack = x
+            } else if field == "glide" {
+                id = 20
+                p.Glide = x
+            } else if field == "morph_env" {
+                id = 21
+                p.Wave.MorphEnv = x
+            } else if field == "lfo_rate" {
+                id = 22
+                p.Wave.LFORate = x
+            } else if field == "lfo_morph" {
+                id = 23
+                p.Wave.LFOMorph = x
+            } else if field == "lfo_cutoff" {
+                id = 24
+                p.Wave.LFOCutoff = x
+            } else if field == "lfo_pitch" {
+                id = 25
+                p.Wave.LFOPitch = x
+            } else {
+                return reject("unknown wave setting")
+            }
+        } else {
+            if field == "density" {
+                id = 6
+                p.Grain.Density = x
+            } else if field == "grain_ms" {
+                id = 7
+                p.Grain.GrainMS = x
+            } else if field == "position" {
+                id = 8
+                p.Grain.Position = x
+            } else if field == "spray" {
+                id = 9
+                p.Grain.Spray = x
+            } else if field == "pitch" {
+                id = 10
+                p.Grain.Pitch = x
+            } else if field == "spread" {
+                id = 11
+                p.Grain.Spread = x
+            } else if field == "gain" {
+                id = 12
+                p.Grain.Gain = x
+            } else if field == "warmth" {
+                id = 13
+                p.Warmth = x
+            } else if field == "width" {
+                id = 14
+                p.Width = x
+            } else if field == "shimmer" {
+                id = 15
+                p.Shimmer = x
+            } else {
+                return reject("unknown grain setting")
+            }
+        }
+    }
+    if textures[track].Seen[id] {
+        return reject("repeated wavetable or granular setting")
+    }
+    textures[track].Seen[id] = true
+    textures[track].Patch = p
+    return true
+}

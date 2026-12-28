@@ -1,0 +1,72 @@
+pkg cicada.schedule
+
+import std.text
+
+struct TempoStep {
+    Bar: u32,
+    Milli: u32,
+}
+
+struct Anchor {
+    Tick: u64,
+    Sample: u64,
+    Step: TempoStep,
+}
+
+var anchors: [256]Anchor
+var anchor_count: usize
+
+// Upper bound for the last tempo in effect at a tick. The original
+// score tempo applies until the first change, possibly at tick zero.
+func anchors_through(tick: u64) -> usize {
+    var lo = 0usize
+    var hi = anchor_count
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if anchors[mid].Tick > tick { hi = mid } else { lo = mid + 1 }
+    }
+    return lo
+}
+
+func add_tempo(node: usize, tick: usize) -> bool {
+    let value = source_text(child(node, 1))
+    let bpm = text.ParseF64(value.bytes())
+    if !bpm.ok || bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
+        return reject("arrangement tempo must be 20 to 300 BPM")
+    }
+    let milli = (bpm.val * 1000.0 + 0.5) as u32
+    return anchor_tempo(tick, milli)
+}
+
+func anchor_tempo(tick: usize, milli: u32) -> bool {
+    var previous = tempo_milli as u32
+    if anchor_count > 0 { previous = anchors[anchor_count - 1].Step.Milli }
+    if previous == milli { return true }
+    if anchor_count == anchors.len { return reject("more than 256 tempo changes") }
+    // Clock.Reanchor computes the boundary sample at the old tempo.
+    let step = TempoStep.{ Bar: (tick / bar_ticks) as u32, Milli: milli }
+    anchors[anchor_count] = Anchor.{ Tick: tick as u64, Sample: sample_at(tick as u64), Step: step }
+    anchor_count += 1
+    return true
+}
+
+// The cica chunk stores absolute bar numbers. On an excerpt, a prior
+// change becomes the initial tempo step at the first included bar.
+func tempo_first(from: u32) -> usize {
+    let n = anchors_through((from as u64) * (bar_ticks as u64))
+    if n == 0 { return 0 }
+    return n - 1
+}
+
+func TempoCount(from: u32) -> usize {
+    if !ready || from >= bars { return 0 }
+    let end = (bars as u64) * (bar_ticks as u64)
+    return anchors_through(end - 1) - tempo_first(from)
+}
+
+func TempoAt(from: u32, index: usize) -> TempoStep {
+    if index >= TempoCount(from) { return TempoStep.{ } }
+    var step = anchors[tempo_first(from) + index].Step
+    if step.Bar < from { step.Bar = from }
+    return step
+}

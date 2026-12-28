@@ -1,0 +1,23 @@
+pkg cicada.schedule
+
+import cicada.drums
+
+var drum_settings: [16]drums.Controls
+
+func reset_drum_controls(track: usize) {
+    drum_settings[track] = drums.Controls.{  }
+}
+
+func drum_control(track: usize, field: str, value: str) -> bool {
+    if !drums.SetControl(&mut drum_settings[track], field, value) {
+        return reject("unsupported, invalid or repeated drum setting")
+    }
+    return true
+}
+
+func DrumControls(track: usize) -> drums.Controls {
+    if Kind(track) != 1 {
+        return drums.Controls.{  }
+    }
+    return drum_settings[track]
+}

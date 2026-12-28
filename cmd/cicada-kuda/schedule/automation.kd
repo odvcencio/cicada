@@ -1,0 +1,380 @@
+// Automation is compiled after the tempo map is known. Sample the
+// reference four-tick grid, thinning in the parameter's control space.
+pkg cicada.schedule
+
+import (
+    lib.math
+    std.text
+)
+
+struct AutomationLane {
+    Target: usize,
+    Mapping: usize,
+    Start: usize,
+    End: usize,
+    Low: f64,
+    High: f64,
+    Step: f64,
+    Kind: u32,
+    Log: bool,
+}
+
+struct AutomationPoint {
+    Tick: usize,
+    Value: f64,
+    Curve: f64,
+    Shape: str,
+}
+
+struct AutomationValue {
+    Tick: usize,
+    Value: f64,
+    Measure: f64,
+}
+
+var automation_nodes: [32]usize
+// A macro can drive several destinations. Expand it into one lane per
+// binding, with a shared limit on prepared commands.
+var automation_lanes: [48]AutomationLane
+var automation_prepared: usize
+var automation_count: usize
+var automation_values: [8192]AutomationValue
+var automation_used: usize
+var automation_grid_steps: usize
+
+func add_automation(node: usize) -> bool {
+    if automation_count == automation_nodes.len { return reject("more than 32 automation lanes") }
+    automation_nodes[automation_count] = node
+    automation_count += 1
+    return true
+}
+
+func automation_target(path: str, lane: &mut AutomationLane) -> bool {
+    let split = control_separator(path)
+    if split == path.len { return reject("expected a qualified automation path") }
+    let name = str.slice(path, 0, split)
+    let field = str.slice(path, split + 1, path.len)
+    let track = find_track(name)
+    let fx = find_effect(name)
+    lane.High = 1.0
+    if name == "master" && field == "level" {
+        lane.Kind = LevelChange
+        lane.Target = MASTER_TARGET
+        lane.Low = -60.0
+        lane.High = 6.0
+    } else if track != track_count {
+        lane.Target = track
+        if field == "level" && !tracks[track].Muted {
+            lane.Kind = LevelChange
+            lane.Low = -60.0
+            lane.High = 6.0
+        } else if field == "pan" && !strips[track].Dual {
+            lane.Kind = PanChange
+            lane.Low = -1.0
+        } else if field == "cutoff" && tracks[track].Kind == 6 {
+            lane.Kind = CutoffChange
+            lane.Low = 20.0
+            lane.High = 8000.0
+            lane.Log = true
+        } else if field == "reso" && tracks[track].Kind == 6 {
+            lane.Kind = ResonanceChange
+        } else if field == "envmod" && tracks[track].Kind == 6 {
+            lane.Kind = EnvModChange
+        } else if field == "accent" && tracks[track].Kind == 6 {
+            lane.Kind = AccentChange
+        } else if field == "sustain" && (tracks[track].Kind == 24 || tracks[track].Kind == 27) {
+            lane.Kind = PedalChange
+        }
+    } else if fx != effect_count {
+        let kind = effects[fx].Params.Kind
+        lane.Target = 16 + fx
+        if (kind == Delay || kind == Tape) && field == "highpass" {
+            lane.Kind = HighpassChange
+            lane.Low = 20.0
+            lane.High = 2000.0
+            lane.Log = true
+        } else if kind == Delay && field == "width" {
+            lane.Kind = WidthChange
+        } else if kind == Tape && field == "wow" {
+            lane.Kind = WowChange
+        } else if kind == Tape && field == "flutter" {
+            lane.Kind = FlutterChange
+        } else if kind == Tape && field == "saturation" {
+            lane.Kind = SaturationChange
+        } else if (kind == Delay || kind == Tape) && field == "feedback" {
+            lane.Kind = FeedbackChange
+            lane.High = 0.95
+        } else if (kind == Drive || kind == Reverb || kind == Comp) && field == "mix" {
+            lane.Kind = MixChange
+        } else if kind == Eq && field == "frequency" {
+            lane.Kind = FrequencyChange
+            lane.Low = 10.0
+            lane.High = 19845.0
+            lane.Log = true
+        } else if kind == Comp && field == "threshold" {
+            lane.Kind = ThresholdChange
+            lane.Low = -60.0
+            lane.High = 0.0
+        }
+    }
+    if lane.Kind == 0 { return reject("unsupported automation lane") }
+    lane.Step = (lane.High - lane.Low) / 4096.0
+    if lane.Kind == ThresholdChange { lane.Step = 40.0 / 4096.0 }
+    if lane.Log { lane.Step = (math.LogF64(lane.High) - math.LogF64(lane.Low)) / 4096.0 }
+    return true
+}
+
+func automation_end() -> usize {
+    if !has_arrangement() { return (bars as usize) * bar_ticks }
+    var last = 0usize
+    for i in 0..placement_count {
+        let placement = placements[i]
+        if placement.Slot != 0 && placement.End > last { last = placement.End }
+    }
+    return last
+}
+
+func control_value(lane: &AutomationLane, value_node: usize, point: &mut AutomationPoint) -> bool {
+    let value = source_text(value_node)
+    if lane.Kind == LevelChange {
+        if !value.ends_with("dB") && !value.ends_with("db") { return reject("automation level requires dB") }
+        let n = text.ParseF64(value.bytes()[..value.len - 2])
+        if !n.ok || n.consumed + 2 != value.len { return reject("invalid automation level") }
+        point.Value = n.val
+    } else if lane.Mapping == 0 && lane.Target >= 16 {
+        var patch = Insert.{ Kind: effects[lane.Target - 16].Params.Kind }
+        var key = "mix"
+        if lane.Kind == WowChange { key = "wow" }
+        if lane.Kind == FlutterChange { key = "flutter" }
+        if lane.Kind == SaturationChange { key = "saturation" }
+        if lane.Kind == HighpassChange { key = "highpass" }
+        if lane.Kind == WidthChange { key = "width" }
+        if lane.Kind == FeedbackChange { key = "feedback" }
+        if lane.Kind == FrequencyChange { key = "frequency" }
+        if lane.Kind == ThresholdChange { key = "threshold" }
+        if effect_setting(&mut patch, key, value, value_node) == 0 { return reject("invalid automation value") }
+        point.Value = patch.Mix
+        if lane.Kind == WowChange { point.Value = patch.Wow }
+        if lane.Kind == FlutterChange { point.Value = patch.Flutter }
+        if lane.Kind == SaturationChange { point.Value = patch.Saturation }
+        if lane.Kind == HighpassChange { point.Value = patch.Highpass }
+        if lane.Kind == WidthChange { point.Value = patch.Width }
+        if lane.Kind == FeedbackChange { point.Value = patch.Feedback }
+        if lane.Kind == FrequencyChange { point.Value = patch.Bands[0].Frequency }
+        if lane.Kind == ThresholdChange { point.Value = patch.Threshold }
+    } else if lane.Kind == CutoffChange {
+        point.Value = cutoff_value(value)
+    } else {
+        let n = text.ParseF64(value.bytes())
+        if !n.ok || n.consumed != value.len { return reject("expected a numeric automation value") }
+        point.Value = n.val
+    }
+    if point.Value < lane.Low || point.Value > lane.High { return reject("automation value out of range") }
+    return true
+}
+
+func automation_point(lane: &AutomationLane, node: usize, point: &mut AutomationPoint) -> bool {
+    if tree[node].Kind != N_AUTOMATION_POINT { return reject("unsupported automation recall") }
+    point.Tick = musical_tick(source_text(child(node, 0)), true)
+    if point.Tick == INVALID_TICK || point.Tick % 240 != 0 || point.Tick > automation_end() {
+        return reject("automation positions must lie on sixteenths within the song")
+    }
+    if !control_value(lane, child(node, 1), point) { return false }
+    let shape = source_text(child(node, 2))
+    if shape != "" && shape != "linear" && shape != "exponential" && shape != "step" && shape != "smooth" && shape != "curve" {
+        return reject("unknown automation shape")
+    }
+    point.Shape = shape
+    let tension = child(node, 3)
+    if shape == "curve" {
+        let token = source_text(tension)
+        let n = text.ParseF64(token.bytes())
+        if !n.ok || n.consumed != token.len || n.val < -8.0 || n.val > 8.0 {
+            return reject("curve requires a tension from -8 to 8")
+        }
+        point.Curve = n.val
+    } else if tension != 0 {
+        return reject("only a curve takes tension")
+    }
+    return true
+}
+
+func emit_automation(lane: &AutomationLane, tick: usize, value: f64, endpoint: bool) -> bool {
+    var n = value
+    if n < lane.Low { n = lane.Low }
+    if n > lane.High { n = lane.High }
+    let exact = (n as f32) as f64
+    if automation_used > lane.Start {
+        let previous = automation_values[automation_used - 1]
+        if !endpoint && tick - previous.Tick < 240 {
+            var measure = n
+            if lane.Log { measure = math.LogF64(n) }
+            let difference = measure - previous.Measure
+            if difference > -lane.Step && difference < lane.Step { return true }
+        }
+        if previous.Value == exact { return true }
+    }
+    if automation_used == automation_values.len { return reject("more than 8192 prepared controls") }
+    var measure = exact
+    if lane.Log { measure = math.LogF64(exact) }
+    automation_values[automation_used] = AutomationValue.{ Tick: tick, Value: exact, Measure: measure }
+    automation_used += 1
+    control_counts[lane.Target] += 1
+    return true
+}
+
+func ramp(lane: &AutomationLane, a: &AutomationPoint, b: &AutomationPoint) -> bool {
+    if b.Shape == "step" || a.Value == b.Value { return true }
+    var x = a.Value
+    var y = b.Value
+    if lane.Log {
+        x = math.LogF64(x)
+        y = math.LogF64(y)
+    }
+    automation_grid_steps += (b.Tick - a.Tick) / 4
+    if automation_grid_steps > 4194304 { return reject("automation grid exceeds 4194304 samples") }
+    var tick = a.Tick + 4
+    while tick < b.Tick {
+        var t = ((tick - a.Tick) as f64) / ((b.Tick - a.Tick) as f64)
+        if b.Shape == "smooth" {
+            t = t * t * (3.0 - 2.0 * t)
+        } else if b.Shape == "curve" {
+            t = math.PowF64(t, math.Exp2F64(b.Curve))
+        }
+        var n = x + (y - x) * t
+        if lane.Log { n = math.ExpF64(n) }
+        if !emit_automation(lane, tick, n, false) { return false }
+        tick += 4
+    }
+    return true
+}
+
+// A recall hands a live override back to its lane. Offline playback
+// has no overrides, so validate the markers without emitting a command.
+func check_recalls(first: usize, node: usize) -> bool {
+    var recalls: [1024]usize
+    var count = 0usize
+    var i = child(node, 1)
+    while i < tree[node].After {
+        if tree[i].Kind == N_AUTOMATION_RECALL {
+            if count == recalls.len { return reject("more than 1024 automation recalls") }
+            let tick = musical_tick(source_text(child(i, 0)), true)
+            if tick == INVALID_TICK || tick < first || tick > automation_end() || tick % 240 != 0 {
+                return reject("automation recall must be on the grid within the lane")
+            }
+            for j in 0..count {
+                if recalls[j] == tick { return reject("duplicate automation recall") }
+            }
+            recalls[count] = tick
+            count += 1
+        }
+        i = tree[i].After
+    }
+    return true
+}
+
+func prepare_automation() -> bool {
+    automation_used = 0
+    automation_grid_steps = 0
+    automation_prepared = 0
+    for i in 0..automation_count {
+        let node = automation_nodes[i]
+        let path = source_text(child(node, 0))
+        if path.starts_with("macro.") {
+            let name = str.slice(path, 6, path.len)
+            let before = automation_prepared
+            for j in 0..macro_count {
+                if source_text(mappings[j].Name) != name { continue }
+                let lane = AutomationLane.{
+                    Target: macro_controls[j].Target, Mapping: j + 1, High: 1.0, Step: 1.0 / 4096.0,
+                }
+                if !compile_lane(node, lane) { return false }
+            }
+            if automation_prepared == before { return reject("unknown or unmapped automation macro") }
+        } else {
+            var lane: AutomationLane
+            if !automation_target(path, &mut lane) || !compile_lane(node, lane) { return false }
+        }
+    }
+    return true
+}
+
+func compile_lane(node: usize, spec: AutomationLane) -> bool {
+    var lane = spec
+    lane.Start = automation_used
+    for m in 0..macro_count {
+        if macro_controls[m].Target == lane.Target && macro_controls[m].Control.Kind == lane.Kind {
+            return reject("automation and a live macro share a destination")
+        }
+    }
+    for j in 0..automation_prepared {
+        let prior = automation_lanes[j]
+        if prior.Mapping == lane.Mapping && prior.Target == lane.Target && prior.Kind == lane.Kind {
+            return reject("duplicate automation lane")
+        }
+    }
+    var previous: AutomationPoint
+    var points = 0usize
+    var has_recalls = false
+    var next = child(node, 1)
+    if next == 0 { return reject("automation needs at least one point") }
+    while next < tree[node].After {
+        if tree[next].Kind == N_AUTOMATION_RECALL {
+            has_recalls = true
+            next = tree[next].After
+            continue
+        }
+        if points == 1024 { return reject("more than 1024 points in an automation lane") }
+        var point: AutomationPoint
+        if !automation_point(&lane, next, &mut point) { return false }
+        if points > 0 {
+            if point.Tick <= previous.Tick { return reject("automation points must increase") }
+            if !ramp(&lane, &previous, &point) { return false }
+        }
+        if !emit_automation(&lane, point.Tick, point.Value, true) { return false }
+        previous = point
+        points += 1
+        next = tree[next].After
+    }
+    if points == 0 { return reject("automation needs at least one point") }
+    if has_recalls && !check_recalls(automation_values[lane.Start].Tick, node) { return false }
+    lane.End = automation_used
+    if automation_prepared == automation_lanes.len { return reject("too many automation destinations") }
+    automation_lanes[automation_prepared] = lane
+    automation_prepared += 1
+    return true
+}
+
+// The scene pass reserved this lane's space in the same bounded queue.
+// Merge backwards to keep earlier controls first on coincident frames.
+func merge_automation() {
+    for i in 0..automation_prepared {
+        let lane = automation_lanes[i]
+        let first = control_starts[lane.Target]
+        var old = first + control_counts[lane.Target]
+        var fresh = lane.End
+        var dst = old + lane.End - lane.Start
+        while fresh > lane.Start {
+            let value = automation_values[fresh - 1]
+            var frame = frame_at(value.Tick)
+            // The live modulation grid reads the latest macro position
+            // at multiples of 128 song samples.
+            if lane.Mapping != 0 { frame = ((frame + 127) / 128) * 128 }
+            dst -= 1
+            if old > first && scheduled_controls[old - 1].Frame > frame {
+                old -= 1
+                scheduled_controls[dst] = scheduled_controls[old]
+            } else {
+                fresh -= 1
+                var control = Control.{ Frame: frame, Kind: lane.Kind, Value: value.Value }
+                if lane.Mapping != 0 {
+                    let mapping = mappings[lane.Mapping - 1]
+                    control.Kind = macro_controls[lane.Mapping - 1].Control.Kind
+                    control.Value = macro_mix(mapping.Low, mapping.High, value.Value as f32, mapping.Exponential)
+                }
+                scheduled_controls[dst] = control
+            }
+        }
+        control_counts[lane.Target] += lane.End - lane.Start
+    }
+}

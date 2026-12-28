@@ -1,0 +1,228 @@
+// Bind kit declarations before resolving tracks. A track receives its own
+// copy so its controls cannot affect another track using the same kit.
+pkg cicada.schedule
+
+import cicada.drums
+
+struct KitDecl {
+    Name: usize,
+    Kit: drums.Kit,
+}
+
+var kits: [32]KitDecl
+
+var kit_count: usize
+
+var kit_bound: [16]bool
+
+var kit_controls: [16]drums.Kit
+
+struct LaneControls {
+    Values: [128]f32,
+    Set: [128]bool,
+}
+
+var lane_overrides: [16][11]LaneControls
+
+func reset_kits() {
+    kit_count = 0
+    for i in 0..kit_bound.len {
+        kit_bound[i] = false
+    }
+}
+
+func find_kit(name: str) -> usize {
+    for i in 0..kit_count {
+        if source_text(kits[i].Name) == name {
+            return i
+        }
+    }
+    return kit_count
+}
+
+func add_kit(node: usize) -> bool {
+    if kit_count == kits.len {
+        return reject("more than 32 kits")
+    }
+    let first = child(node, 0)
+    let name = source_text(first)
+    if first == 0 || find_kit(name) != kit_count {
+        return reject("invalid or duplicate kit name")
+    }
+    var kit: drums.Kit
+    var i = tree[first].After
+    while i < tree[node].After {
+        let lane = source_text(child(i, 0))
+        let target = child(i, 1)
+        let value = source_text(target)
+        let index = find_instrument(value)
+        if index != instrument_count && !value.starts_with("builtin.") {
+            let slot = drums.SourceLane(lane)
+            if slot >= kit.Bindings.len || kit.Bindings[slot].Kind != 0 {
+                return reject("unknown or duplicate kit lane")
+            }
+            let program = &instruments[index]
+            if program.Spec.Poly {
+                return reject("kit instruments must be mono")
+            }
+            for j in 0..program.Spec.Count {
+                if program.Nodes[j].Op ==.Lfo {
+                    return reject("kit instruments cannot use an LFO")
+                }
+            }
+            kit.Bindings[slot] = drums.Binding.{ Kind: 3, Profile: index, Level: -6.0 }
+        } else {
+            let model = value.starts_with("model.")
+            if !model && !value.starts_with("builtin.") {
+                return reject("expected a built-in drum, model or mono instrument")
+            }
+            let piece = source_text(child(target, 0))
+            if !drums.Bind(&mut kit, lane, model, piece) {
+                return reject("unknown, unsupported or duplicate kit binding")
+            }
+        }
+        i = tree[i].After
+    }
+    kits[kit_count] = KitDecl.{ Name: first, Kit: kit }
+    kit_count += 1
+    return true
+}
+
+func use_kit(track: usize, name: str) -> bool {
+    let i = find_kit(name)
+    if i == kit_count {
+        return false
+    }
+    kit_bound[track] = true
+    kit_controls[track] = kits[i].Kit
+    for lane in 0..11 {
+        if kit_controls[track].Bindings[lane].Kind == 3 {
+            lane_overrides[track][lane] = LaneControls.{  }
+        }
+    }
+    return true
+}
+
+func kit_control(track: usize, field: str, value: str) -> bool {
+    if !kit_bound[track] {
+        return drum_control(track, field, value)
+    }
+    if field.len > 3 && field[2] == 95 {
+        let lane = drums.SourceLane(str.slice(field, 0, 2))
+        let key = str.slice(field, 3, field.len)
+        if lane < 11 && kit_controls[track].Bindings[lane].Kind == 3 && key != "level" && key != "pan" {
+            let instrument_id = kit_controls[track].Bindings[lane].Profile
+            let p = &instruments[instrument_id]
+            for i in 4..p.Spec.Count {
+                let n = &p.Nodes[i]
+                if n.Param != 0 && source_text(n.Param) == key {
+                    let x = graph_number(value)
+                    if x.Unit != n.Unit || lane_overrides[track][lane].Set[i] {
+                        return reject("incorrect unit or duplicate lane parameter")
+                    }
+                    lane_overrides[track][lane].Set[i] = true
+                    lane_overrides[track][lane].Values[i] = x.Value
+                    return true
+                }
+            }
+            return reject("unknown lane parameter")
+        }
+    }
+    if !drums.SetBinding(&mut kit_controls[track], field, value) {
+        return reject("unknown, invalid or repeated kit setting")
+    }
+    return true
+}
+
+func BeginKit(track: usize) -> bool {
+    if Kind(track) != 1 {
+        return false
+    }
+    return !kit_bound[track] || drums.UseKit(&kit_controls[track])
+}
+
+func KitGraph(track: usize, lane: usize) -> GraphSpec {
+    if Kind(track) != 1 || !kit_bound[track] || lane >= 11 {
+        return GraphSpec.{  }
+    }
+    let b = &kit_controls[track].Bindings[lane]
+    if b.Kind != 3 {
+        return GraphSpec.{  }
+    }
+    return instruments[b.Profile].Spec
+}
+
+func KitInstruction(track: usize, lane: usize, i: usize) -> GraphNode {
+    let g = KitGraph(track, lane)
+    if i >= g.Count {
+        return GraphNode.{  }
+    }
+    let index = kit_controls[track].Bindings[lane].Profile
+    var n = instruments[index].Nodes[i]
+    if lane_overrides[track][lane].Set[i] {
+        n.Value = lane_overrides[track][lane].Values[i]
+    }
+    return n
+}
+
+// A disabled closed hat never chokes. Modeled hats use their own
+// articulation group rather than the source lane.
+func KitChokesOpen(track: usize) -> bool {
+    if Kind(track) != 1 || !kit_bound[track] {
+        return false
+    }
+    let kind = kit_controls[track].Bindings[2].Kind
+    return kind == 1 || kind == 3
+}
+
+// The engine shares 128 slots across ordinary graph tracks and kit
+// strikes. A mono track uses its first slot, a chord pool four, and
+// a poly synth eight. Claim complete pairs for live and fading hits
+// before rendering, independent of which tracks happen to be muted.
+var kit_slots: [16][11]usize
+
+func graph_pair(start: usize) -> usize {
+    var id = start
+    while id < 128 {
+        let track = id / 8
+        if track >= track_count || tracks[track].Kind != 41 {
+            return id
+        }
+        let g = instruments[instrument_tracks[track]].Spec
+        if !g.Poly && id % 8 >= 2 {
+            return id
+        }
+        if g.Chords && id % 8 >= 4 {
+            return id
+        }
+        id += 2
+    }
+    return 128
+}
+
+func plan_kit_slots() -> bool {
+    var next = 0usize
+    for track in 0..track_count {
+        if !kit_bound[track] {
+            continue
+        }
+        for i in 0..11 {
+            if kit_controls[track].Bindings[i].Kind == 3 {
+                let id = graph_pair(next)
+                if id == 128 {
+                    return reject("graph voices and kit retriggers exceed 128 slots")
+                }
+                kit_slots[track][i] = id
+                next = id + 2
+            }
+        }
+    }
+    return true
+}
+
+func KitSlot(track: usize, lane: usize) -> usize {
+    if Kind(track) != 1 || !kit_bound[track] || lane >= 11 || kit_controls[track].Bindings[lane].Kind != 3 {
+        return 128
+    }
+    return kit_slots[track][lane]
+}

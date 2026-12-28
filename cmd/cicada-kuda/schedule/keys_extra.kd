@@ -1,0 +1,128 @@
+pkg cicada.schedule
+
+import lib.text
+
+func extra_kind(name: str) -> u32 {
+    if name == "tine_ep" {
+        return 7
+    }
+    if name == "tine_bell" {
+        return 8
+    }
+    if name == "tine_bark" {
+        return 9
+    }
+    if name == "tine_tremolo" {
+        return 10
+    }
+    if name == "reed_ep" {
+        return 11
+    }
+    if name == "reed_tremolo" {
+        return 12
+    }
+    if name == "clav" {
+        return 13
+    }
+    if name == "clav_muted" {
+        return 14
+    }
+    if name == "clav_hollow" {
+        return 15
+    }
+    if name == "tonewheel_organ" {
+        return 16
+    }
+    if name == "organ_jazz" {
+        return 17
+    }
+    if name == "organ_full" {
+        return 18
+    }
+    if name == "organ_soft" {
+        return 19
+    }
+    if name == "brass_stab" {
+        return 20
+    }
+    if name == "soft_pad" {
+        return 21
+    }
+    if name == "sync_lead" {
+        return 22
+    }
+    if name == "string_machine" {
+        return 23
+    }
+    if name == "piano" {
+        return 24
+    }
+    if name == "model_steelpan" {
+        return 25
+    }
+    if name == "model_marimba" {
+        return 26
+    }
+    if name == "model_vibraphone" {
+        return 27
+    }
+    if name == "model_conga" {
+        return 28
+    }
+    if name == "model_shaker" {
+        return 29
+    }
+    if name == "model_wood" {
+        return 30
+    }
+    if name == "model_zinc" {
+        return 31
+    }
+    if name == "model_felt" {
+        return 32
+    }
+    if name == "model_marble" {
+        return 33
+    }
+    if name == "wavetable" {
+        return 34
+    }
+    if name == "guitar" {
+        return 36
+    }
+    if name == "granular" {
+        return 35
+    }
+    return 0
+}
+
+var piano_pedals: [16]f32
+
+var piano_seen: [16]bool
+
+func reset_piano(track: usize) {
+    piano_pedals[track] = 0.0
+    piano_seen[track] = false
+}
+
+func piano_sustain(track: usize, value: str) -> bool {
+    var n = text.ParseF64Prefix(value.bytes())
+    if n.ok && n.consumed + 1 == value.len && value[n.consumed] == 37 {
+        n = text.ParseF64Scaled(value.bytes()[..n.consumed], -2)
+    } else if n.consumed != value.len {
+        return reject("piano sustain must be a unitless value from 0 to 1")
+    }
+    if piano_seen[track] || !n.ok || n.val < 0.0 || n.val > 1.0 {
+        return reject("expected one piano sustain value from 0 to 1")
+    }
+    piano_seen[track] = true
+    piano_pedals[track] = n.val as f32
+    return true
+}
+
+func PianoSustain(track: usize) -> f32 {
+    if Kind(track) != 24 && Kind(track) != 27 {
+        return 0.0
+    }
+    return piano_pedals[track]
+}

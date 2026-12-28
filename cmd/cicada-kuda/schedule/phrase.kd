@@ -1,0 +1,67 @@
+pkg cicada.schedule
+
+import std.text
+
+// Store the original step run, not a copied or pre-pitched pattern.
+// Each use resolves scale degrees and octave against its owning track.
+struct Phrase {
+    Node: usize,
+    Steps: usize,
+}
+
+var phrases: [64]Phrase
+var phrase_count: usize
+var phrase_transpose: i32
+
+func find_phrase(name: str) -> usize {
+    for i in 0..phrase_count {
+        if source_text(child(phrases[i].Node, 0)) == name { return i }
+    }
+    return phrase_count
+}
+
+func add_phrase(node: usize) -> bool {
+    if phrase_count == phrases.len { return reject("more than 64 phrases") }
+    let name = child(node, 0)
+    if find_phrase(source_text(name)) != phrase_count { return reject("duplicate phrase") }
+    var steps = 0usize
+    var i = tree[name].After
+    while i < tree[node].After {
+        if tree[i].Kind != N_ACID_STEP { return reject("unsupported phrase element") }
+        if source_text(i) != "|" { steps += 1 }
+        i = tree[i].After
+    }
+    if steps == 0 || steps > 64 { return reject("phrase requires 1 to 64 steps") }
+    phrases[phrase_count] = Phrase.{ Node: node, Steps: steps }
+    phrase_count += 1
+    return true
+}
+
+func expand_phrase(node: usize, octave: i32) -> bool {
+    let index = find_phrase(source_text(child(node, 0)))
+    if index == phrase_count { return reject("unknown phrase") }
+    var times = 1usize
+    var shift_node = child(node, 1)
+    if tree[shift_node].Kind == N_INTEGER {
+        let n = text.ParseU64(source_text(shift_node).bytes())
+        if !n.ok || n.val < 1 || n.val > 64 { return reject("phrase repeat must be 1 to 64") }
+        times = n.val as usize
+        shift_node = child(node, 2)
+    }
+    if shift_node != 0 {
+        let n = text.ParseI64(source_text(shift_node).bytes())
+        if !n.ok || n.val < -24 || n.val > 24 { return reject("phrase transpose must be -24 to 24 semitones") }
+        phrase_transpose = n.val as i32
+    }
+    let phrase = phrases[index]
+    if length + phrase.Steps * times > cells.len { return reject("pattern expands beyond 64 steps") }
+    for iteration in 0..times {
+        var i = tree[child(phrase.Node, 0)].After
+        while i < tree[phrase.Node].After {
+            if !melodic_step(i, octave) { return false }
+            i = tree[i].After
+        }
+    }
+    phrase_transpose = 0
+    return true
+}

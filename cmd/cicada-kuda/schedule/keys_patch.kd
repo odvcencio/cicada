@@ -1,0 +1,261 @@
+pkg cicada.schedule
+
+import (
+    cicada.voices
+    lib.math
+    lib.text
+)
+
+struct registration {
+    Patch: voices.KeyPatch,
+    Seen: [13]bool,
+}
+
+var registrations: [16]registration
+
+func extra_patch(kind: u32) -> bool {
+    return (kind >= 7 && kind <= 12) || kind == 23 || kind == 34 || kind == 35 || kind == 36
+}
+
+func reset_extra(track: usize, kind: u32) {
+    reset_texture(track, kind)
+    guitars[track] = GuitarSettings.{ Patch: voices.GuitarDefaults(), Active: kind == 36 }
+    registrations[track] = registration.{ Patch: voices.KeyDefaults(kind) }
+}
+
+func extra_valid(track: usize) -> bool {
+    if guitars[track].Active {
+        if !guitars[track].OptIn {
+            return reject("guitar requires experimental = on")
+        }
+        return true
+    }
+    if texture_kind(track) {
+        return texture_valid(track)
+    }
+    if !voices.ValidPatch(&registrations[track].Patch) {
+        return reject("keyboard needs valid controls and an audible octave rank")
+    }
+    return true
+}
+
+func BeginKeys(track: usize, rate: u32) -> bool {
+    let kind = Kind(track)
+    if kind == 36 {
+        return voices.ResetGuitar(rate, &guitars[track].Patch)
+    }
+    if kind == 34 || kind == 35 {
+        return voices.ResetTexture(rate, &textures[track].Patch)
+    }
+    if extra_patch(kind) {
+        return voices.ResetPatch(rate, Voices(track), &registrations[track].Patch)
+    }
+    return voices.ResetCount(kind, rate, Voices(track))
+}
+
+func key_value(field: str, value: str) -> text.ParseF64Result {
+    if field != "cutoff" && field != "tremolo_rate" && field != "output" {
+        return fm_value(field, value)
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed + 2 != value.len {
+        return text.ParseF64Result.{  }
+    }
+    let unit = str.slice(value, n.consumed, value.len)
+    if field == "output" {
+        if unit == "db" || unit == "dB" || unit == "DB" || unit == "Db" {
+            return n
+        }
+    } else if unit == "Hz" || unit == "hz" || unit == "HZ" || unit == "hZ" {
+        return n
+    }
+    return text.ParseF64Result.{  }
+}
+
+// Each family uses the keyboard catalog's control order. Check the source
+// value before conversion and the stored f32 before rounding for synthesis.
+func extra_control(track: usize, field: str, value: str) -> bool {
+    if guitars[track].Active {
+        return guitar_control(track, field, value)
+    }
+    if texture_kind(track) {
+        return texture_control(track, field, value)
+    }
+    let parsed = key_value(field, value)
+    if !parsed.ok {
+        return reject("invalid keyboard value or unit")
+    }
+    let f = parsed.val as f32
+    let v = math.RoundF64((f as f64) * 1000000.0) / 1000000.0
+    var id = 0usize
+    var low = 0.0f32
+    var high = 1.0f32
+    var p = registrations[track].Patch
+    if field == "sustain" {
+        p.Strings.Pedal = f >= 0.5
+        p.Electric.Pedal = f >= 0.5
+    } else if p.Kind == 23 {
+        if field == "octave16" {
+            id = 1
+            p.Strings.Octave16 = v
+        } else if field == "octave8" {
+            id = 2
+            p.Strings.Octave8 = v
+        } else if field == "octave4" {
+            id = 3
+            p.Strings.Octave4 = v
+        } else if field == "attack" {
+            id = 4
+            low = 0.001
+            high = 10.0
+            p.Strings.Attack = v
+        } else if field == "release" {
+            id = 5
+            low = 0.01
+            high = 3.0
+            p.Strings.Release = v
+        } else if field == "cutoff" {
+            id = 6
+            low = 200.0
+            high = 16000.0
+            p.Strings.Cutoff = v
+        } else if field == "velocity" {
+            id = 7
+            p.Strings.Velocity = v
+        } else if field == "ensemble" {
+            id = 8
+            p.Strings.Ensemble = v
+        } else if field == "ensemble_rate" {
+            id = 9
+            low = 0.1
+            high = 3.0
+            p.Strings.EnsembleRate = v
+        } else if field == "output" {
+            id = 10
+            low = -60.0
+            high = 6.0
+            p.Strings.LevelDB = v
+        } else {
+            return reject("unknown string machine setting")
+        }
+    } else if field == "pickup_position" {
+        id = 1
+        p.Electric.Position = v
+    } else if field == "pickup_distance" {
+        id = 2
+        low = 0.2
+        high = 2.0
+        p.Electric.Distance = v
+    } else if field == "hammer_felt" {
+        id = 3
+        p.Electric.Felt = v
+    } else if field == "decay" {
+        id = 4
+        low = 0.3
+        high = 20.0
+        p.Electric.Decay = v
+    } else if field == "release" {
+        id = 5
+        low = 0.02
+        high = 2.0
+        p.Electric.Release = v
+    } else if field == "drive" {
+        id = 6
+        p.Electric.Drive = v
+    } else if field == "tremolo" {
+        id = 7
+        p.Electric.Tremolo = v
+    } else if field == "tremolo_rate" {
+        id = 8
+        low = 0.1
+        high = 12.0
+        p.Electric.TremoloRate = v
+    } else if field == "auto_pan" {
+        id = 9
+        p.Electric.Pan = v
+    } else if field == "gain" {
+        id = 10
+        high = 2.0
+        p.Electric.Gain = v
+    } else if field == "oversample" {
+        if parsed.val != 2.0 && parsed.val != 4.0 {
+            return reject("oversample must be 2 or 4")
+        }
+        id = 11
+        low = 2.0
+        high = 4.0
+        p.Electric.Oversample = f as u32
+    } else if field == "velocity_response" {
+        if parsed.val != 0.0 && parsed.val != 1.0 {
+            return reject("velocity_response must be 0 or 1")
+        }
+        id = 12
+        p.Electric.Measured = f == 1.0
+    } else {
+        return reject("unknown electric piano setting")
+    }
+    if parsed.val < (low as f64) - 0.0000001 || parsed.val > (high as f64) + 0.0000001 || !(f >= low && f <= high) {
+        return reject("keyboard setting outside its range")
+    }
+    if registrations[track].Seen[id] {
+        return reject("repeated keyboard setting")
+    }
+    registrations[track].Patch = p
+    registrations[track].Seen[id] = true
+    return true
+}
+
+// Guitar tracks require explicit opt-in. Declared controls stay in f64.
+// Scene changes use the engine's f32 parameter event representation.
+const GuitarChange: u32 = 36
+
+struct GuitarSettings {
+    Patch: voices.GuitarPatch,
+    Active: bool,
+    OptIn: bool,
+    Seen: [6]bool,
+}
+
+var guitars: [16]GuitarSettings
+
+func guitar_index(field: str) -> usize {
+    let names: [6]str = ["bend", "vibrato", "brightness", "damping", "pickup", "drive"]
+    for i in 0..names.len {
+        if names[i] == field {
+            return i
+        }
+    }
+    return names.len
+}
+
+func guitar_control(track: usize, field: str, value: str) -> bool {
+    let patch = &mut guitars[track]
+    if field == "experimental" {
+        if patch.OptIn || value != "on" {
+            return reject("guitar requires experimental = on")
+        }
+        patch.OptIn = true
+        return true
+    }
+    let i = guitar_index(field)
+    let v = fm_value(field, value)
+    if !v.ok || !voices.GuitarRange(i, v.val) || patch.Seen[i] {
+        return reject("invalid or repeated guitar setting")
+    }
+    patch.Seen[i] = true
+    patch.Patch.Values[i] = v.val
+    return true
+}
+
+func guitar_scene(scene: usize, track: usize, field: str, value: str) -> bool {
+    let i = guitar_index(field)
+    let v = fm_value(field, value)
+    if !v.ok || !voices.GuitarRange(i, v.val) {
+        return reject("invalid scene guitar setting")
+    }
+    var change: Control
+    change.Kind = GuitarChange
+    change.Lane = i as u32
+    change.Value = v.val
+    return add_setting(scene, track, change)
+}

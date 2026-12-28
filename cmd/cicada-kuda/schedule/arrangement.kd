@@ -1,0 +1,270 @@
+pkg cicada.schedule
+
+import std.text
+
+var arrangement: usize
+var chain_nodes: [16]usize
+
+func reset_notation() {
+    arrangement = 0
+    anchor_count = 0
+    reset_actions()
+    placement_count = 0
+    phrase_count = 0
+    for t in 0..chain_nodes.len { chain_nodes[t] = 0 }
+}
+
+func add_chain(track: usize, node: usize) -> bool {
+    if chain_nodes[track] != 0 { return reject("duplicate track chain") }
+    chain_nodes[track] = node
+    return true
+}
+
+func add_arrangement(node: usize) -> bool {
+    if arrangement != 0 { return reject("duplicate arrangement") }
+    arrangement = node
+    return true
+}
+
+func has_arrangement() -> bool { return arrangement != 0 }
+
+struct ChainRun {
+    Count: usize,
+    Slots: [32]usize,
+    Durations: [32]usize,
+}
+
+var runs: [16]ChainRun
+
+func bind_chain(track: usize) -> bool {
+    let node = chain_nodes[track]
+    for s in 0..scene_count {
+        if scenes[s].Bindings[track] != 0 { return reject("a scene cannot interrupt this track chain") }
+    }
+    var run: ChainRun
+    var i = node + 1
+    while i < tree[node].After {
+        if run.Count == run.Slots.len { return reject("chain requires 1 to 32 pattern names") }
+        let p = find_pattern(source_text(i))
+        if p == pattern_count { return reject("unknown pattern in chain") }
+        if !bind_pattern(track, p) || !load_pattern(p) { return false }
+        run.Slots[run.Count] = p + 2
+        run.Durations[run.Count] = grid * length
+        run.Count += 1
+        i = tree[i].After
+    }
+    if run.Count == 0 { return reject("chain requires 1 to 32 pattern names") }
+    runs[track] = run
+    return true
+}
+
+func bind_arrangement(song: usize) -> bool {
+    for t in 0..track_count {
+        if chain_nodes[t] != 0 && !bind_chain(t) { return false }
+    }
+    if arrangement != 0 {
+        if song != 0 { return reject("song and arrange are mutually exclusive") }
+        for t in 0..track_count {
+            if chain_nodes[t] != 0 { return reject("cannot combine track chains and arrangement placements") }
+        }
+        return read_placements()
+    }
+    return true
+}
+
+// Source chains restart step zero on each pattern boundary, even when
+// that boundary is a fraction of a bar. The last run stops with the song.
+func chain_events(track: usize, stop: usize) -> bool {
+    var tick = 0usize
+    var index = 0usize
+    while tick < stop {
+        var end = tick + runs[track].Durations[index]
+        let slot = runs[track].Slots[index]
+        index = (index + 1) % runs[track].Count
+        var next = runs[track].Slots[index]
+        if end >= stop {
+            end = stop
+            next = 1
+        }
+        if !segment(track, slot, tick, end, next, true, true) { return false }
+        tick = end
+    }
+    return true
+}
+
+// Musical positions use one-based bars, denominator beats and sixteenth
+// steps. Keep input arithmetic bounded before converting to native ticks.
+const INVALID_TICK: usize = 4294967295
+
+func position_tick(value: str) -> usize {
+    var parts: [3]usize
+    var start = 1usize
+    for i in 0..3 {
+        let end = text.SplitNextEnd(value.bytes(), start, 46)
+        let n = text.ParseU64(value.bytes()[start..end])
+        if !n.ok || n.val == 0 || n.val > 1048577 { return INVALID_TICK }
+        parts[i] = (n.val as usize) - 1
+        if (i == 2) != (end == value.len) { return INVALID_TICK }
+        start = end + 1
+    }
+    let beat = TICKS_PER_WHOLE / (meter_unit as usize)
+    if parts[1] >= meter_beats as usize || parts[2] >= beat / 240 { return INVALID_TICK }
+    let tick = (parts[0] as u64) * (bar_ticks as u64) + (parts[1] * beat + parts[2] * 240) as u64
+    if tick >= INVALID_TICK as u64 { return INVALID_TICK }
+    return tick as usize
+}
+
+func musical_tick(value: str, position: bool) -> usize {
+    if position && value.starts_with("@") { return position_tick(value) }
+    var suffix = 0usize
+    var multiplier = bar_ticks
+    if value.ends_with("ticks") {
+        suffix = 5
+        multiplier = 1
+    } else if value.ends_with("bars") {
+        suffix = 4
+    } else if value.ends_with("bar") {
+        suffix = 3
+    } else if !position {
+        let ticks = grid_ticks(value)
+        if ticks > 0 { return ticks }
+        return INVALID_TICK
+    } else {
+        return INVALID_TICK
+    }
+    let n = text.ParseU64(value.bytes()[..value.len - suffix])
+    if !n.ok || n.val > 4294967294u64 / (multiplier as u64) { return INVALID_TICK }
+    return (n.val as usize) * multiplier
+}
+
+struct Placement {
+    NameNode: usize,
+    Track: usize,
+    Slot: usize,
+    Start: usize,
+    End: usize,
+    SongPhase: bool,
+}
+
+var placements: [512]Placement
+var placement_count: usize
+
+// A marker shares the name table but has no slot and never extends
+// playback. Pattern placements are sorted by track and then start tick.
+func add_placement(node: usize, marker: bool) -> bool {
+    if placement_count == placements.len { return reject("more than 512 placements and markers") }
+    let id = child(node, 0)
+    let name = source_text(id)
+    if name.len == 0 || name.len > 64 { return reject("invalid placement or marker name") }
+    for i in 0..placement_count {
+        if source_text(placements[i].NameNode) == name { return reject("duplicate placement or marker name") }
+    }
+    var item = Placement.{ NameNode: id, Track: track_count, Start: INVALID_TICK }
+    var i = tree[id].After
+    if !marker {
+        let track = find_track(source_text(child(node, 1)))
+        let p = find_pattern(source_text(child(node, 2)))
+        if track == track_count { return reject("unknown placement track") }
+        if p == pattern_count { return reject("unknown placement pattern") }
+        if !bind_pattern(track, p) { return false }
+        item.Track = track
+        item.Slot = p + 2
+        i = tree[child(node, 2)].After
+    }
+    var span = 0usize
+    var phase = false
+    while i < tree[node].After {
+        let field = source_text(child(i, 0))
+        let value = source_text(child(i, 1))
+        if field == "at" && item.Start == INVALID_TICK {
+            item.Start = musical_tick(value, true)
+            if item.Start == INVALID_TICK { return reject("invalid placement or marker position") }
+        } else if !marker && field == "length" && span == 0 {
+            span = musical_tick(value, false)
+            if span == 0 || span == INVALID_TICK { return reject("invalid placement length") }
+        } else if !marker && field == "phase" && !phase {
+            if value != "local" && value != "song" { return reject("placement phase must be local or song") }
+            item.SongPhase = value == "song"
+            phase = true
+        } else {
+            return reject("unsupported or repeated arrangement field")
+        }
+        i = tree[i].After
+    }
+    if item.Start == INVALID_TICK || (!marker && span == 0) { return reject("missing at or placement length") }
+    if !marker {
+        if item.Start % 240 != 0 { return reject("placement must start on a sixteenth step") }
+        if span >= INVALID_TICK - item.Start { return reject("placement ends beyond the supported tick range") }
+        item.End = item.Start + span
+        if item.SongPhase {
+            if !load_pattern(item.Slot - 2) { return false }
+            if item.Start % grid != 0 { return reject("song-phase placement must start on a pattern cell") }
+        }
+    }
+    var at = placement_count
+    while at > 0 {
+        let before = placements[at - 1]
+        if before.Track < item.Track || (before.Track == item.Track && before.Start <= item.Start) { break }
+        placements[at] = before
+        at -= 1
+    }
+    placements[at] = item
+    placement_count += 1
+    return true
+}
+
+func read_placements() -> bool {
+    var i = arrangement + 1
+    var previous = INVALID_TICK
+    while i < tree[arrangement].After {
+        let kind = tree[i].Kind
+        if kind == N_ARRANGEMENT_TEMPO {
+            let tick = musical_tick(source_text(child(i, 0)), true)
+            if tick == INVALID_TICK || tick % bar_ticks != 0 || tick / bar_ticks > 1048576 ||
+                (previous != INVALID_TICK && tick <= previous) {
+                return reject("tempo steps must increase at bar starts")
+            }
+            if !add_tempo(i, tick) { return false }
+            previous = tick
+        } else if kind == N_PLACE_DECL || kind == N_MARKER_DECL {
+            if !add_placement(i, kind == N_MARKER_DECL) { return false }
+        } else {
+            return reject("unsupported arrangement entry")
+        }
+        i = tree[i].After
+    }
+    var end = 0usize
+    for p in 0..placement_count {
+        let item = placements[p]
+        if item.Slot == 0 { continue }
+        if p > 0 && placements[p - 1].Track == item.Track && placements[p - 1].End > item.Start {
+            return reject("overlapping pattern placements on one track")
+        }
+        if end < item.End { end = item.End }
+    }
+    if end == 0 { return reject("arrange requires a placement") }
+    if previous != INVALID_TICK && previous >= end { return reject("tempo step after the arrangement") }
+    bars = (1 + (end - 1) / bar_ticks) as u32
+    return true
+}
+
+func placement_events(track: usize, stop: usize) -> bool {
+    for i in 0..placement_count {
+        let item = placements[i]
+        if item.Track != track || item.Start >= stop { continue }
+        var next = 1usize
+        var end = item.End
+        var restart_next = true
+        if end >= stop {
+            end = stop
+        } else if i + 1 < placement_count {
+            let following = placements[i + 1]
+            if following.Track == track && following.Start == end {
+                next = following.Slot
+                restart_next = !following.SongPhase
+            }
+        }
+        if !segment(track, item.Slot, item.Start, end, next, !item.SongPhase, restart_next) { return false }
+    }
+    return true
+}

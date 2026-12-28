@@ -1,0 +1,218 @@
+pkg cicada.schedule
+
+import std.text
+
+// One complete expression snapshot per cell. A dot repeats the previous
+// value of its row. Bend and vibrato use cents, pressure and timbre 0..1.
+var expression_cells: [64]Event
+
+func expression_number(token: str, field: str, dst: &mut f32) -> bool {
+    var start = 0usize
+    if token.starts_with("+") { start = 1 }
+    var size = token.len
+    var low = 0.0
+    var high = 1.0
+    if field == "bend" || field == "vibrato" {
+        if !token.ends_with("ct") {
+            if field == "bend" { return reject("bend requires cents") }
+            return reject("vibrato requires cents")
+        }
+        size -= 2
+        high = 9600.0
+        if field == "bend" { low = -9600.0 }
+    } else if field == "rate" {
+        if !token.ends_with("Hz") { return reject("gesture vibrato rate requires Hz") }
+        size -= 2
+        high = 100.0
+    }
+    if start >= size { return reject("missing expression value") }
+    let n = text.ParseF64(token.bytes()[start..size])
+    if !n.ok || n.consumed != size - start || n.val < low || n.val > high {
+        return reject("expression value out of range")
+    }
+    *dst = n.val as f32
+    return true
+}
+
+func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
+    var field = source_text(child(node, 0))
+    if field.ends_with(":") { field = str.slice(field, 0, field.len - 1) }
+    var bit = 0u32
+    if field == "bend" { bit = 1 }
+    else if field == "vibrato" { bit = 2 }
+    else if field == "pressure" { bit = 4 }
+    else if field == "timbre" { bit = 8 }
+    if bit == 0 || (kind != 6 && kind != 41) { return reject("unsupported expression row") }
+    if (*seen & bit) != 0 { return reject("duplicate expression row") }
+    *seen = *seen | bit
+    var value = 0.0f32
+    if bit == 8 { value = 0.5 }
+    var i = tree[child(node, 0)].After
+    var step = 0usize
+    while i < tree[node].After {
+        if step == length { return reject("expression row must match pattern length") }
+        let token = source_text(i)
+        if token != "." && !expression_number(token, field, &mut value) { return false }
+        if kind == 6 && ((bit == 4 && value != 0.0) || (bit == 8 && value != 0.5)) {
+            return reject("acid supports only pitch and vibrato rows")
+        }
+        let e = &mut expression_cells[step]
+        e.HasExpression = true
+        if bit == 1 { e.Bend = value }
+        if bit == 2 { e.Vibrato = value }
+        if bit == 4 { e.Pressure = value }
+        if bit == 8 { e.Timbre = value }
+        i = tree[i].After
+        step += 1
+    }
+    if step != length { return reject("expression row must match pattern length") }
+    return true
+}
+
+// Shared gesture points use loop ticks, member points note-relative
+// ticks. The parser and scheduler use the same validation for both.
+struct ExpressionPoint {
+    Value: Event,
+    Tick: usize,
+}
+
+struct GestureGroup {
+    NameNode: usize,
+    Start: usize,
+    End: usize,
+}
+
+var expression_points: [8192]ExpressionPoint
+var expression_count: usize
+var gesture_groups: [512]GestureGroup
+var gesture_group_count: usize
+
+func read_gesture(node: usize, first: usize, duration: usize, group: bool) -> bool {
+    if expression_count == expression_points.len { return reject("more than 8192 gesture points in a loop") }
+    let tick = musical_tick(source_text(child(node, 0)), false)
+    if tick == INVALID_TICK || tick > duration || (group && tick == duration) ||
+        (expression_count > first && tick <= expression_points[expression_count - 1].Tick) {
+        return reject("gesture positions must increase within their gate or loop")
+    }
+    var e = Event.{ Expression: true, HasExpression: true, GroupExpression: group }
+    if !expression_number(source_text(child(node, 1)), "bend", &mut e.Bend) { return false }
+    if !expression_number(source_text(child(node, 2)), "pressure", &mut e.Pressure) { return false }
+    if !expression_number(source_text(child(node, 3)), "timbre", &mut e.Timbre) { return false }
+    var extra = child(node, 4)
+    if group && extra != 0 { return reject("shared gestures cannot include vibrato") }
+    if extra != 0 && tree[extra].Kind != N_NUMBER {
+        if !expression_number(source_text(extra), "vibrato", &mut e.Vibrato) { return false }
+        if e.Vibrato != 0.0 { e.Rate = 5.0 }
+        extra = child(node, 5)
+    }
+    if extra != 0 && !expression_number(source_text(extra), "rate", &mut e.Rate) { return false }
+    expression_points[expression_count] = ExpressionPoint.{ Value: e, Tick: tick }
+    expression_count += 1
+    return true
+}
+
+func find_gesture_group(name: str) -> usize {
+    for i in 0..gesture_group_count {
+        if source_text(gesture_groups[i].NameNode) == name { return i }
+    }
+    return gesture_group_count
+}
+
+func read_group(node: usize) -> bool {
+    let id = child(node, 0)
+    let name = source_text(id)
+    if name.len > 64 || find_gesture_group(name) != gesture_group_count || gesture_group_count == gesture_groups.len {
+        return reject("duplicate or invalid gesture group")
+    }
+    let first = expression_count
+    var i = tree[id].After
+    while i < tree[node].After {
+        if !read_gesture(i, first, grid, true) { return false }
+        i = tree[i].After
+    }
+    if first == expression_count { return reject("empty gesture group") }
+    gesture_groups[gesture_group_count] = GestureGroup.{ NameNode: id, Start: first, End: expression_count }
+    gesture_group_count += 1
+    return true
+}
+
+func group_chase(group: u16, tick: usize) -> Event {
+    let lane = gesture_groups[(group as usize) - 1]
+    var event = Event.{ Expression: true, GroupExpression: true, HasExpression: true, Timbre: 0.5 }
+    var lo = lane.Start
+    var hi = lane.End
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if expression_points[mid].Tick <= tick { lo = mid + 1 } else { hi = mid }
+    }
+    if lo > lane.Start { event = expression_points[lo - 1].Value }
+    event.Group = group
+    return event
+}
+
+func group_events(track: usize, first: usize, origin: usize, start: usize, end: usize) -> bool {
+    for i in 0..gesture_group_count {
+        let lane = gesture_groups[i]
+        let id = (i + 1) as u16
+        if origin >= start && expression_points[lane.Start].Tick != 0 {
+            var reset = group_chase(id, 0)
+            reset.Frame = frame_at(origin)
+            if !insert_transition(track, first, reset) { return false }
+        }
+        for j in lane.Start..lane.End {
+            let tick = origin + expression_points[j].Tick
+            if tick < start || tick >= end { continue }
+            var event = expression_points[j].Value
+            event.Group = id
+            event.Frame = frame_at(tick)
+            if !insert_transition(track, first, event) { return false }
+        }
+    }
+    return true
+}
+
+// The body field name is anonymous in the grammar. Reject unsupported
+// articulations instead of interpreting one as a group name.
+func gesture_argument(before: usize, token: usize) -> str {
+    var i = tree[before].End
+    let end = tree[token].Start
+    while i < end {
+        if source[i] == 47 && i + 1 < end && source[i + 1] == 47 {
+            while i < end && source[i] != 10 { i += 1 }
+        } else if source[i] >= 97 && source[i] <= 122 {
+            break
+        } else { i += 1 }
+    }
+    let first = i
+    while i < end && source[i] >= 97 && source[i] <= 122 { i += 1 }
+    return str.from_bytes(source[first..i])
+}
+
+func note_gestures(node: usize, kind: u32, note: &mut TimedNote) -> bool {
+    let i0 = child(node, 4)
+    if i0 == 0 { return true }
+    var i = i0
+    if tree[i].Kind == N_IDENTIFIER {
+        if gesture_argument(child(node, 3), i) != "group" { return reject("unsupported performed articulation") }
+        let group = find_gesture_group(source_text(i))
+        if group == gesture_group_count { return reject("unknown gesture group") }
+        note.Group = (group + 1) as u16
+        i = tree[i].After
+    }
+    if kind != 6 && kind != 41 { return reject("gestures require acid or an authored synth") }
+    note.First = expression_count
+    while i < tree[node].After {
+        if tree[i].Kind != N_PERFORMED_EXPRESSION { return reject("unsupported performed articulation") }
+        if !read_gesture(i, note.First, note.End - note.Start, false) { return false }
+        i = tree[i].After
+    }
+    note.After = expression_count
+    return true
+}
+
+func note_priority(e: Event) -> usize {
+    if e.GroupExpression { return 3 }
+    if e.Expression { return 2 }
+    if e.On { return 1 }
+    return 0
+}

@@ -1,0 +1,176 @@
+pkg cicada.schedule
+
+import (
+    cicada.voices
+    lib.text
+)
+
+// Three patch controls, twelve per operator, then a 6 by 6 route map.
+// A patch starts from the instrument's defaults, including its wiring.
+struct fm_settings {
+    Patch: voices.FmPatch,
+    Seen: [111]bool,
+}
+
+var fm_tracks: [16]fm_settings
+
+func fm_kind(kind: u32) -> bool {
+    return voices.IsFm(kind)
+}
+
+func reset_fm(track: usize, kind: u32) {
+    fm_tracks[track] = fm_settings.{ Patch: voices.FmDefaults(kind) }
+}
+
+func fm_valid(track: usize) -> bool {
+    if !voices.ValidFm(&fm_tracks[track].Patch) {
+        return reject("FM patch requires a carrier with positive level and output")
+    }
+    return true
+}
+
+func FmPatch(track: usize) -> voices.FmPatch {
+    if !fm_kind(Kind(track)) {
+        return voices.FmPatch.{  }
+    }
+    return fm_tracks[track].Patch
+}
+
+// Project times are seconds, with explicit s and ms converted through
+// the source millisecond unit. Bare numbers and percentages are ratios.
+func fm_value(field: str, value: str) -> text.ParseF64Result {
+    if field == "sustain" {
+        if value == "on" {
+            return text.ParseF64Result.{ val: 1.0, ok: true }
+        }
+        if value == "off" {
+            return text.ParseF64Result.{ val: 0.0, ok: true }
+        }
+    }
+    let parsed = text.ParseF64Prefix(value.bytes())
+    if !parsed.ok || parsed.consumed == value.len {
+        return parsed
+    }
+    let suffix = str.slice(value, parsed.consumed, value.len)
+    let digits = value.bytes()[..parsed.consumed]
+    if suffix == "%" {
+        return text.ParseF64Scaled(digits, -2)
+    }
+    if field == "attack" || field == "decay" || field == "release" {
+        if suffix == "s" || suffix == "S" {
+            let ms = text.ParseF64Scaled(digits, 3)
+            return text.ParseF64Result.{ val: ms.val / 1000.0, ok: ms.ok }
+        }
+        if suffix == "ms" || suffix == "MS" || suffix == "Ms" || suffix == "mS" {
+            return text.ParseF64Result.{ val: parsed.val / 1000.0, ok: true }
+        }
+    }
+    return text.ParseF64Result.{  }
+}
+
+func fm_digit(c: u8) -> bool {
+    return c >= 49 && c <= 54
+}
+
+func fm_control(track: usize, field: str, value: str) -> bool {
+    var patch = fm_tracks[track].Patch
+    var id = 0usize
+    var low = 0.0f32
+    var high = 1.0f32
+    let operator = field.len > 4 && str.slice(field, 0, 2) == "op" && fm_digit(field[2]) && field[3] == 95
+    var name = field
+    if operator {
+        name = str.slice(field, 4, field.len)
+    }
+    let parsed = fm_value(name, value)
+    if !parsed.ok {
+        return reject("invalid FM value or unit")
+    }
+    let v = parsed.val as f32
+    if operator {
+        let i = (field[2] - 49) as usize
+        id = 3 + i * 12
+        let op = &mut patch.Ops[i]
+        if name == "ratio" {
+            low = 0.125
+            high = 32.0
+            op.Ratio = v
+        } else if name == "detune" {
+            id += 1
+            low = -50.0
+            high = 50.0
+            op.Detune = v
+        } else if name == "level" {
+            id += 2
+            high = 8.0
+            op.Level = v
+        } else if name == "velocity" {
+            id += 3
+            op.Velocity = v
+        } else if name == "key_tracking" {
+            id += 4
+            op.Tracking = v
+        } else if name == "pan" {
+            id += 5
+            low = -1.0
+            op.Pan = v
+        } else if name == "feedback" {
+            id += 6
+            high = 2.0
+            op.Feedback = v
+        } else if name == "attack" {
+            id += 7
+            high = 5.0
+            op.Attack = v
+        } else if name == "decay" {
+            id += 8
+            high = 30.0
+            op.Decay = v
+        } else if name == "amp_sustain" {
+            id += 9
+            op.Sustain = v
+        } else if name == "release" {
+            id += 10
+            low = 0.005
+            high = 30.0
+            op.Release = v
+        } else if name == "output" {
+            id += 11
+            op.Output = v
+        } else {
+            return reject("unknown FM operator parameter")
+        }
+    } else if field == "sustain" {
+        patch.Sustain = v
+    } else if field == "gain" {
+        id = 1
+        low = 0.001
+        high = 2.0
+        patch.Gain = v
+    } else if field == "stereo_spread" {
+        id = 2
+        patch.Spread = v
+    } else if field.len == 8 && str.slice(field, 0, 5) == "route" && field[6] == 95 && fm_digit(field[5]) && fm_digit(field[7]) {
+        let src = (field[5] - 49) as usize
+        let dst = (field[7] - 49) as usize
+        if src <= dst {
+            return reject("FM routes must feed lower numbered operators")
+        }
+        id = 75 + dst * 6 + src
+        high = 4.0
+        patch.Ops[dst].Route[src] = v
+    } else {
+        return reject("unknown FM parameter")
+    }
+    // The project checks the source number with a small tolerance, then
+    // the rounded control against the exact f32 bounds.
+    if parsed.val < (low as f64) - 0.0000001 || parsed.val > (high as f64) + 0.0000001 || !(v >= low && v <= high) {
+        return reject("FM parameter outside its range")
+    }
+    if fm_tracks[track].Seen[id] {
+        return reject("repeated FM parameter")
+    }
+    fm_tracks[track].Seen[id] = true
+    fm_tracks[track].Patch = patch
+    return true
+}

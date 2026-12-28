@@ -1,0 +1,424 @@
+// A compiled score and its names are valid until the next Compile.
+pkg cicada.schedule
+
+import kudac
+
+struct Event {
+    Frame: usize,
+    Bend: f32,
+    Pressure: f32,
+    Timbre: f32,
+    Vibrato: f32,
+    Rate: f32,
+    Group: u16,
+    Expression: bool,
+    HasExpression: bool,
+    GroupExpression: bool,
+    Note: u8,
+    Velocity: u8,
+    On: bool,
+    Accent: bool,
+    Slide: bool,
+}
+
+struct Track {
+    NameNode: usize,
+    Count: usize,
+    Voices: usize,
+    Gate: usize,
+    Level: f64,
+    Pan: f64,
+    Kind: u32,
+    Octave: i32,
+    HasLevel: bool,
+    Muted: bool,
+}
+
+const EVENTS_PER_TRACK: usize = 8192
+var events: [131072]Event
+var tracks: [16]Track
+var track_count: usize
+var total_frames: usize
+var bars: u32
+const TICKS_PER_WHOLE: usize = 3840
+var meter_in_header: bool
+var meter_beats: u32
+var meter_unit: u32
+var bar_ticks: usize
+var sample_rate: u64
+var tempo_milli: u64
+var seed: u64
+var ready: bool
+var problem: [128]u8
+var problem_len: usize
+
+func Error() -> str { return problem[..problem_len].as_str() }
+
+func reject(message: str) -> bool {
+    problem_len = message.len
+    if problem_len > problem.len { problem_len = problem.len }
+    for i in 0..problem_len { problem[i] = message[i] }
+    return false
+}
+
+func Tracks() -> usize {
+    if !ready { return 0 }
+    return track_count
+}
+
+func Kind(track: usize) -> u32 {
+    if track >= Tracks() { return 0 }
+    return tracks[track].Kind
+}
+
+func Name(track: usize) -> str {
+    if track >= Tracks() { return "" }
+    return source_text(tracks[track].NameNode)
+}
+
+func Level(track: usize) -> f64 {
+    if track >= Tracks() { return 0.0 }
+    return tracks[track].Level
+}
+
+func Pan(track: usize) -> f64 {
+    if track >= Tracks() { return 0.0 }
+    return tracks[track].Pan
+}
+
+func Muted(track: usize) -> bool {
+    return track < Tracks() && tracks[track].Muted
+}
+
+func HasLevel(track: usize) -> bool {
+    return track < Tracks() && tracks[track].HasLevel
+}
+
+func Voices(track: usize) -> usize {
+    if track >= Tracks() { return 0 }
+    return tracks[track].Voices
+}
+
+// Match SongMeter for WAV metadata. Plain 4/4 uses the implicit meter.
+// MeterBeats and MeterUnit always report the effective time signature.
+func HasMeter() -> bool {
+    return ready && meter_in_header
+}
+
+func MeterBeats() -> u32 {
+    if !ready { return 0 }
+    return meter_beats
+}
+
+func MeterUnit() -> u32 {
+    if !ready { return 0 }
+    return meter_unit
+}
+
+func Bars() -> u32 {
+    if !ready { return 0 }
+    return bars
+}
+
+func TempoMilli() -> u32 {
+    if !ready { return 0 }
+    return tempo_milli as u32
+}
+
+func Seed() -> u64 {
+    if !ready { return 0 }
+    return seed
+}
+
+func Frames() -> usize {
+    if !ready { return 0 }
+    return total_frames
+}
+
+func Count(track: usize) -> usize {
+    if track >= Tracks() { return 0 }
+    return tracks[track].Count
+}
+
+func At(track: usize, index: usize) -> Event {
+    if index >= Count(track) { return Event.{ } }
+    return events[track * EVENTS_PER_TRACK + index]
+}
+
+// Store the named tree in preorder. After skips an entire subtree, so
+// every pass can visit direct children without scanning their source.
+struct Node {
+    Kind: u32,
+    Start: usize,
+    End: usize,
+    After: usize,
+}
+
+var tree: [32769]Node
+var source: [1048576]u8
+
+func source_text(i: usize) -> str {
+    return str.from_bytes(source[tree[i].Start..tree[i].End])
+}
+
+const N_SOURCE_FILE: u32 = 1
+const N_INTEGER: u32 = 2
+const N_TITLE_DECL: u32 = 3
+const N_TEMPO_DECL: u32 = 4
+const N_METER_DECL: u32 = 5
+const N_SEED_DECL: u32 = 6
+const N_KEY_DECL: u32 = 7
+const N_TRACK_DECL: u32 = 8
+const N_DRUM_PATTERN: u32 = 9
+const N_NOTE_PATTERN: u32 = 10
+const N_SCENE_DECL: u32 = 11
+const N_SONG_DECL: u32 = 12
+const N_MIX_SETTING: u32 = 13
+const N_PARAM_DECL: u32 = 14
+const N_IDENTIFIER: u32 = 15
+const N_PATTERN_ATTR: u32 = 16
+const N_ACID_STEP: u32 = 17
+const N_DRUM_LANE: u32 = 18
+const N_DRUM_LANE_LABEL: u32 = 19
+const N_PITCH: u32 = 20
+const N_ACID_NOTE: u32 = 21
+const N_CHORD_NOTE: u32 = 22
+const N_CHORD_PITCH: u32 = 23
+
+const N_ACID_PATTERN: u32 = 24
+const N_FX_DECL: u32 = 25
+const N_INSERT_CHAIN: u32 = 26
+const N_CHAIN_DECL: u32 = 27
+const N_PHRASE_DECL: u32 = 28
+const N_PHRASE_USE: u32 = 29
+const N_ARRANGE_DECL: u32 = 30
+const N_PLACE_DECL: u32 = 31
+const N_MARKER_DECL: u32 = 32
+const N_ARRANGEMENT_TEMPO: u32 = 33
+const N_BUS_DECL: u32 = 34
+const N_MASTER_DECL: u32 = 35
+const N_SEND_DECL: u32 = 36
+const N_IMPORT_DECL: u32 = 37
+const N_SAMPLER_DECL: u32 = 38
+const N_INSTRUMENT_DECL: u32 = 39
+const N_QUALIFIED_NAME: u32 = 40
+const N_PARAM_SPEC: u32 = 41
+const N_PARAM_DEF: u32 = 42
+const N_VOICE_DECL: u32 = 43
+const N_LET_DECL: u32 = 44
+const N_OUT_DECL: u32 = 45
+const N_EXPRESSION: u32 = 46
+const N_NUMBER: u32 = 47
+const N_STRING: u32 = 48
+const N_BINARY_EXPR: u32 = 49
+const N_CALL_EXPR: u32 = 50
+const N_ARGUMENT: u32 = 51
+const N_IDENTIFIER_EXPR: u32 = 52
+const N_UNARY_EXPR: u32 = 53
+const N_KIT_DECL: u32 = 54
+const N_PRESET_DECL: u32 = 55
+const N_EXPORT_DECL: u32 = 56
+
+const N_VELOCITY_ROW: u32 = 57
+const N_EXPRESSION_ROW: u32 = 58
+const N_PERFORMANCE_PATTERN: u32 = 59
+const N_PERFORMED_NOTE: u32 = 60
+const N_INSTRUMENT_OCTAVE: u32 = 61
+const N_INSTRUMENT_PARAM: u32 = 62
+const N_LET_STMT: u32 = 63
+const N_OUT_STMT: u32 = 64
+const N_INSTRUMENT_GLIDE: u32 = 65
+const N_INSTRUMENT_VIBRATO: u32 = 66
+
+const N_AUTOMATE_DECL: u32 = 67
+const N_AUTOMATION_POINT: u32 = 68
+const N_AUTOMATION_RECALL: u32 = 69
+const N_PERFORMED_GROUP: u32 = 70
+const N_PERFORMED_EXPRESSION: u32 = 71
+
+const N_LIVE_DECL: u32 = 90
+const N_LIVE_LAND: u32 = 91
+const N_LIVE_PHRASE: u32 = 92
+const N_LIVE_COUNT_IN: u32 = 93
+const N_LIVE_RECORD: u32 = 94
+const N_LIVE_MACRO: u32 = 95
+const N_LIVE_MACRO_MAP: u32 = 96
+const N_LIVE_LAYERS: u32 = 97
+const N_LIVE_LAYER: u32 = 98
+const N_LIVE_ATTACK: u32 = 99
+const N_LIVE_RELEASE: u32 = 100
+const N_LIVE_STATE: u32 = 101
+const N_LIVE_STINGER: u32 = 102
+const N_LIVE_TRANSITION: u32 = 103
+const N_MIDI_DECL: u32 = 104
+const N_MIDI_PORT: u32 = 105
+const N_MIDI_TRACK: u32 = 106
+const N_MIDI_CC: u32 = 107
+const N_MIDI_NOTE: u32 = 108
+const N_LETTER_PITCH: u32 = 109
+
+func tag(name: str) -> u32 {
+    if name == "live_decl" { return N_LIVE_DECL }
+    if name == "live_land" { return N_LIVE_LAND }
+    if name == "live_phrase" { return N_LIVE_PHRASE }
+    if name == "live_count_in" { return N_LIVE_COUNT_IN }
+    if name == "live_record" { return N_LIVE_RECORD }
+    if name == "live_macro" { return N_LIVE_MACRO }
+    if name == "live_macro_map" { return N_LIVE_MACRO_MAP }
+    if name == "live_layers" { return N_LIVE_LAYERS }
+    if name == "live_layer" { return N_LIVE_LAYER }
+    if name == "live_attack" { return N_LIVE_ATTACK }
+    if name == "live_release" { return N_LIVE_RELEASE }
+    if name == "live_state" { return N_LIVE_STATE }
+    if name == "live_stinger" { return N_LIVE_STINGER }
+    if name == "live_transition" { return N_LIVE_TRANSITION }
+    if name == "midi_decl" { return N_MIDI_DECL }
+    if name == "midi_port" { return N_MIDI_PORT }
+    if name == "midi_track" { return N_MIDI_TRACK }
+    if name == "midi_cc" { return N_MIDI_CC }
+    if name == "midi_note" { return N_MIDI_NOTE }
+    if name == "letter_pitch" { return N_LETTER_PITCH }
+    if name == "automate_decl" { return N_AUTOMATE_DECL }
+    if name == "automation_point" { return N_AUTOMATION_POINT }
+    if name == "automation_recall" { return N_AUTOMATION_RECALL }
+    if name == "velocity_row" { return N_VELOCITY_ROW }
+    if name == "expression_row" { return N_EXPRESSION_ROW }
+    if name == "performance_pattern" { return N_PERFORMANCE_PATTERN }
+    if name == "performed_note" { return N_PERFORMED_NOTE }
+    if name == "performed_group" { return N_PERFORMED_GROUP }
+    if name == "performed_expression" { return N_PERFORMED_EXPRESSION }
+    if name == "instrument_octave" { return N_INSTRUMENT_OCTAVE }
+    if name == "instrument_param" { return N_INSTRUMENT_PARAM }
+    if name == "let_stmt" { return N_LET_STMT }
+    if name == "out_stmt" { return N_OUT_STMT }
+    if name == "instrument_glide" { return N_INSTRUMENT_GLIDE }
+    if name == "instrument_vibrato" { return N_INSTRUMENT_VIBRATO }
+    if name == "chain_decl" { return N_CHAIN_DECL }
+    if name == "phrase_decl" { return N_PHRASE_DECL }
+    if name == "phrase_use" { return N_PHRASE_USE }
+    if name == "arrange_decl" { return N_ARRANGE_DECL }
+    if name == "place_decl" { return N_PLACE_DECL }
+    if name == "marker_decl" { return N_MARKER_DECL }
+    if name == "arrangement_tempo" { return N_ARRANGEMENT_TEMPO }
+    if name == "bus_decl" { return N_BUS_DECL }
+    if name == "master_decl" { return N_MASTER_DECL }
+    if name == "send_decl" { return N_SEND_DECL }
+    if name == "import_decl" { return N_IMPORT_DECL }
+    if name == "sampler_decl" { return N_SAMPLER_DECL }
+    if name == "instrument_decl" { return N_INSTRUMENT_DECL }
+    if name == "qualified_name" { return N_QUALIFIED_NAME }
+    if name == "param_spec" { return N_PARAM_SPEC }
+    if name == "param_def" { return N_PARAM_DEF }
+    if name == "voice_decl" { return N_VOICE_DECL }
+    if name == "let_decl" { return N_LET_DECL }
+    if name == "out_decl" { return N_OUT_DECL }
+    if name == "expression" { return N_EXPRESSION }
+    if name == "number" { return N_NUMBER }
+    if name == "string" { return N_STRING }
+    if name == "binary_expr" { return N_BINARY_EXPR }
+    if name == "call_expr" { return N_CALL_EXPR }
+    if name == "argument" { return N_ARGUMENT }
+    if name == "identifier_expr" { return N_IDENTIFIER_EXPR }
+    if name == "unary_expr" { return N_UNARY_EXPR }
+    if name == "kit_decl" { return N_KIT_DECL }
+    if name == "preset_decl" { return N_PRESET_DECL }
+    if name == "export_decl" { return N_EXPORT_DECL }
+    if name == "fx_decl" { return N_FX_DECL }
+    if name == "insert_chain" { return N_INSERT_CHAIN }
+    if name == "acid_pattern" { return N_ACID_PATTERN }
+    if name == "source_file" { return N_SOURCE_FILE }
+    if name == "integer" { return N_INTEGER }
+    if name == "title_decl" { return N_TITLE_DECL }
+    if name == "tempo_decl" { return N_TEMPO_DECL }
+    if name == "meter_decl" { return N_METER_DECL }
+    if name == "seed_decl" { return N_SEED_DECL }
+    if name == "key_decl" { return N_KEY_DECL }
+    if name == "track_decl" { return N_TRACK_DECL }
+    if name == "drum_pattern" { return N_DRUM_PATTERN }
+    if name == "note_pattern" { return N_NOTE_PATTERN }
+    if name == "scene_decl" { return N_SCENE_DECL }
+    if name == "song_decl" { return N_SONG_DECL }
+    if name == "mix_setting" { return N_MIX_SETTING }
+    if name == "param_decl" { return N_PARAM_DECL }
+    if name == "identifier" { return N_IDENTIFIER }
+    if name == "pattern_attr" { return N_PATTERN_ATTR }
+    if name == "acid_step" { return N_ACID_STEP }
+    if name == "drum_lane" { return N_DRUM_LANE }
+    if name == "drum_lane_label" { return N_DRUM_LANE_LABEL }
+    if name == "pitch" { return N_PITCH }
+    if name == "acid_note" { return N_ACID_NOTE }
+    if name == "chord_note" { return N_CHORD_NOTE }
+    if name == "chord_pitch" { return N_CHORD_PITCH }
+    return 0
+}
+
+func read_tree(src: []u8, tables: []u8, root: u32) -> bool {
+    if src.len > source.len { return reject("score exceeds 1 MiB") }
+    for i in 0..src.len { source[i] = src[i] }
+    var walk = kudac.GtsBegin(root)
+    var stack: [256]usize
+    var depth = 0usize
+    var next = 1usize
+    while kudac.GtsNext(tables, &mut walk) {
+        if walk.Name == "comment" { continue }
+        if walk.Closing {
+            if depth == 0 { return reject("unbalanced score tree") }
+            depth -= 1
+            tree[stack[depth]].After = next
+            continue
+        }
+        if depth == stack.len || next == tree.len {
+            return reject("score exceeds 32768 named nodes or 256 levels")
+        }
+        if walk.Start > walk.End || walk.End > src.len {
+            return reject("invalid source span in score")
+        }
+        stack[depth] = next
+        depth += 1
+        tree[next] = Node.{ Kind: tag(walk.Name), Start: walk.Start, End: walk.End }
+        next += 1
+    }
+    if walk.Failed || depth != 0 || next < 2 || tree[1].Kind != N_SOURCE_FILE {
+        return reject("invalid score tree")
+    }
+    return true
+}
+
+func child(node: usize, index: usize) -> usize {
+    var i = node + 1
+    var n = index
+    while i < tree[node].After {
+        if n == 0 { return i }
+        i = tree[i].After
+        n -= 1
+    }
+    return 0
+}
+
+func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
+    ready = false
+    problem_len = 0
+    effect_count = 0
+    reset_routes()
+    track_count = 0
+    pattern_count = 0
+    scene_count = 0
+    entry_count = 0
+    bars = 0
+    meter_in_header = false
+    meter_beats = 4
+    meter_unit = 4
+    bar_ticks = TICKS_PER_WHOLE
+    tempo_milli = 130000
+    seed = 0
+    key("a", "minor")
+    if rate != 44100 && rate != 48000 && rate != 96000 {
+        return reject("sample rate must be 44100, 48000 or 96000")
+    }
+    sample_rate = rate as u64
+    if !read_tree(src, tables, root) || !declarations() || !timeline() {
+        return false
+    }
+    ready = true
+    return true
+}

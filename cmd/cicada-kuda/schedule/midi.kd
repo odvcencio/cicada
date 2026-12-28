@@ -1,0 +1,145 @@
+// Resolve input mappings only. Offline rendering never opens a MIDI port.
+pkg cicada.schedule
+
+import std.text
+
+func midi_number(node: usize) -> usize {
+    let s = source_text(node)
+    if tree[node].Kind == N_LETTER_PITCH {
+        if s.len < 2 || s[s.len - 1] < 48 || s[s.len - 1] > 54 { return 128 }
+        let n = pitch(s, 0)
+        if n < 0 { return 128 }
+        return n as usize
+    }
+    let n = text.ParseU64(s.bytes())
+    if !n.ok || n.val > 127 { return 128 }
+    return n.val as usize
+}
+
+func midi_cc(node: usize, index: usize) -> bool {
+    var lane: AutomationLane
+    if !automation_target(source_text(child(node, index)), &mut lane) { return false }
+    var next = index + 1
+    let low = child(node, next)
+    if tree[low].Kind == N_NUMBER {
+        var a: AutomationPoint
+        var b: AutomationPoint
+        if !control_value(&lane, low, &mut a) || !control_value(&lane, child(node, next + 1), &mut b) {
+            return false
+        }
+        if a.Value >= b.Value { return reject("MIDI controller range must increase") }
+        next += 2
+    }
+    let takeover = source_text(child(node, next))
+    if takeover != "" && takeover != "jump" && takeover != "pickup" { return reject("invalid MIDI takeover") }
+    return true
+}
+
+// The action word itself is anonymous in the named CST. Only this token
+// is read from the source. All names and optional fields come from nodes.
+func midi_action(node: usize, index: usize) -> bool {
+    var i = tree[child(node, index - 1)].End
+    let end = tree[node].End
+    while i < end {
+        if source[i] == 47 && i + 1 < end && source[i + 1] == 47 {
+            while i < end && source[i] != 10 { i += 1 }
+        } else if source[i] >= 97 && source[i] <= 122 {
+            break
+        } else {
+            i += 1
+        }
+    }
+    let start = i
+    while i < end && (source[i] == 45 || (source[i] >= 97 && source[i] <= 122)) { i += 1 }
+    let action = str.from_bytes(source[start..i])
+    let name = source_text(child(node, index))
+    var next = index
+    if action == "launch" {
+        if find_scene(name) == scene_count { return reject("unknown MIDI scene") }
+        next += 1
+    } else if action == "stop-track" || action == "launch-slot" {
+        let track = find_track(name)
+        if track == track_count { return reject("unknown MIDI track") }
+        next += 1
+        if action == "launch-slot" {
+            let pattern = find_pattern(source_text(child(node, next)))
+            if pattern == pattern_count { return reject("unknown MIDI slot") }
+            var found = false
+            for s in 0..scene_count {
+                if scenes[s].Bindings[track] == pattern + 2 { found = true }
+            }
+            if chain_nodes[track] != 0 {
+                for j in 0..runs[track].Count {
+                    if runs[track].Slots[j] == pattern + 2 { found = true }
+                }
+            }
+            if !found { return reject("unassigned MIDI slot") }
+            next += 1
+        }
+    } else if action != "play" && action != "stop" { return reject("unsupported MIDI action") }
+    let mode = source_text(child(node, next))
+    if mode != "" && mode != "trigger" { return reject("unsupported MIDI launch mode") }
+    return true
+}
+
+func validate_midi(node: usize) -> bool {
+    if node == 0 { return true }
+    var ports: [32]usize
+    var names = 0usize
+    var i = node + 1
+    while i < tree[node].After {
+        if tree[i].Kind == N_MIDI_PORT {
+            if names == ports.len { return reject("more than 32 MIDI ports") }
+            let id = child(i, 0)
+            for j in 0..names {
+                if source_text(ports[j]) == source_text(id) { return reject("duplicate MIDI port") }
+            }
+            ports[names] = id
+            names += 1
+        }
+        i = tree[i].After
+    }
+    var keys: [256]usize
+    var count = 0usize
+    i = node + 1
+    while i < tree[node].After {
+        let kind = tree[i].Kind
+        if kind == N_MIDI_PORT {
+            i = tree[i].After
+            continue
+        }
+        if count == keys.len { return reject("more than 256 MIDI mappings") }
+        let name = source_text(child(i, 0))
+        var port = 0usize
+        while port < names && source_text(ports[port]) != name { port += 1 }
+        if port == names { return reject("unknown MIDI port") }
+        var index = 1usize
+        var channel = 0usize
+        let second = tree[child(i, 2)].Kind
+        if kind == N_MIDI_TRACK || second == N_INTEGER || second == N_LETTER_PITCH {
+            channel = midi_number(child(i, index))
+            if channel == 0 || channel > 16 { return reject("MIDI channel must be 1 to 16") }
+            index += 1
+        }
+        var number = 0usize
+        if kind == N_MIDI_TRACK {
+            if find_track(source_text(child(i, index))) == track_count { return reject("unknown MIDI track") }
+        } else {
+            number = midi_number(child(i, index))
+            if number > 127 { return reject("MIDI note or controller must be 0 to 127") }
+            if kind == N_MIDI_CC {
+                if !midi_cc(i, index + 1) { return false }
+            } else if kind == N_MIDI_NOTE {
+                if !midi_action(i, index + 1) { return false }
+            } else { return reject("unknown MIDI mapping") }
+        }
+        let key = (((kind as usize) * 32 + port) * 17 + channel) * 128 + number
+        for j in 0..count {
+            if keys[j] == key { return reject("duplicate MIDI input mapping") }
+        }
+        keys[count] = key
+        count += 1
+        i = tree[i].After
+    }
+    return true
+}

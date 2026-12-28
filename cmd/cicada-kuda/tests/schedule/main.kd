@@ -1,0 +1,570 @@
+// Run from the Cicada checkout. Read the same public fixtures used by
+// the native app, so changes to their notation exercise the parser too.
+pkg scheduletest
+
+import (
+    cicada.schedule
+    kudac
+)
+
+var source: [8192]u8
+
+func load(path: str, tables: []u8, rate: u32) -> bool uses /fs:ro {
+    let fd = fs.open_ro(path) ?? -1i32
+    if fd < 0 { return false }
+    defer fs.close(fd)
+    let size = fs.fsize(fd) ?? 0u64
+    if size == 0 || size > source.len as u64 { return false }
+    var pos = 0usize
+    while pos < size as usize {
+        let n = fs.pread(fd, pos as u64, source[pos..size as usize]) ?? 0usize
+        if n == 0 { return false }
+        pos += n
+    }
+    let src = source[..pos]
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, rate)
+}
+
+struct Totals {
+    Frames: u64,
+    Notes: u64,
+    Velocity: u64,
+    Accents: usize,
+}
+
+// Compare aggregate values from cicada events and the gate rules in
+// kernel/seq. Simultaneous chord releases must precede the next onset.
+func check_track(track: usize, expected: Totals) -> bool {
+    var active: [128]bool
+    var previous: schedule.Event
+    var got: Totals
+    for i in 0..schedule.Count(track) {
+        let e = schedule.At(track, i)
+        if e.Frame > schedule.Frames() || e.Frame < previous.Frame { return false }
+        if e.Frame == previous.Frame && previous.On && !e.On { return false }
+        if e.Note > 127 || (e.Velocity != 0) != e.On || (e.Accent && !e.On) { return false }
+        if schedule.Kind(track) == 1 {
+            if !e.On {
+                if e.Note != 0 { return false }
+                previous = e
+                continue
+            }
+        } else {
+            if active[e.Note as usize] == e.On { return false }
+            active[e.Note as usize] = e.On
+        }
+        got.Frames += e.Frame as u64
+        got.Notes += e.Note as u64
+        got.Velocity += e.Velocity as u64
+        if e.Accent { got.Accents += 1 }
+        previous = e
+    }
+    for i in 0..active.len {
+        if active[i] { return false }
+    }
+    return got.Frames == expected.Frames && got.Notes == expected.Notes &&
+        got.Velocity == expected.Velocity && got.Accents == expected.Accents
+}
+
+func starter(tables: []u8) -> i32 uses /fs:ro {
+    let path = "examples/first-song/main.cicada"
+    if !load(path, tables, 48000) { return 1 }
+    if schedule.Tracks() != 3 || schedule.HasMeter() || schedule.Bars() != 8 || schedule.Frames() != 768000 { return 2 }
+    if schedule.MeterBeats() != 4 || schedule.MeterUnit() != 4 { return 54 }
+    if schedule.TempoMilli() != 120000 || schedule.Seed() != 0 || schedule.Error() != "" { return 3 }
+    if schedule.Name(0) != "drums" || schedule.Name(1) != "bass" || schedule.Name(2) != "chords" { return 4 }
+    if schedule.Kind(0) != 1 || schedule.Kind(1) != 2 || schedule.Kind(2) != 3 { return 5 }
+    if schedule.HasLevel(1) || schedule.Level(1) != 0.0 || schedule.Voices(2) != 0 { return 6 }
+    if schedule.Count(0) != 49 || schedule.Count(1) != 96 || schedule.Count(2) != 96 { return 7 }
+    if !check_track(0, Totals.{ Frames: 8832000, Notes: 1936, Velocity: 5232, Accents: 16 }) { return 8 }
+    if !check_track(1, Totals.{ Frames: 36516000, Notes: 4160, Velocity: 4800 }) { return 9 }
+    if !check_track(2, Totals.{ Frames: 36576000, Notes: 5616, Velocity: 4800 }) { return 10 }
+    if schedule.At(0, 47).Frame >= 384000 { return 11 }
+    if schedule.At(0, 48).On || schedule.At(0, 48).Frame != 384000 { return 15 }
+    // The engine processes the snare before a simultaneous closed hat.
+    if schedule.At(0, 3).Frame != schedule.At(0, 4).Frame { return 30 }
+    if schedule.At(0, 3).Note != 38 || schedule.At(0, 4).Note != 42 { return 31 }
+    if schedule.At(1, 1).Frame != 3300 || schedule.At(2, 3).Frame != 42000 { return 12 }
+    if schedule.At(1, 11).Frame != 96000 || schedule.At(1, 12).Frame != 96000 { return 13 }
+    if schedule.At(1, 11).On || !schedule.At(1, 12).On { return 14 }
+    if !load(path, tables, 44100) || schedule.Frames() != 705600 { return 15 }
+    if schedule.At(1, 1).Frame != 3032 { return 16 }
+    if !load(path, tables, 96000) || schedule.Frames() != 1536000 { return 17 }
+    if schedule.At(2, 3).Frame != 84000 { return 18 }
+    return 0
+}
+
+func keys(path: str, tables: []u8, kind: u32) -> bool uses /fs:ro {
+    if !load(path, tables, 48000) || schedule.Tracks() != 1 || schedule.Kind(0) != kind { return false }
+    if schedule.Name(0) != "keys" || schedule.Seed() != 61006 || schedule.Voices(0) != 8 { return false }
+    if !schedule.HasLevel(0) || schedule.Level(0) != 0.0 || schedule.TempoMilli() != 108000 { return false }
+    if schedule.Bars() != 4 || schedule.Frames() != 426667 || schedule.Count(0) != 102 { return false }
+    var notes = 4120u64
+    if kind != 2 { notes = 6568 }
+    return check_track(0, Totals.{ Frames: 18632063, Notes: notes, Velocity: 5100 })
+}
+
+func swing(tables: []u8) -> i32 uses /fs:ro {
+    if !load("internal/styles/cards/techniques/lane-swing/snippet.cicada", tables, 48000) { return 40 }
+    if schedule.Frames() != 256000 || schedule.Count(0) != 43 { return 41 }
+    if !check_track(0, Totals.{ Frames: 5213344, Notes: 1712, Velocity: 4416, Accents: 8 }) { return 42 }
+    if !load("internal/styles/cards/techniques/lane-swing/eighths.cicada", tables, 48000) { return 43 }
+    if !check_track(0, Totals.{ Frames: 960000, Notes: 292, Velocity: 962, Accents: 6 }) { return 44 }
+    if !check_track(1, Totals.{ Frames: 4029344, Notes: 1344, Velocity: 3200 }) { return 45 }
+    if !load("internal/styles/cards/styles/deep-house/starter.cicada", tables, 48000) { return 46 }
+    if !check_track(0, Totals.{ Frames: 69903200, Notes: 7280, Velocity: 18896, Accents: 48 }) { return 47 }
+    if !check_track(1, Totals.{ Frames: 36081200, Notes: 3504, Velocity: 4800 }) { return 48 }
+    if !check_track(2, Totals.{ Frames: 24576000, Notes: 4248, Velocity: 3200 }) { return 49 }
+    return 0
+}
+
+func slides(path: str, tables: []u8) -> bool uses /fs:ro {
+    if !load(path, tables, 48000) || schedule.Kind(0) != 6 { return false }
+    if schedule.Frames() != 354462 || schedule.Count(0) != 79 { return false }
+    if schedule.Muted(0) || schedule.Pan(0) != 0.0 { return false }
+    var gates = false
+    var glides = 0usize
+    var accents = 0usize
+    var frames = 0u64
+    var notes = 0u64
+    for i in 0..schedule.Count(0) {
+        let e = schedule.At(0, i)
+        if e.On {
+            if e.Slide != gates { return false }
+            if e.Slide { glides += 1 }
+            if e.Accent { accents += 1 }
+        } else if !gates || e.Slide || e.Accent {
+            return false
+        }
+        gates = e.On
+        frames += e.Frame as u64
+        notes += e.Note as u64
+    }
+    // The last outgoing slide wraps to an attack. Stop releases the
+    // voice at the song boundary, not at the shorter per-step gate.
+    if schedule.At(0, 78).Frame != schedule.Frames() { return false }
+    return !gates && glides == 7 && accents == 13 && frames == 13801718 && notes == 3908
+}
+
+// The jig and waltz last three quarters per bar but use different
+// subdivisions. The 7/8 fixture groups beats as 2+2+3 without retiming.
+func meters(tables: []u8) -> i32 uses /fs:ro {
+    let waltz = "examples/meter-waltz.cicada"
+    if !load(waltz, tables, 48000) || !schedule.HasMeter() { return 60 }
+    if schedule.MeterBeats() != 3 || schedule.MeterUnit() != 4 || schedule.Bars() != 16 { return 61 }
+    if schedule.Frames() != 1047273 || schedule.Count(0) != 96 { return 62 }
+    if !check_track(0, Totals.{ Frames: 49797862, Notes: 3904, Velocity: 4800 }) { return 63 }
+    if !load(waltz, tables, 44100) || schedule.Frames() != 962182 { return 64 }
+    if !check_track(0, Totals.{ Frames: 45751788, Notes: 3904, Velocity: 4800 }) { return 65 }
+    if !load("examples/meter-jig.cicada", tables, 48000) || !schedule.HasMeter() { return 66 }
+    if schedule.MeterBeats() != 6 || schedule.MeterUnit() != 8 || schedule.Bars() != 8 { return 67 }
+    if schedule.Frames() != 576000 || schedule.Count(0) != 96 { return 68 }
+    if !check_track(0, Totals.{ Frames: 27388800, Notes: 5120, Velocity: 4800 }) { return 69 }
+    let seven = "language/testdata/meter.cicada"
+    if !load(seven, tables, 48000) || !schedule.HasMeter() { return 70 }
+    if schedule.MeterBeats() != 7 || schedule.MeterUnit() != 8 || schedule.Bars() != 4 { return 71 }
+    if schedule.Frames() != 320000 || schedule.Count(0) != 56 { return 72 }
+    if !check_track(0, Totals.{ Frames: 8816024, Notes: 2592, Velocity: 2800 }) { return 73 }
+    if !load(seven, tables, 96000) || schedule.Frames() != 640000 { return 74 }
+    if !check_track(0, Totals.{ Frames: 17632024, Notes: 2592, Velocity: 2800 }) { return 75 }
+    return 0
+}
+
+// A stopped track isolates the WAV header rule from note playback.
+func four_four(data: []u8, tables: []u8, metadata: bool) -> bool {
+    let root = kudac.GtsParse(tables, data)
+    return root != 0 && schedule.Compile(data, tables, root, 48000) &&
+        schedule.MeterBeats() == 4 && schedule.MeterUnit() == 4 &&
+        schedule.HasMeter() == metadata && schedule.Count(0) == 0
+}
+
+func rejects(data: []u8, tables: []u8, expected: str) -> bool {
+    let root = kudac.GtsParse(tables, data)
+    if root == 0 || schedule.Compile(data, tables, root, 48000) { return false }
+    return schedule.Error() == expected && schedule.Tracks() == 0 && schedule.Frames() == 0 &&
+        !schedule.HasMeter() && schedule.MeterBeats() == 0 && schedule.MeterUnit() == 0 &&
+        schedule.Bars() == 0 && schedule.Count(0) == 0 && !schedule.At(0, 0).On
+}
+
+func timing(tables: []u8) -> i32 uses /fs:ro {
+    // At 90 BPM the bass's -6 ms sets a 9 tick shift for every part.
+    if !load("examples/feel/lane-swing.cicada", tables, 48000) { return 90 }
+    if schedule.Frames() != 128000 || schedule.Count(0) != 22 || schedule.Count(1) != 12 { return 91 }
+    if !check_track(0, Totals.{ Frames: 1269772, Notes: 856, Velocity: 2208, Accents: 4 }) { return 92 }
+    if !check_track(1, Totals.{ Frames: 714400, Notes: 578, Velocity: 600 }) { return 93 }
+    // Here the clap sets a 16 tick shift. The engine applies it to
+    // the unmarked bass as well, even though its pattern has no nudge.
+    if !load("internal/styles/cards/techniques/nudge-layers/snippet.cicada", tables, 48000) { return 94 }
+    if schedule.Frames() != 185807 || schedule.Count(0) != 17 || schedule.Count(1) != 32 { return 95 }
+    if !check_track(0, Totals.{ Frames: 1399749, Notes: 596, Velocity: 2032, Accents: 16 }) { return 96 }
+    if !check_track(1, Totals.{ Frames: 2850596, Notes: 1440, Velocity: 1600 }) { return 97 }
+    // A new compile clears the previous shift. Each four-note chord
+    // spreads across 86 ticks and releases together after 1488 ticks.
+    if !load("cmd/cicada/testdata/prove/strum60.cicada", tables, 48000) { return 98 }
+    if schedule.Frames() != 256000 || schedule.Count(0) != 32 { return 99 }
+    if !check_track(0, Totals.{ Frames: 3888536, Notes: 2184, Velocity: 1600 }) { return 100 }
+    for i in 1..4 {
+        if schedule.At(0, i - 1).Frame >= schedule.At(0, i).Frame { return 101 }
+        if schedule.At(0, i - 1).Note >= schedule.At(0, i).Note { return 102 }
+        if schedule.At(0, i + 4).Frame != schedule.At(0, 4).Frame { return 103 }
+    }
+    let twice = "unsupported or repeated pattern attribute"
+    let duplicate = b"track t acid {} pattern p { nudge = 0 nudge = 0ms . } scene a { t = p } song { a }"
+    if !rejects(duplicate, tables, twice) { return 104 }
+    let lane = b"track t drums {} pattern p drums { nudge_sd = 0 nudge_sd = 0ms sd: . } scene a { t = p } song { a }"
+    if !rejects(lane, tables, "unknown or repeated nudge lane") { return 105 }
+    let limit = b"track t acid {} pattern p { nudge = -61ticks . } scene a { t = p } song { a }"
+    if !rejects(limit, tables, "nudge exceeds a quarter of a step") { return 106 }
+    let strum = b"track t poly_keys {} pattern p { strum = 0 strum = 1ms . } scene a { t = p } song { a }"
+    if !rejects(strum, tables, twice) { return 107 }
+    let wide = b"track t poly_keys {} pattern p { strum = 121ms . } scene a { t = p } song { a }"
+    if !rejects(wide, tables, "invalid strum in ms or ticks") { return 108 }
+    return 0
+}
+
+func sections(tables: []u8) -> i32 uses /fs:ro {
+    // Three different cell durations restart in order, not at bar lines.
+    if !load("examples/section-chain.cicada", tables, 48000) { return 110 }
+    if schedule.Frames() != 192000 || schedule.Count(0) != 44 { return 111 }
+    if !check_track(0, Totals.{ Frames: 4113600, Notes: 2182, Velocity: 2200, Accents: 3 }) { return 112 }
+    if !load("language/testdata/section-chain.cicada", tables, 48000) { return 113 }
+    if !check_track(0, Totals.{ Frames: 3797190, Notes: 2182, Velocity: 2200 }) { return 114 }
+    // A marker after the last placement does not add audible bars.
+    if !load("language/testdata/arrangement.cicada", tables, 48000) { return 115 }
+    if schedule.Frames() != 265847 || schedule.Bars() != 3 || schedule.Count(0) != 8 { return 116 }
+    if !check_track(0, Totals.{ Frames: 1341420, Notes: 432, Velocity: 400 }) { return 117 }
+    if !load("examples/arrangement-tempo.cicada", tables, 48000) { return 118 }
+    if schedule.TempoCount(0) != 2 || schedule.TempoMilli() != 120000 { return 119 }
+    if schedule.TempoAt(0, 0).Bar != 2 || schedule.TempoAt(0, 0).Milli != 96000 { return 120 }
+    if schedule.TempoAt(0, 1).Bar != 4 || schedule.TempoAt(0, 1).Milli != 137333 { return 121 }
+    if schedule.TempoAt(3, 0).Bar != 3 || schedule.TempoAt(3, 0).Milli != 96000 { return 122 }
+    if schedule.BarFrame(2) != 192000 || schedule.BarFrame(4) != 432000 { return 123 }
+    if schedule.Frames() != 599768 || schedule.Bars() != 6 || schedule.Count(0) != 96 { return 124 }
+    if !check_track(0, Totals.{ Frames: 29129462, Notes: 4272, Velocity: 4800 }) { return 125 }
+    if !schedule.EndAtBars(4) || schedule.TempoCount(0) != 1 || schedule.Frames() != 432000 { return 126 }
+    if schedule.Count(0) != 64 || schedule.TempoAt(0, 1).Milli != 0 { return 127 }
+    // This fixture uses both the long and the abbreviated phrase forms
+    // across editions. Their event clocks and transpositions must match.
+    if !phrase_song("examples/first-acid.cicada", tables) { return 128 }
+    if !phrase_song("testdata/edition1/examples/first-acid.cicada", tables) { return 129 }
+    if !load("testdata/libraries-inlined.cicada", tables, 48000) { return 130 }
+    if !check_track(0, Totals.{ Frames: 2550276, Notes: 1544, Velocity: 1600 }) { return 131 }
+    if !load("cmd/cicada/testdata/intent-catalog/ensemble.cicada", tables, 48000) { return 142 }
+    if schedule.Frames() != 205715 || schedule.Count(0) != 20 { return 143 }
+    if !check_track(0, Totals.{ Frames: 1846615, Notes: 1272, Velocity: 846 }) { return 144 }
+    if schedule.At(0, 0).Frame != 804 || schedule.At(0, 2).Frame != 18215 { return 145 }
+    return 0
+}
+
+func phrase_song(path: str, tables: []u8) -> bool uses /fs:ro {
+    if !load(path, tables, 48000) || schedule.TempoCount(0) != 0 { return false }
+    if schedule.Frames() != 1335653 || schedule.Count(0) != 304 { return false }
+    var clock = 0u64
+    var notes = 0u64
+    var slides = 0usize
+    for i in 0..schedule.Count(0) {
+        let event = schedule.At(0, i)
+        clock += event.Frame as u64
+        notes += event.Note as u64
+        if event.Slide { slides += 1 }
+    }
+    return clock == 197452318 && notes == 15040 && slides == 32
+}
+
+func section_errors(tables: []u8) -> i32 {
+    if !rejects(b"phrase q { . } phrase q { . }", tables, "duplicate phrase") { return 132 }
+    if !rejects(b"phrase q { | }", tables, "phrase requires 1 to 64 steps") { return 133 }
+    let empty = b"track t acid { chain = } scene a {} song { a }"
+    if !rejects(empty, tables, "chain requires 1 to 32 pattern names") { return 134 }
+    let missing = b"track t acid { chain = missing } scene a {} song { a }"
+    if !rejects(missing, tables, "unknown pattern in chain") { return 135 }
+    let repeat = b"track t acid {} phrase q { . . } pattern p { use q * 33 } scene a { t = p } song { a }"
+    if !rejects(repeat, tables, "pattern expands beyond 64 steps") { return 136 }
+    let bad_use = b"track t acid {} phrase q { . } pattern p { use q +25 } scene a { t = p } song { a }"
+    if !rejects(bad_use, tables, "phrase transpose must be -24 to 24 semitones") { return 137 }
+    let rate = b"cicada 2 track t acid {} arrange { tempo @1.2.1 100 }"
+    if !rejects(rate, tables, "tempo steps must increase at bar starts") { return 138 }
+    let bad = b"cicada 2 track t acid {} arrange { marker m { at = @1.5.1 } }"
+    if !rejects(bad, tables, "invalid placement or marker position") { return 139 }
+    let velocity = b"track t acid {} pattern p { . . velocity: 12 } scene a { t = p } song { a }"
+    if !rejects(velocity, tables, "velocity row must match the expanded pattern length") { return 140 }
+    let duplicate = b"track t acid {} pattern p { . velocity: . velocity: . } scene a { t = p } song { a }"
+    if !rejects(duplicate, tables, "duplicate velocity row") { return 141 }
+    return 0
+}
+
+// Check the process-wide clock across repeated compiles. In particular,
+// a shorter excerpt keeps a ramp whose destination lies after its end.
+func controls_match(track: usize, count: usize, expected: u64) -> bool {
+    if schedule.ControlCount(track) != count { return false }
+    var sum = 0u64
+    var last = 0usize
+    for i in 0..count {
+        let control = schedule.ControlAt(track, i)
+        if control.Kind == 0 || control.Frame < last || control.Frame > schedule.Frames() { return false }
+        sum += control.Frame as u64
+        last = control.Frame
+    }
+    return sum == expected && schedule.ControlAt(track, count).Kind == 0
+}
+
+func live_controls(tables: []u8) -> i32 uses /fs:ro {
+    if !load("cmd/cicada-kernel-wasm/testdata/scene-settings.cicada", tables, 48000) { return 142 }
+    if !controls_match(0, 3, 192000) || schedule.ControlAt(0, 0).Value != 800.0 { return 143 }
+    if schedule.ControlAt(0, 1).Value != 1200.0 || schedule.ControlAt(0, 2).Kind != schedule.PanChange { return 144 }
+    if !load("cmd/cicada/testdata/flush/drum-pan.cicada", tables, 48000) { return 145 }
+    if !controls_match(0, 3, 720000) || schedule.ControlAt(0, 0).Kind != schedule.DrumPanChange { return 146 }
+    let mute = schedule.ControlAt(0, 2)
+    if mute.Kind != schedule.DrumLevelChange || mute.Value != -1000.0 || mute.Lane != 0 { return 147 }
+    if !load("examples/scene-tempo.cicada", tables, 48000) { return 148 }
+    if schedule.Frames() != 793434 || schedule.TempoCount(0) != 3 { return 149 }
+    if !load("examples/arrangement-audition.cicada", tables, 48000) { return 150 }
+    if !controls_match(0, 664, 194914134) || schedule.Frames() != 719768 { return 151 }
+    if !schedule.At(0, 0).Accent || schedule.At(0, 2).Accent { return 152 }
+    if !load("language/testdata/continuous-automation.cicada", tables, 48000) { return 153 }
+    if !controls_match(0, 3864, 700883100) || schedule.ControlCount(1) != 0 { return 154 }
+    let before = schedule.ControlAt(0, 100)
+    if !schedule.EndAtBars(1) || schedule.Frames() != 96000 { return 155 }
+    let after = schedule.ControlAt(0, 100)
+    if before.Value != after.Value || before.Frame != after.Frame || schedule.ControlCount(0) >= 3864 { return 156 }
+    if !load("language/testdata/chance.cicada", tables, 48000) { return 157 }
+    if schedule.ControlCount(0) != 0 || schedule.TempoCount(0) != 0 || schedule.Count(1) != 5 { return 158 }
+    if !check_track(0, Totals.{ Frames: 685945, Notes: 642, Velocity: 700 }) { return 159 }
+    if !load("cmd/cicada/testdata/prove/skips.cicada", tables, 48000) { return 160 }
+    if !check_track(0, Totals.{ Frames: 1344960, Notes: 1196, Velocity: 800 }) { return 161 }
+    var slides = 0usize
+    for i in 0..schedule.Count(0) {
+        if schedule.At(0, i).Slide { slides += 1 }
+    }
+    if slides != 2 { return 162 }
+    if !load("examples/grid-expression-chain.cicada", tables, 48000) { return 163 }
+    if !controls_match(0, 856, 41131000) || schedule.Frames() != 192000 || !tied_bends(320, 4, 40) { return 164 }
+    let held = schedule.At(0, 3)
+    if !held.Expression || held.On || held.Bend != 100.0 || held.Frame != 14000 { return 165 }
+    if !schedule.At(0, 5).On || schedule.At(0, 5).Bend != 100.0 { return 166 }
+    return 0
+}
+
+func control_errors(tables: []u8) -> i32 {
+    let repeated = b"cicada 2 track t acid {} automate t.pan { @1.1.1 0 @1.1.1 1 } scene a {} song { a }"
+    if !rejects(repeated, tables, "automation points must increase") { return 167 }
+    let low = b"cicada 2 track t acid {} automate t.cutoff { @1.1.1 12Hz } scene a {} song { a }"
+    if !rejects(low, tables, "automation value out of range") { return 168 }
+    let late = b"cicada 2 track t acid {} automate t.pan { @2.1.2 1 } scene a {} song { a }"
+    if !rejects(late, tables, "automation positions must lie on sixteenths within the song") { return 169 }
+    let tension = b"cicada 2 track t acid {} automate t.pan { @1.1.1 0 curve 9 } scene a {} song { a }"
+    if !rejects(tension, tables, "curve requires a tension from -8 to 8") { return 170 }
+    let duplicate = b"cicada 2 track t acid {} automate t.pan { @1.1.1 0 } automate t.pan { @1.1.1 1 } scene a {} song { a }"
+    if !rejects(duplicate, tables, "duplicate automation lane") { return 171 }
+    let bend = b"track t acid {} pattern p { . bend: 100 } scene a { t = p } song { a }"
+    if !rejects(bend, tables, "bend requires cents") { return 172 }
+    let scene = b"track t acid {} scene a { t.cutoff = 9kHz } song { a }"
+    if !rejects(scene, tables, "cutoff must be 20 to 8000 Hz") { return 173 }
+    return 0
+}
+
+// At 120 BPM and 48000 Hz one tick lasts exactly 25 frames. The
+// first chain entry is 240 ticks, the middle entry is three cells,
+// and the last contains two 480-tick cells. Every pass has one tie.
+// docs/spec/features.md requires that tie to update the held note.
+func tied_bends(grid: usize, expected: usize, events: usize) -> bool {
+    if schedule.Count(0) != events { return false }
+    let period = 240 + 3 * grid + 2 * 480
+    var n = 0usize
+    for i in 0..events {
+        let e = schedule.At(0, i)
+        if !e.Expression { continue }
+        let tick = n * period + 240 + grid
+        if e.Frame != tick * 25 || e.On || e.Bend != 100.0 || !e.HasExpression || e.GroupExpression {
+            return false
+        }
+        let note = schedule.At(0, i - 1)
+        if !note.On || note.Frame + grid * 25 != e.Frame || note.Note != e.Note { return false }
+        if schedule.At(0, i + 1).Frame != e.Frame + grid * 25 { return false }
+        n += 1
+    }
+    return n == expected
+}
+
+// Vary only the step duration in the existing fixture. Leave the
+// original source on disk untouched.
+func straight_eighths(tables: []u8) -> bool uses /fs:ro {
+    let file = fs.open_ro("examples/grid-expression-chain.cicada") ?? -1i32
+    if file < 0 { return false }
+    defer fs.close(file)
+    let n = fs.pread(file, 0, source[..]) ?? 0usize
+    if n < 4 { return false }
+    for i in 0..n - 3 {
+        if source[i..i + 4].as_str() == "1/8t" {
+            source[i + 3] = 32
+            let root = kudac.GtsParse(tables, source[..n])
+            if root == 0 || !schedule.Compile(source[..n], tables, root, 48000) { return false }
+            return tied_bends(480, 3, 33)
+        }
+    }
+    return false
+}
+
+func gestures(tables: []u8) -> i32 uses /fs:ro {
+    if !load("examples/detail/side-street.cicada", tables, 48000) { return 197 }
+    // Onset 304 ticks and release (304 + 88) ticks, both at 25 frames
+    // per tick. Velocity belongs to the second strike.
+    if schedule.Name(2) != "shaker" { return 198 }
+    let strike = schedule.At(2, 2)
+    if !strike.On || strike.Frame != 7600 || strike.Velocity != 55 || schedule.At(2, 3).Frame != 9800 {
+        return 199
+    }
+    if !load("language/testdata/performed-gestures.cicada", tables, 48000) { return 200 }
+    // Default tempo 130. The second gesture is 123 ticks after an
+    // onset at 17 ticks. Round once at absolute tick 140.
+    let member = schedule.At(0, 2)
+    if !member.Expression || member.GroupExpression || member.Frame != 3231 || member.Bend != 127.5 {
+        return 201
+    }
+    if member.Rate != 7.25 || member.Vibrato != 14.0 || member.Pressure != 0.7 || member.Timbre != 0.9 {
+        return 202
+    }
+    if !load("examples/per-note-expression.cicada", tables, 48000) { return 210 }
+    // Each sixteenth is 6000 frames. Explicit zero resets only its
+    // own field. Holding dots keep the previous pressure and timbre.
+    let initial = schedule.At(0, 0)
+    let raised = schedule.At(0, 2)
+    let settled = schedule.At(0, 3)
+    if !initial.HasExpression || !initial.On || initial.Timbre != 0.5 || initial.Pressure != 0.0 { return 211 }
+    if !raised.Expression || raised.Frame != 12000 || raised.Vibrato != 12.0 || raised.Rate != 5.0 { return 212 }
+    if raised.Pressure != 0.8 || raised.Timbre != 0.9 || raised.Bend != 100.0 { return 213 }
+    if !settled.Expression || settled.Frame != 18000 || settled.Bend != 0.0 { return 214 }
+    if settled.Pressure != raised.Pressure || settled.Timbre != raised.Timbre { return 215 }
+    if !load("examples/shared-gestures/main.cicada", tables, 48000) { return 203 }
+    // A 96 BPM tick is 31.25 frames. At tick 17 three events share
+    // frame 532. Bind the note before setting member and group values.
+    let note = schedule.At(0, 1)
+    let point = schedule.At(0, 2)
+    let shared = schedule.At(0, 3)
+    if !note.On || note.Group != 1 || note.Frame != 532 || !point.Expression || point.Frame != 532 { return 204 }
+    if point.GroupExpression || point.Bend != 25.0 || point.Vibrato != 14.0 || point.Rate != 7.0 { return 205 }
+    if !shared.GroupExpression || shared.Frame != 532 || shared.Pressure != 0.1 || shared.Timbre != 0.5 {
+        return 206
+    }
+    var frozen = false
+    var moved = false
+    for i in 0..schedule.Count(0) {
+        let e = schedule.At(0, i)
+        if e.Frame == 3750 && !e.On && !e.Expression && e.HasExpression && e.Bend == 50.0 { frozen = true }
+        if e.Frame == 12500 && e.GroupExpression && e.Bend == 150.0 && e.Pressure == 0.8 { moved = true }
+    }
+    if !frozen || !moved { return 207 }
+    let wrong = b"track t acid {} pattern p { step = 1/8t . . bend: 0ct } scene a { t = p } song { a }"
+    if !rejects(wrong, tables, "expression row must match pattern length") { return 208 }
+    let repeat = b"track t acid {} pattern p { . bend: . bend: . } scene a { t = p } song { a }"
+    if !rejects(repeat, tables, "duplicate expression row") { return 216 }
+    let negative = b"track t acid {} pattern p { . vibrato: -1ct } scene a { t = p } song { a }"
+    if !rejects(negative, tables, "expression value out of range") { return 217 }
+    return 0
+}
+
+func offline_inputs(tables: []u8) -> i32 uses /fs:ro {
+    // Offline playback does not launch a state, apply a layer mask,
+    // record MIDI, add a count-in or trigger a stinger.
+    if !load("examples/game-director.cicada", tables, 48000) { return 174 }
+    if schedule.Frames() != 6144000 || schedule.Count(0) != 1024 || schedule.Count(2) != 0 { return 175 }
+    if !load("examples/live-intensity.cicada", tables, 48000) { return 176 }
+    if schedule.Count(0) != 304 || schedule.Count(1) != 321 || schedule.Count(2) != 128 { return 177 }
+    if !load("language/testdata/midi.cicada", tables, 48000) { return 178 }
+    if schedule.Count(0) != 16 || schedule.Count(1) != 16 || schedule.ControlCount(1) != 0 { return 179 }
+    // The three tracks exercise an arpeggiator, a strummed chord
+    // expansion and nearest-note scale locking in that order.
+    if !load("examples/midi-fx.cicada", tables, 48000) { return 180 }
+    if schedule.Frames() != 426667 || schedule.Count(0) != 128 { return 181 }
+    if !check_track(0, Totals.{ Frames: 27178709, Notes: 8072, Velocity: 6400 }) { return 182 }
+    if !check_track(1, Totals.{ Frames: 13278249, Notes: 3616, Velocity: 3200 }) { return 183 }
+    if !check_track(2, Totals.{ Frames: 13461355, Notes: 4248, Velocity: 3200 }) { return 184 }
+    if !load("examples/detail/bloom.cicada", tables, 48000) { return 185 }
+    if schedule.ControlCount(0) != 2 || schedule.ControlCount(1) != 2 { return 186 }
+    if schedule.ControlAt(0, 0).Kind != schedule.CutoffChange || schedule.ControlAt(0, 1).Kind != schedule.LevelChange {
+        return 187
+    }
+    if !load("examples/detail/tide.cicada", tables, 48000) { return 188 }
+    if schedule.ControlCount(0) < 2 { return 189 }
+    for i in 0..schedule.ControlCount(0) {
+        let change = schedule.ControlAt(0, i)
+        if change.Frame % 128 != 0 || change.Kind != schedule.PanChange { return 190 }
+    }
+    return 0
+}
+
+func input_errors(tables: []u8) -> i32 {
+    let port = b"cicada 2 track t acid {} midi { port a a ch 17 -> t } scene s {} song { s }"
+    if !rejects(port, tables, "MIDI channel must be 1 to 16") { return 191 }
+    let unknown = b"cicada 2 track t acid {} midi { a ch 1 -> t } scene s {} song { s }"
+    if !rejects(unknown, tables, "unknown MIDI port") { return 192 }
+    let twice = b"cicada 2 track t acid {} midi { port a a note 60 -> play a note c4 -> stop } scene s {} song { s }"
+    if !rejects(twice, tables, "duplicate MIDI input mapping") { return 193 }
+    let direct = b"track t drums {} live { state q = missing } scene s {} song { s }"
+    if !rejects(direct, tables, "invalid live state") { return 194 }
+    let count = b"track t drums {} live { count_in = 9bars } scene s {} song { s }"
+    if !rejects(count, tables, "live count-in must be 0 to 8 bars") { return 195 }
+    let arp = b"track t piano {} pattern p { arp = up arp_octaves = 5 . } scene s { t = p } song { s }"
+    if !rejects(arp, tables, "arp_octaves must be 1 to 4") { return 196 }
+    return 0
+}
+
+func main() -> i32 uses /fs:ro {
+    let tables = kudac.GrammarTables()
+    let notation = gestures(tables)
+    if notation != 0 { return notation }
+    if !straight_eighths(tables) { return 209 }
+    let inputs = offline_inputs(tables)
+    if inputs != 0 { return inputs }
+    let bad_input = input_errors(tables)
+    if bad_input != 0 { return bad_input }
+    let live = live_controls(tables)
+    if live != 0 { return live }
+    let malformed = control_errors(tables)
+    if malformed != 0 { return malformed }
+    let songs = sections(tables)
+    if songs != 0 { return songs }
+    let invalid = section_errors(tables)
+    if invalid != 0 { return invalid }
+    let timed = timing(tables)
+    if timed != 0 { return timed }
+    let metered = meters(tables)
+    if metered != 0 { return metered }
+    if !four_four(b"meter 4/4 track t drums {} scene a { t = off } song { a }", tables, false) { return 76 }
+    if !four_four(b"meter 4/4 2+2 track t drums {} scene a { t = off } song { a }", tables, true) { return 77 }
+    let result = starter(tables)
+    if result != 0 { return result }
+    if !keys("examples/keys/fm_bass.cicada", tables, 2) { return 19 }
+    if !keys("examples/keys/poly_keys.cicada", tables, 3) { return 20 }
+    if !keys("examples/keys/fm_ep.cicada", tables, 4) { return 32 }
+    if !keys("examples/keys/bell_keys.cicada", tables, 5) { return 33 }
+    if !slides("examples/gen/seed-0000.cicada", tables) { return 34 }
+    if !slides("testdata/edition1/examples/gen/seed-0000.cicada", tables) { return 35 }
+    let swung = swing(tables)
+    if swung != 0 { return swung }
+    if !rejects(b"seed 4294967296", tables, "expected one 32-bit seed") { return 21 }
+    if !rejects(b"tempo 120.1234", tables, "expected one tempo from 20 to 300 BPM") { return 22 }
+    if !rejects(b"track t fm_bass { voices = 9 }", tables, "voices must be 1 to 8") { return 23 }
+    if !rejects(b"track t poly_keys { octave = 7 }", tables, "octave must be 0 to 6") { return 24 }
+    if !rejects(b"track t drums { level = -61dB }", tables, "level must be -60 to 6 dB") { return 25 }
+    let bad_meter = "meter requires 1 to 32 beats and a unit of 2, 4, 8 or 16"
+    if !rejects(b"meter 3/3", tables, bad_meter) { return 26 }
+    if !rejects(b"meter 0/4", tables, bad_meter) { return 78 }
+    if !rejects(b"meter 33/16", tables, bad_meter) { return 79 }
+    if !rejects(b"meter 7/8T", tables, bad_meter) { return 80 }
+    if !rejects(b"meter 17/2", tables, "a bar may last at most 30720 ticks") { return 81 }
+    if !rejects(b"meter 7/8 2+2+2", tables, "beat groups must add up to the meter numerator") { return 82 }
+    if !rejects(b"meter 4/4 4+0", tables, "beat groups must be 1 to 32") { return 83 }
+    if !rejects(b"meter 4/4 meter 3/4", tables, "duplicate meter") { return 84 }
+    let partial = b"meter 5/8 track t acid {} pattern p { step = 1/4 . } scene a { t = p } song { a }"
+    if !rejects(partial, tables, "step must divide the bar into exact 30 to 3840 tick cells") { return 85 }
+    if !rejects(b"master {} master {}", tables, "duplicate bus") { return 27 }
+    if !rejects(b"track t fm_bass { mute = maybe }", tables, "mute must be on or off") { return 50 }
+    if !rejects(b"track t drums { pan = 1.1 }", tables, "pan must be one unitless value from -1 to 1") { return 51 }
+    if !rejects(b"track t acid { level = off pan = -0.5 }", tables, "a track and a song are required") { return 52 }
+    if !rejects(b"track t drums { pan = 0 pan = 1 }", tables, "pan must be one unitless value from -1 to 1") { return 53 }
+    if schedule.Compile(b"", tables, 0, 48000) || schedule.Error() == "" { return 28 }
+    if schedule.Compile(b"", tables, 0, 8000) || schedule.Error() == "" { return 29 }
+    return 0
+}

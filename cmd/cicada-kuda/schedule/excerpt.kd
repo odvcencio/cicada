@@ -1,0 +1,45 @@
+pkg cicada.schedule
+
+// The absolute clock prevents an excerpt from accumulating rounding
+// differences at the boundaries of fractional-length bars.
+func BarFrame(index: u32) -> usize {
+    if index > Bars() {
+        return 0
+    }
+    return sample_at((index as u64) * (bar_ticks as u64)) as usize
+}
+
+// End playback at a bar boundary, preserving the entire lead-in for
+// releases, delays and oscillator history. Compile again for a longer take.
+func EndAtBars(end: u32) -> bool {
+    if !ready || end == 0 || end > bars {
+        return false
+    }
+    if end == bars {
+        return true
+    }
+    var remaining = end as usize
+    for i in 0..entry_count {
+        if remaining <= entries[i].Bars {
+            entries[i].Bars = remaining
+            entry_count = i + 1
+            break
+        }
+        remaining -= entries[i].Bars
+    }
+    bars = end
+    for t in 0..track_count {
+        tracks[t].Count = 0
+    }
+    // Preserve the original ramps into later bars. A point outside the
+    // excerpt may still determine every preceding interpolated value.
+    ready = score_events()
+    for t in 0..control_counts.len {
+        while control_counts[t] > 0 {
+            let i = control_starts[t] + control_counts[t] - 1
+            if scheduled_controls[i].Frame < total_frames { break }
+            control_counts[t] -= 1
+        }
+    }
+    return ready
+}
