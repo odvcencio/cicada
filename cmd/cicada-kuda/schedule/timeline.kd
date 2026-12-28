@@ -296,8 +296,10 @@ func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, r
                         var held = expression_cells[(step + tied) % length]
                         held.Expression = true
                         held.Frame = frame_at(change)
-                        held.Note = cells[step].Notes[0]
-                        if !append_event(track, held) { return false }
+                        for n in 0..count {
+                            held.Note = cells[step].Notes[n]
+                            if !append_event(track, held) { return false }
+                        }
                         tied += 1
                     }
                 }

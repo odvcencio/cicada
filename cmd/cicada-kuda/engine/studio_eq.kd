@@ -1,0 +1,96 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+func bandpass(rate: u32, hz: f64, q: f64) -> proeffectsdsp.ProBiquad {
+    let pair = math.SinCosF64(6.283185307179586 * hz / (rate as f64))
+    let alpha = pair.sin / (2.0 * q)
+    let a = 1.0 + alpha
+    return proeffectsdsp.ProBiquad.{ B0: alpha / a, B2: -alpha / a, A1: -2.0 * pair.cos / a, A2: (1.0 - alpha) / a }
+}
+
+func studio_shelf(rate: u32, hz: f64) -> proeffectsdsp.EqShelf {
+    let pair = math.SinCosF64(3.141592653589793 * hz / (rate as f64))
+    let k = pair.sin / pair.cos
+    let inv = 1.0 / (1.0 + k)
+    return proeffectsdsp.EqShelf.{ B0: inv, B1: -inv, A1: (k - 1.0) * inv }
+}
+
+func studio_q(mode: u32, b: &schedule.Band) -> f64 {
+    if b.Shape != 0 || b.Gain == 0.0 {
+        return b.Q
+    }
+    var scale = 1.0
+    if mode == 1 {
+        scale = 0.82
+    }
+    if mode == 2 {
+        scale = 0.5 + 0.1 * math.abs(b.Gain)
+    }
+    if mode == 3 {
+        scale = 1.15 + 0.03 * math.abs(b.Gain)
+    }
+    return math.min(20.0, math.max(0.1, b.Q * scale))
+}
+
+func prepare_studio_eq(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let mode = p.Studio.Mode
+    var punch = p.Studio.Punch
+    var air = p.Studio.Air
+    var base = 0.0
+    var t = proeffectsdsp.EqControls.{ Bias: 0.54 }
+    if mode == 1 {
+        punch = math.max(0.45, punch)
+        t.Sheen = math.PowF64(10.0, 1.2 / 20.0) - 1.0
+        base = 0.26
+        t.Bias = 0.56
+    } else if mode == 2 {
+        t.Sheen = math.PowF64(10.0, 1.5 / 20.0) - 1.0
+        base = 0.34
+        t.Bias = 0.52
+    } else if mode == 3 {
+        t.LowCut = 1.0 - math.PowF64(10.0, -1.1 / 20.0)
+        t.HiBoost = math.PowF64(10.0, 1.2 / 20.0) - 1.0
+        base = 0.12
+        t.Bias = 0.38
+    } else if mode == 4 {
+        air = math.max(0.45, air)
+    }
+    t.Warmth = math.min(1.05, base + p.Studio.Warmth * (1.0 - base * 0.35)) * 0.62
+    t.Air = math.PowF64(10.0, air * 5.0 / 20.0) - 1.0
+    t.Bloom = math.PowF64(10.0, punch * 4.5 / 20.0) - 1.0
+    t.Dip = 1.0 - math.PowF64(10.0, -punch * 4.2 / 20.0)
+    s.EqMode = mode
+    s.StudioEq = proeffectsdsp.EqParams.{
+        Target: t,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.012 * sr)),
+        Drive: 0.85,
+        DC: math.ExpF64(-6.283185307179586 * 15.0 / sr),
+        SweepMask: 255,
+        Flush: true,
+    }
+    s.EqState = proeffectsdsp.EqState.{
+        Control: t,
+        Bloom: bandpass(rate, 75.0, 1.05),
+        Dip: bandpass(rate, 220.0, 1.25),
+        LowCut: bandpass(rate, 280.0, 1.15),
+        HiBoost: bandpass(rate, 3800.0, 0.85),
+        Sheen: studio_shelf(rate, 10500.0),
+        Air: studio_shelf(rate, 13500.0),
+        Saturation: design_band(rate, math.min(12000.0, sr * 0.15625), 0.7071067811865476, 0.0, 4),
+    }
+    for i in 0..p.Bands.len {
+        let b = p.Bands[i]
+        if b.Enabled && (b.Shape > 2 || b.Gain != 0.0) {
+            let f = design_band(rate, b.Frequency, studio_q(mode, &b), b.Gain, b.Shape)
+            s.StudioEq.Active[i] = true
+            s.StudioEq.Bands[i] = f
+            s.EqState.Bands[i] = f
+        }
+    }
+}

@@ -255,6 +255,7 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_patch
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_guitar
+	"$(KUDA)" run cmd/cicada-kuda/tests/sampler
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid
 	"$(KUDA)" run cmd/cicada-kuda/tests/strip
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine

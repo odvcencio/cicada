@@ -1,0 +1,87 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    lib.math
+)
+
+// Each Linkwitz-Riley crossover uses a pair of identical second-order
+// Butterworth sections. Match the other two bands' phase on the low path
+// with the allpass formed by reversing the upper crossover denominator.
+func prepare_multiband(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let q = 0.7071067811865476
+    for i in 0..2 {
+        s.Multi.LowPass[i] = design_band(rate, p.Cross.Low, q, 0.0, 4)
+        s.Multi.LowStop[i] = design_band(rate, p.Cross.Low, q, 0.0, 3)
+        s.Multi.HighStop[i] = design_band(rate, p.Cross.High, q, 0.0, 4)
+        s.Multi.HighPass[i] = design_band(rate, p.Cross.High, q, 0.0, 3)
+    }
+    let b = s.Multi.HighPass[0]
+    s.Multi.Phase.B0 = b.A2
+    s.Multi.Phase.B1 = b.A1
+    s.Multi.Phase.B2 = 1.0
+    s.Multi.Phase.A1 = b.A1
+    s.Multi.Phase.A2 = b.A2
+    for i in 0..3 {
+        s.Split.Threshold[i] = p.Cross.Threshold[i]
+        s.Split.GainDB[i] = p.Cross.Gain[i]
+        s.Split.Static[i] = math.PowF64(10.0, p.Cross.Gain[i] / 20.0)
+    }
+    let sr = rate as f64
+    s.Split.Attack = 1.0 - math.ExpF64(-1.0 / (p.Attack * 0.001 * sr))
+    s.Split.Release = 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr))
+    s.Split.Slope = 1.0 - 1.0 / p.Ratio
+    s.Split.Upward = p.Cross.Upward
+    s.Split.Mix = p.Mix
+    s.Split.Enabled = true
+}
+
+struct TransientState {
+    Left: [97]f32,
+    Right: [97]f32,
+    Envelope: [3]f64,
+    Size: usize,
+    Cursor: usize,
+    Fast: f64,
+    Slow: f64,
+    Release: f64,
+    AttackGain: f64,
+    SustainGain: f64,
+    Smooth: f64,
+}
+
+func prepare_transient(s: &mut TransientState, p: &schedule.Insert, rate: u32) {
+    if p.Latency == 0 {
+        return
+    }
+    let sr = rate as f64
+    s.Size = p.Latency + 1
+    s.Fast = 1.0 - math.ExpF64(-1.0 / (p.Fast * 0.001 * sr))
+    s.Slow = 1.0 - math.ExpF64(-1.0 / (p.Slow * 0.001 * sr))
+    s.Release = 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr))
+    s.AttackGain = math.PowF64(10.0, p.Attack / 20.0)
+    s.SustainGain = math.PowF64(10.0, p.Sustain / 20.0)
+    s.Envelope[2] = s.SustainGain
+    s.Smooth = 1.0 - math.ExpF64(-1.0 / (0.0005 * sr))
+}
+
+func transient_block(s: &mut TransientState, left: []mut f32, right: []mut f32) {
+    if s.Size == 0 {
+        return
+    }
+    s.Cursor = effectsdsp.Transient(
+        left,
+        right,
+        s.Left[..s.Size],
+        s.Right[..s.Size],
+        s.Cursor,
+        s.Envelope[..],
+        s.Fast,
+        s.Slow,
+        s.Release,
+        s.AttackGain,
+        s.SustainGain,
+        s.Smooth,
+    )
+}

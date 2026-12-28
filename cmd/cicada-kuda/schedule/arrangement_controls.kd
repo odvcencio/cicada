@@ -27,7 +27,12 @@ const LevelChange: u32 = 17
 const ResonanceChange: u32 = 18
 const EnvModChange: u32 = 19
 const AccentChange: u32 = 20
+const GraphChange: u32 = 21
+const SendAChange: u32 = 22
+const SendBChange: u32 = 23
+const DecayChange: u32 = 24
 const MASTER_TARGET: usize = 144
+const SEND_TARGET: usize = 145
 
 struct Control {
     Frame: usize,
@@ -47,8 +52,8 @@ var settings: [1024]Setting
 var setting_count: usize
 var scene_tempo: [64]u32
 var scheduled_controls: [8192]Control
-var control_counts: [145]usize
-var control_starts: [145]usize
+var control_counts: [161]usize
+var control_starts: [161]usize
 
 func reset_actions() {
     setting_count = 0
@@ -66,6 +71,16 @@ func ControlCount(track: usize) -> usize {
 func ControlAt(track: usize, index: usize) -> Control {
     if index >= ControlCount(track) { return Control.{ } }
     return scheduled_controls[control_starts[track] + index]
+}
+
+func SendControlCount(track: usize) -> usize {
+    if !ready || track >= track_count { return 0 }
+    return control_counts[SEND_TARGET + track]
+}
+
+func SendControlAt(track: usize, index: usize) -> Control {
+    if index >= SendControlCount(track) { return Control.{ } }
+    return scheduled_controls[control_starts[SEND_TARGET + track] + index]
 }
 
 func MasterControlCount() -> usize {

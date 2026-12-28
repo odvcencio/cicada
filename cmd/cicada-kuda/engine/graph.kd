@@ -84,11 +84,66 @@ func clear_slot(id: usize, keep_noise: bool) {
     for i in 0..spec.Rings * 4096 { rings[id][i] = 0.0 }
 }
 
+// Evaluate an automated parameter once per output frame and share the
+// same lane across every voice and both oversampling phases.
+struct graph_motion {
+    Node: usize,
+    Target: f32,
+}
+
+var motions: [16][8]graph_motion
+var motion_count: [16]usize
+var motion_alpha: f32
+var graph_lines: [8]signal
+var graph_columns: [128]usize
+var graph_values: [16][128]f32
+
+func graph_change(track: usize, lane: u32, value: f32) -> bool {
+    let i = lane as usize
+    if i >= spec.Count || program[i].Param == 0 { return false }
+    var slot = 0usize
+    while slot < motion_count[track] && motions[track][slot].Node != i { slot += 1 }
+    if slot == 8 { return false }
+    if slot == motion_count[track] { motion_count[track] += 1 }
+    motions[track][slot] = graph_motion.{ Node: i, Target: value }
+    return true
+}
+
+func graph_parameters(track: usize, frames: usize) {
+    for lane in 0..motion_count[track] {
+        let movement = motions[track][lane]
+        let node = movement.Node
+        let target = movement.Target
+        var cur = graph_values[track][node]
+        if cur == target { continue }
+        let threshold = 1.0e-6 * math.max(1.0, math.abs(target as f64))
+        graph_columns[node] = lane + 1
+        for j in 0..frames {
+            let delta: f32 = (target - cur) * motion_alpha
+            let next: f32 = cur + delta
+            if next == cur || math.abs((next - target) as f64) <= threshold { cur = target }
+            else { cur = next }
+            if spec.Quality {
+                graph_lines[lane].Samples[2 * j] = cur
+                graph_lines[lane].Samples[2 * j + 1] = cur
+            } else { graph_lines[lane].Samples[j] = cur }
+        }
+        graph_values[track][node] = cur
+        program[node].Value = cur
+    }
+}
+
 func prepare_graph(track: usize, rate: u32, first: bool) -> bool {
     spec = schedule.Graph(track)
     if spec.Count == 0 { return false }
-    for i in 0..spec.Count { program[i] = schedule.Instruction(track, i) }
+    for i in 0..spec.Count {
+        program[i] = schedule.Instruction(track, i)
+        if first { graph_values[track][i] = program[i].Value }
+        else if program[i].Param != 0 { program[i].Value = graph_values[track][i] }
+    }
     graph_rate = rate
+    motion_alpha = (1.0 - math.ExpF64(-1.0 / (0.020 * (rate as f64)))) as f32
+    if first { motion_count[track] = 0 }
     spread = spec.Poly && !spec.Chords
     voice_count = 1
     if spec.Poly { voice_count = 4 }
@@ -253,7 +308,12 @@ func process_node(id: usize, i: usize, count: usize, rate: f32, s: &mut node_sta
     let b = input[n.Arg[1]].Samples[..count]
     let c = input[n.Arg[2]].Samples[..count]
     if op == .Literal {
-        for j in 0..count { dst[j] = n.Value }
+        if graph_columns[i] != 0 {
+            let lane = graph_columns[i] - 1
+            for j in 0..count { dst[j] = graph_lines[lane].Samples[j] }
+        } else {
+            for j in 0..count { dst[j] = n.Value }
+        }
     } else if op == .Add {
         graphdsp.Add(a, b, dst)
     } else if op == .Subtract {
@@ -429,6 +489,7 @@ func graph_block(track: usize, frame: usize, left: []mut f32, right: []mut f32) 
             if remaining < frames { frames = remaining }
             if slots[id].Remaining != 0 && slots[id].Remaining < frames { frames = slots[id].Remaining }
         }
+        graph_parameters(track, frames)
         for i in 0..frames { graph_sum[i] = 0.0 }
         for i in 0..voices {
             let id = track * 8 + i
@@ -438,6 +499,7 @@ func graph_block(track: usize, frame: usize, left: []mut f32, right: []mut f32) 
             }
             graph_span(id, frames, frame + at, &mut slots[id])
         }
+        for i in 0..motion_count[track] { graph_columns[motions[track][i].Node] = 0 }
         for i in 0..frames {
             if spread && pool_fade[track] > 0 {
                 let value: f32 = pool_tail[track] * (pool_fade[track] as f32)

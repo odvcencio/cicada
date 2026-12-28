@@ -8,6 +8,7 @@ import (
     lib.math
     proeffectsdsp
     sendfxdsp
+    studiofxdsp
     tapedsp
 )
 
@@ -98,6 +99,71 @@ func chorus_response() -> bool {
         }
     }
     return true
+}
+
+func studio_delay_response() -> bool {
+    // A zero spread folds a hard-left impulse into a centered half-level
+    // echo at the nominal tap, including a ring wrap and a page split.
+    var ring: [32]f64
+    var table: [1025]i32
+    var grain_l: [256]f64
+    var grain_r: [256]f64
+    var hann: [1025]f64
+    var left: [20]f32
+    var right: [20]f32
+    left[0] = 1.0
+    let c: studiofxdsp.EchoControls = studiofxdsp.EchoControls.{ Mix: 1.0, Width: 1.0 }
+    var state = studiofxdsp.StudioDelay.{ Values: c, Head: 14, Fade: 1.0 }
+    let p: studiofxdsp.StudioEcho = studiofxdsp.StudioEcho.{ Target: c, Rate: 48000.0, New: 5.0 }
+    if studiofxdsp.StudioDelayInterleaved(
+        left[..],
+        right[..],
+        ring[..31],
+        table[..],
+        grain_l[..],
+        grain_r[..],
+        hann[..],
+        &mut state,
+        &p,
+    ) != 0 || state.Head != 14 {
+        return false
+    }
+    if studiofxdsp.StudioDelayInterleaved(
+        left[..5],
+        right[..5],
+        ring[..],
+        table[..],
+        grain_l[..],
+        grain_r[..],
+        hann[..],
+        &mut state,
+        &p,
+    ) != 5 {
+        return false
+    }
+    if studiofxdsp.StudioDelayInterleaved(
+        left[5..],
+        right[5..],
+        ring[..],
+        table[..],
+        grain_l[..],
+        grain_r[..],
+        hann[..],
+        &mut state,
+        &p,
+    ) != 15 {
+        return false
+    }
+    for i in 0..left.len {
+        var expected: f32 = 0.0
+        if i == 5 {
+            expected = 0.5
+        }
+        if left[i] != expected || right[i] != expected {
+            return false
+        }
+    }
+    return state.Head == 2
 }
 
 func tape_response() -> bool {
@@ -193,7 +259,59 @@ func clip_limits() -> bool {
     return proeffectsdsp.Clip(&mut s, &p, l[..], r[..]) == 2 && l[3] == 2.0
 }
 
+func dynamics_bypass() -> bool {
+    var l: [4]f32 = [1.0, 0.25, -0.5, 0.0]
+    var r: [4]f32
+    var state: proeffectsdsp.MultibandState
+    let p: proeffectsdsp.MultibandParams = proeffectsdsp.MultibandParams.{ Enabled: true, Mix: 0.0 }
+    if proeffectsdsp.Multiband(&mut state, &p, l[..], r[..]) != 4 {
+        return false
+    }
+    var phase: proeffectsdsp.PhaserState
+    let sweep: proeffectsdsp.PhaserParams = proeffectsdsp.PhaserParams.{ Stages: 4, Mix: 0.0, Enabled: true, PhaseInc: 0.125 }
+    if proeffectsdsp.Phaser(&mut phase, &sweep, l[..], r[..]) != 4 || phase.Phase != 0.5 {
+        return false
+    }
+    if l[0] != 1.0 || l[1] != 0.25 || l[2] != -0.5 || l[3] != 0.0 {
+        return false
+    }
+    // A constant attack and sustain gain must multiply both channels by
+    // the same value after the transient detector's two-frame lookahead.
+    var env: [3]f64 = [0.0, 0.0, 0.5]
+    var hl: [3]f32
+    var hr: [3]f32
+    if effectsdsp.Transient(l[..], r[..], hl[..], hr[..], 0, env[..], 1.0, 0.25, 0.1, 0.5, 0.5, 1.0) != 1 {
+        return false
+    }
+    return l[0] == 0.0 && l[1] == 0.0 && l[2] == 0.5 && l[3] == 0.125 && r[2] == 0.0
+}
+
+func studio_defaults() -> bool {
+    let src = b"fx c comp { character = opto sc_highpass = 90Hz warmth = 22% } fx e eq { character = pultec punch = 0.4 } fx d delay { mode = tape time = 30ms mod = 0.25 } track t acid { insert = c -> e send d = -6dB } scene a { t = off } song { a }"
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 || !schedule.Compile(src, tables, root, 48000) {
+        return false
+    }
+    let comp = schedule.TrackInsert(0, 0)
+    let eq = schedule.TrackInsert(0, 1)
+    let delay = schedule.ReturnStage(0)
+    if !comp.Studio.Active || comp.Studio.Mode != 2 || comp.Studio.Warmth != 0.22 || comp.Studio.SideHP != 90.0 {
+        return false
+    }
+    if !eq.Studio.Active || eq.Studio.Mode != 1 || eq.Studio.Punch != 0.4 {
+        return false
+    }
+    return delay.Studio.Active && delay.Studio.Mode == 1 && delay.Studio.Mod == 0.25 && delay.Studio.Spread == 0.7
+}
+
 func inserts() -> bool {
+    if !studio_defaults() {
+        return false
+    }
+    if !dynamics_bypass() || !studio_delay_response() {
+        return false
+    }
     if !delay_response() || !chorus_response() || !tape_response() || !amp_response() || !clip_limits() {
         return false
     }
@@ -311,6 +429,36 @@ func inserts() -> bool {
     if !refused(b"fx x reverb {} track t acid { send x = 1dB }", "bus send level must be -60 to 0 dB") {
         return false
     }
+    if !refused(b"fx x phaser { stages = 7 }", bad) || !refused(b"fx x transient { fast = 11ms }", bad) {
+        return false
+    }
+    if !refused(
+        b"fx x multiband { low_xover = 800Hz high_xover = 800Hz }",
+        "multiband crossovers must be in ascending order",
+    ) {
+        return false
+    }
+    if !refused(b"fx x multiband { high_thresh = -49dB }", bad) || !refused(b"fx x multiband { low_gain = 1dB low_gain = 1dB }", bad) {
+        return false
+    }
+    if !refused(
+        b"fx x transient { fast = 10ms slow = 10ms }",
+        "transient fast attack must be shorter than slow attack",
+    ) {
+        return false
+    }
+    if !refused(
+        b"fx x eq { character = pultec channel = mid }",
+        "Studio EQ requires static stereo bands",
+    ) {
+        return false
+    }
+    if !refused(b"fx x comp { sc_highpass = 350Hz }", bad) || !refused(b"fx x comp { character = opto character = fet }", bad) {
+        return false
+    }
+    if !refused(b"fx x delay { mode = other }", bad) || !refused(b"fx x delay { duck = 2 }", bad) {
+        return false
+    }
     return schedule.InsertCount(0) == 0
 }
 
@@ -375,6 +523,13 @@ func effect_renders() -> !bool uses /fs:ro {
         "internal/styles/cards/techniques/low-band-duck/snippet.cicada",
         329807,
         0xb79389d84ca86276u64,
+    )? {
+        return false
+    }
+    if !fixture(
+        "internal/styles/cards/techniques/ott-multiband/snippet.cicada",
+        329807,
+        0x2fc0466a4f8c2d33u64,
     )? {
         return false
     }

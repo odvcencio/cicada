@@ -1,0 +1,201 @@
+// Small planar signals with known values exercise the player independently
+// of the manifest decoder, compressor, renderer and legacy engine.
+pkg samplertest
+
+import cicada.sampler
+
+func config() -> sampler.Config {
+    return sampler.Config.{ Voices: 2, Gain: 1.0, Sustain: 1.0, Release: 2.0 }
+}
+
+func region(start: usize, end: usize) -> sampler.Zone {
+    return sampler.Zone.{
+        Rate: 48000,
+        Root: 60,
+        KeyLow: 60,
+        KeyHigh: 60,
+        VelocityLow: 1,
+        VelocityHigh: 127,
+        Layer: 64,
+        Count: 1,
+        Start: start,
+        End: end,
+        Gain: 1.0,
+    }
+}
+
+func admission() -> bool {
+    sampler.ResetBanks()
+    var pcm: [64]f32
+    var z: [2]sampler.Zone
+    var c = config()
+    z[0] = region(0, 64)
+    z[0].Count = 2
+    z[1] = z[0]
+    if sampler.AddPCM(&c, z[..1], pcm[..], pcm[..0]) != 16 {
+        return false
+    }
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+        return false
+    }
+    z[1].Position = 1
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..4]) != 16 {
+        return false
+    }
+    z[1].End = 65
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+        return false
+    }
+    z[1].End = 64
+    z[1].Loop = true
+    z[1].LoopEnd = 64
+    z[1].Crossfade = 33
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+        return false
+    }
+    z[1].Crossfade = 0
+    pcm[0] = math.f32_from_bits(0x7f800000u32)
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+        return false
+    }
+    pcm[0] = 0.0
+    let id = sampler.AddPCM(&c, z[..], pcm[..], pcm[..0])
+    if id != 0 || sampler.Begin(16, id, 48000, 0) || sampler.Begin(0, id, 12000, 0) || sampler.Begin(0, id, 48000, 65) || sampler.Begin(0, 16, 48000, 0) {
+        return false
+    }
+    if !sampler.Begin(0, id, 48000, 0) || sampler.NoteOn(0, 61, 80) || sampler.NoteOn(0, 60, 128) || !sampler.NoteOn(0, 60, 0) {
+        return false
+    }
+    var l: [3]f32
+    var r: [3]f32
+    l[0] = 1.0
+    if sampler.Block(0, l[..], r[..1]) || l[0] != 1.0 {
+        return false
+    }
+    return sampler.Block(0, l[..], r[..]) && l[0] == 0.0 && r[0] == 0.0
+}
+
+func gates() -> bool {
+    sampler.ResetBanks()
+    var a: [512]f32
+    var b: [512]f32
+    for i in 0..a.len {
+        a[i] = 1.0
+        b[i] = -0.5
+    }
+    let c = config()
+    var z: [1]sampler.Zone
+    z[0] = region(0, 512)
+    let id = sampler.AddPCM(&c, z[..], a[..], b[..])
+    a[0] = 0.0
+    if !sampler.Begin(0, id, 48000, 0) || !sampler.Begin(1, id, 48000, 0) || !sampler.NoteOn(0, 60, 127) {
+        return false
+    }
+    var l: [129]f32
+    var r: [129]f32
+    if !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    for i in 0..96 {
+        let expected = ((i + 1) as f64) / 96.0
+        if l[i] != (expected as f32) || r[i] != ((-0.5 * expected) as f32) {
+            return false
+        }
+    }
+    if l[128] != 1.0 || r[128] != -0.5 {
+        return false
+    }
+    if !sampler.Block(1, l[..], r[..]) {
+        return false
+    }
+    for i in 0..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    sampler.Pedal(0, true)
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) || l[128] != 1.0 {
+        return false
+    }
+    sampler.Pedal(0, false)
+    if !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    for i in 0..96 {
+        let expected = 1.0 - ((i + 1) as f64) / 96.0
+        if l[i] != (expected as f32) || r[i] != ((-0.5 * expected) as f32) {
+            return false
+        }
+    }
+    for i in 96..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    if !sampler.Begin(0, id, 96000, 1) || !sampler.NoteOn(0, 60, 127) {
+        return false
+    }
+    if !sampler.Block(0, l[..96], r[..96]) || math.abs(l[95] - 0.5f32) > 0.00001f32 {
+        return false
+    }
+    sampler.ReleaseAll(0)
+    return sampler.Block(0, l[..], r[..]) && l[128] > 0.15f32 && l[128] < 0.17f32
+}
+
+func cycling() -> bool {
+    sampler.ResetBanks()
+    var signal: [384]f32
+    for i in 0..192 {
+        signal[i] = 1.0
+        signal[i + 192] = -0.25
+    }
+    let c = config()
+    var z: [2]sampler.Zone
+    z[0] = region(0, 192)
+    z[0].Count = 2
+    z[0].OneShot = true
+    z[1] = z[0]
+    z[1].Position = 1
+    z[1].Start = 192
+    z[1].End = 384
+    let id = sampler.AddPCM(&c, z[..], signal[..], signal[..0])
+    if !sampler.Begin(0, id, 48000, 1) || !sampler.Begin(1, id, 48000, 1) {
+        return false
+    }
+    var l: [300]f32
+    var r: [300]f32
+    if !sampler.NoteOn(0, 60, 127) {
+        return false
+    }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    if l[191] != 1.0 || l[192] != (95.0 / 96.0) as f32 || l[286] != (1.0 / 96.0) as f32 || l[287] != 0.0 || r[287] != 0.0 {
+        return false
+    }
+    if !sampler.NoteOn(0, 60, 127) || !sampler.Block(0, l[..96], r[..96]) || l[95] != -0.25 || r[95] != -0.25 {
+        return false
+    }
+    if !sampler.NoteOn(1, 60, 127) || !sampler.Block(1, l[..96], r[..96]) || l[95] != 1.0 {
+        return false
+    }
+    if !sampler.NoteOn(0, 60, 127) || !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    return l[0] == ((1.0 / 96.0 - 0.25) as f32) && l[96] == 1.0 && l[299] == 0.0
+}
+
+func main() -> i32 {
+    if !admission() {
+        return 1
+    }
+    if !gates() {
+        return 2
+    }
+    if !cycling() {
+        return 3
+    }
+    return 0
+}

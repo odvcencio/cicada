@@ -19,15 +19,29 @@ func change_insert(s: &mut InsertState, event: schedule.Control) {
         } else {
             fx_fault = true
         }
+    } else if event.Kind == schedule.DecayChange && s.Kind == schedule.Reverb {
+        let length = v / 1000.0 * (fx_rate as f64)
+        for i in 0..8 {
+            s.Reverb.Gain[i] = math.PowF64(10.0, -3.0 * s.Reverb.NewLength[i] / length)
+        }
     } else if event.Kind == schedule.ThresholdChange && s.Kind == schedule.Comp {
         s.Comp.Threshold = v
         s.Comp.KneeFloor = math.PowF64(10.0, (v - s.Comp.Knee / 2.0) / 20.0)
+        if s.Studio {
+            s.StudioComp.EffKneeFloor = math.PowF64(10.0, (v - s.StudioComp.EffKnee * 0.5) / 20.0)
+        }
         if s.Automatic {
             let makeup = -(v * (1.0 - 1.0 / s.Comp.Ratio)) / 2.0
             s.Comp.Makeup = math.min(24.0, makeup)
         }
     } else if event.Kind == schedule.FrequencyChange && s.Kind == schedule.Eq {
         let b = s.FirstBand
+        if s.Studio {
+            if s.StudioEq.Active[0] {
+                s.StudioEq.Bands[0] = design_band(fx_rate, v, studio_q(s.EqMode, &b), b.Gain, b.Shape)
+            }
+            return
+        }
         var next = design_band(fx_rate, v, b.Q, b.Gain, b.Shape)
         next.Z1 = s.Bands[0].Z1
         next.Z2 = s.Bands[0].Z2

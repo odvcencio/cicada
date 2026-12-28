@@ -1,0 +1,210 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+    studiofxdsp
+)
+
+struct StudioDelayLine {
+    State: studiofxdsp.StudioDelay,
+    Params: studiofxdsp.StudioEcho,
+    Grain: usize,
+    Size: usize,
+}
+
+// Two 68 ms grains plus the read margin. Each insert or return owns
+// independent state even when it refers to the same declaration.
+struct GrainPair {
+    Left: [13072]f64,
+    Right: [13072]f64,
+}
+
+var delay_grains: [4]GrainPair
+
+var grain_count: usize
+
+var hann: [1025]f64
+
+func prepare_hann() {
+    if hann[512] != 0.0 {
+        return
+    }
+    for i in 0..hann.len {
+        hann[i] = 0.5 * (1.0 - math.CosRadiansF64(6.283185307179586 * (i as f64) / 1024.0))
+    }
+}
+
+func delay_filter(b: proeffectsdsp.ProBiquad) -> studiofxdsp.TapeFilter {
+    return studiofxdsp.TapeFilter.{ B0: b.B0, B1: b.B1, B2: b.B2, A1: b.A1, A2: b.A2 }
+}
+
+func prepare_studio_delay(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    if grain_count >= delay_grains.len {
+        fx_fault = true
+        return
+    }
+    prepare_mod_wave()
+    prepare_hann()
+    let sr = rate as f64
+    let grain = (0.068 * sr + 0.5) as usize
+    let d = &mut s.StudioDelay
+    d.Grain = grain_count
+    grain_count += 1
+    d.Size = 2 * grain + 16
+    clear_ring(delay_grains[d.Grain].Left[..d.Size])
+    clear_ring(delay_grains[d.Grain].Right[..d.Size])
+    let bbd = delay_filter(design_band(rate, math.min(3800.0, p.Damp), 0.7071067811865476, 0.0, 4))
+    let lowpass = 1.0 - math.ExpF64(-6.283185307179586 * 6000.0 / sr)
+    let step = 4294967296.0 / sr
+    let z = p.Studio
+    var c = studiofxdsp.EchoControls.{
+        Feedback: s.Echo.Feedback,
+        Damp: s.Echo.Damp,
+        Ping: s.Echo.Ping,
+        Width: s.Echo.Width,
+        Mix: s.Echo.Mix,
+        Coef: s.Echo.Coef,
+        Amount: s.Echo.Amount,
+        Spread: z.Spread,
+        Duck: z.Duck,
+        Drive: z.Drive,
+        Bias: z.Drive * 0.4,
+        Wow: z.Mod * 2.0,
+    }
+    if z.Mode == 1 {
+        c.Wow = (0.24 + 0.76 * z.Mod) * 2.6
+        c.Flutter = (0.2 + 0.8 * z.Mod) * 0.28
+        c.Drive = 0.28 + 0.72 * z.Drive
+        c.Bias = 0.25 + 0.75 * z.Drive
+        c.Bump = 0.44
+        c.Tape = 0.85
+    } else if z.Mode == 2 {
+        c.Wow = (0.14 + 0.86 * z.Mod) * 2.2
+        c.Drive = 0.22 + 0.78 * z.Drive
+        c.Bias = 0.15 + 0.85 * z.Drive
+        c.BBD = 1.0
+    } else if z.Mode == 3 {
+        c.Duck = math.max(0.55, z.Duck)
+    } else if z.Mode == 4 {
+        c.Wow = (0.25 + 0.75 * z.Mod) * 2.4
+        c.Drive = 0.12 + 0.88 * z.Drive
+        c.Bias = z.Drive * 0.35
+        c.Shimmer = 1.0
+    }
+    c.Wow *= sr / 1000.0
+    c.Flutter *= sr / 1000.0
+    d.Params = studiofxdsp.StudioEcho.{
+        Target: c,
+        BBD: bbd,
+        Rate: sr,
+        Smooth: s.Echo.Smooth,
+        FadeStep: s.Echo.FadeStep,
+        Attack: env_coeff(8.0, sr),
+        Release: env_coeff(180.0, sr),
+        HeadCoeff: 1.0 - math.ExpF64(-6.283185307179586 * 6200.0 / sr),
+        DC: math.ExpF64(-6.283185307179586 * 20.0 / sr),
+        Lowpass: lowpass,
+        Flush: true,
+        WowStep: [(0.41 * step + 0.5) as u32, (1.13 * step + 0.5) as u32],
+        FlutterStep: [(6.7 * step + 0.5) as u32, (10.9 * step + 0.5) as u32],
+    }
+    d.State = studiofxdsp.StudioDelay.{
+        Values: c,
+        BBD: bbd,
+        Fade: 1.0,
+        Highpass: p.Highpass != 0.0,
+        Bump: delay_filter(bandpass(rate, 90.0, 1.15)),
+        Grain: studiofxdsp.OctaveGrain.{
+            Length: grain as f64,
+            Step: 1.0 / (grain as f64),
+            Lowpass: lowpass,
+            Highpass: math.ExpF64(-6.283185307179586 * 300.0 / sr),
+        },
+    }
+}
+
+func flush_pair(v: &mut studiofxdsp.StereoSample) {
+    v.Left = math.FlushSubnormalF64(v.Left)
+    v.Right = math.FlushSubnormalF64(v.Right)
+}
+
+func flush_echo(s: &mut studiofxdsp.StudioDelay, ring: []mut f64, g: &mut GrainPair, size: usize) {
+    flush_pair(&mut s.Filter)
+    flush_pair(&mut s.Low)
+    flush_pair(&mut s.TapeLP)
+    flush_pair(&mut s.DcIn)
+    flush_pair(&mut s.DcOut)
+    flush_pair(&mut s.WetIn)
+    flush_pair(&mut s.WetOut)
+    s.Envelope = math.FlushSubnormalF64(s.Envelope)
+    s.Values.Feedback = math.FlushSubnormalF64(s.Values.Feedback)
+    s.Values.Ping = math.FlushSubnormalF64(s.Values.Ping)
+    s.Values.Width = math.FlushSubnormalF64(s.Values.Width)
+    s.Values.Mix = math.FlushSubnormalF64(s.Values.Mix)
+    for i in 0..2 {
+        s.Bump.Z1[i] = math.FlushSubnormalF64(s.Bump.Z1[i])
+        s.Bump.Z2[i] = math.FlushSubnormalF64(s.Bump.Z2[i])
+        s.BBD.Z1[i] = math.FlushSubnormalF64(s.BBD.Z1[i])
+        s.BBD.Z2[i] = math.FlushSubnormalF64(s.BBD.Z2[i])
+        s.Grain.Low[i] = math.FlushSubnormalF64(s.Grain.Low[i])
+        s.Grain.Input[i] = math.FlushSubnormalF64(s.Grain.Input[i])
+        s.Grain.Output[i] = math.FlushSubnormalF64(s.Grain.Output[i])
+    }
+    var j = (s.Head as usize) * 2
+    var k = s.Grain.Head as usize
+    for i in 0..256 {
+        if j == 0 {
+            j = ring.len
+        }
+        j -= 2
+        if k == 0 {
+            k = size
+        }
+        k -= 1
+        ring[j] = math.FlushSubnormalF64(ring[j])
+        ring[j + 1] = math.FlushSubnormalF64(ring[j + 1])
+        g.Left[k] = math.FlushSubnormalF64(g.Left[k])
+        g.Right[k] = math.FlushSubnormalF64(g.Right[k])
+    }
+}
+
+func studio_delay_block(s: &mut InsertState, left: []mut f32, right: []mut f32) -> usize {
+    let d = &mut s.StudioDelay
+    let g = &mut delay_grains[d.Grain]
+    d.Params.Old = s.Echo.Old
+    d.Params.New = s.Echo.New
+    d.State.Fade = s.Delay.Fade
+    d.Params.Target.Width = s.Echo.Width
+    d.Params.Target.Ping = s.Echo.Ping
+    d.Params.Target.Feedback = s.Echo.Feedback
+    d.Params.Target.Mix = s.Echo.Mix
+    var at: usize = 0
+    while at < left.len {
+        var end = at + 256 - ((d.State.Frames as usize) % 256)
+        if end > left.len {
+            end = left.len
+        }
+        let n = studiofxdsp.StudioDelayInterleaved(
+            left[at..end],
+            right[at..end],
+            echo_data[s.Buffer..s.BankEnd],
+            mod_wave[..1025],
+            g.Left[..d.Size],
+            g.Right[..d.Size],
+            hann[..],
+            &mut d.State,
+            &d.Params,
+        )
+        if n != end - at {
+            return at + n
+        }
+        if (d.State.Frames & 255) == 0 {
+            flush_echo(&mut d.State, echo_data[s.Buffer..s.BankEnd], g, d.Size)
+        }
+        at = end
+    }
+    s.Delay.Fade = d.State.Fade
+    return at
+}

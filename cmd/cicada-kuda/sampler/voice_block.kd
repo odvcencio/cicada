@@ -1,0 +1,150 @@
+pkg cicada.sampler
+
+import voicesdsp
+
+struct stereo {
+    L: [128]f32,
+    R: [128]f32,
+}
+
+func envelope(p: &shape, v: &mut slot) -> f64 {
+    if v.Stage == 2 {
+        return v.Level
+    }
+    v.Age = v.Age + 1
+    if v.Stage == 0 {
+        v.Level = (v.Age as f64) / (p.Attack as f64)
+        if v.Age == p.Attack {
+            v.Stage = 1
+            v.Age = 0
+        }
+    } else if v.Stage == 1 {
+        v.Level = 1.0 + (p.Sustain - 1.0) * (v.Age as f64) / (p.Decay as f64)
+        if v.Age == p.Decay {
+            v.Level = p.Sustain
+            v.Stage = 2
+            v.Age = 0
+        }
+    } else {
+        var n = p.Release
+        if v.Choked {
+            n = p.Fade
+        }
+        v.Level = v.Initial * math.max(0.0, 1.0 - (v.Age as f64) / (n as f64))
+    }
+    return v.Level
+}
+
+// Interleave attacks and release recordings in layer order. Add a stolen
+// note's declick ramp before rounding the combined slot to binary32.
+func mix_tail(v: &mut slot, total: usize, attack: []stereo, amp: []f64, l: []mut f64, r: []mut f64) {
+    var release: [2]stereo
+    let n = l.len
+    let releasing = v.Release[0].Active || v.Release[1].Active
+    if releasing {
+        for j in 0..2 {
+            read_stream(&mut v.Release[j], total, release[j].L[..n], release[j].R[..n])
+        }
+    }
+    var out: stereo
+    for i in 0..n {
+        var left = 0.0
+        var right = 0.0
+        var fade = 0.0
+        if releasing {
+            v.ReleaseAge = v.ReleaseAge + 1
+            fade = math.min(1.0, (v.ReleaseAge as f64) / (total as f64))
+        }
+        for j in 0..2 {
+            left = left + (attack[j].L[i] as f64) * v.Attack[j].Gain * amp[i]
+            right = right + (attack[j].R[i] as f64) * v.Attack[j].Gain * amp[i]
+            if releasing {
+                left = left + (release[j].L[i] as f64) * v.Release[j].Gain * fade
+                right = right + (release[j].R[i] as f64) * v.Release[j].Gain * fade
+            }
+        }
+        if v.Tail > 0 {
+            let amount = (v.Tail as f64) / (total as f64)
+            left = left + (v.TailL as f64) * amount
+            right = right + (v.TailR as f64) * amount
+            v.Tail = v.Tail - 1
+        }
+        out.L[i] = left as f32
+        out.R[i] = right as f32
+    }
+    v.LastL = out.L[n - 1]
+    v.LastR = out.R[n - 1]
+    voicesdsp.SampleAdd(out.L[..n], out.R[..n], l, r)
+}
+
+func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
+    let n = l.len
+    var amp: [128]f64
+    var attack: [2]stereo
+    if v.Active {
+        for i in 0..n {
+            amp[i] = envelope(p, v)
+        }
+        for i in 0..2 {
+            read_stream(&mut v.Attack[i], p.Fade, attack[i].L[..n], attack[i].R[..n])
+        }
+    }
+    if v.Tail != 0 || v.Release[0].Active || v.Release[1].Active {
+        mix_tail(v, p.Fade, attack[..], amp[..n], l, r)
+    } else {
+        var state: [4]f64
+        var second: usize = 0
+        if v.Attack[1].Gain != 0.0 {
+            second = n
+        }
+        voicesdsp.SampleLayers(
+            attack[0].L[..n],
+            attack[0].R[..n],
+            attack[1].L[..second],
+            attack[1].R[..second],
+            amp[..n],
+            amp[..0],
+            state[..],
+            v.Attack[0].Gain,
+            v.Attack[1].Gain,
+            1.0,
+            1.0,
+            l,
+            r,
+        )
+        v.LastL = state[2] as f32
+        v.LastR = state[3] as f32
+    }
+    if !v.Release[0].Active && !v.Release[1].Active && ((!v.Attack[0].Active && !v.Attack[1].Active) || (v.Off && v.Level == 0.0)) {
+        v.Active = false
+    }
+}
+
+@assert_fact(allocates == none)
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if left.len != right.len || !ready(track) {
+        return false
+    }
+    let p = &mut players[track]
+    var offset: usize = 0
+    while offset < left.len {
+        var l: [128]f64
+        var r: [128]f64
+        var n = left.len - offset
+        if n > l.len {
+            n = l.len
+        }
+        for i in 0..p.Options.Voices {
+            let v = &mut p.Slots[i]
+            if v.Active || v.Tail > 0 {
+                mix_slot(&p.Shape, v, l[..n], r[..n])
+            }
+        }
+        for i in 0..n {
+            left[offset + i] = l[i] as f32
+            right[offset + i] = r[i] as f32
+        }
+        offset = offset + n
+    }
+    return true
+}

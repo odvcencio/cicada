@@ -344,7 +344,7 @@ func bind_bus_chain(chain: &mut Chain, value: usize, master: bool) -> bool {
         }
         let p = effects[fx].Params
         if master {
-            if p.Kind != Eq && p.Kind != Comp && p.Kind != Width && p.Kind != Drive && p.Kind != Clipper && p.Kind != Limiter && p.Kind != Deesser {
+            if p.Kind != Eq && p.Kind != Comp && p.Kind != Width && p.Kind != Drive && p.Kind != Clipper && p.Kind != Limiter && p.Kind != Deesser && p.Kind != Multiband && p.Kind != Transient {
                 return reject("unsupported master insert")
             }
             if p.Sidechain != 0 {

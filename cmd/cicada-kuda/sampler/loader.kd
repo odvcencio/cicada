@@ -19,6 +19,8 @@ var loaded: [16]identity
 var decoded: [16777216]u8
 
 func ResetBanks() {
+    clear_players()
+    for i in 0..bindings.len { bindings[i] = 0 }
     for i in 0..bank_count { loaded[i].Size = 0 }
     asset_count = 0
     zone_count = 0

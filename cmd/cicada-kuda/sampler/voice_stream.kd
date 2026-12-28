@@ -1,0 +1,199 @@
+pkg cicada.sampler
+
+import voicesdsp
+
+struct stream {
+    Region: usize,
+    Phase: f64,
+    Step: f64,
+    Gain: f64,
+    Band: usize,
+    Remaining: usize,
+    HeldFrames: usize,
+    HeldL: f32,
+    HeldR: f32,
+    Active: bool,
+    Wrapped: bool,
+}
+
+func start_stream(index: usize, note: u8, rate: u32, tuning: f64, gain: f64) -> stream {
+    let z = &zones[index]
+    let step = pitch(z, note, rate, tuning)
+    return stream.{
+        Region: index,
+        Phase: z.Start as f64,
+        Step: step,
+        Gain: gain,
+        Band: select_band(step),
+        Active: true,
+        Wrapped: z.Loop && z.Crossfade == 0 && z.Start == z.LoopStart,
+    }
+}
+
+func interpolate(s: &mut stream, src_l: []f32, src_r: []f32, gain: f64, left: []mut f32, right: []mut f32) {
+    let width = taps(s.Band)
+    let offset = weights_at(s.Band)
+    let coeff = kernels[offset..offset + 1025 * width]
+    s.Phase = voicesdsp.SampleSinc(src_l, src_r, coeff, width, s.Phase, s.Step, gain, left, right)
+}
+
+// The largest 128-frame run advances at most 8 source frames per output.
+// A bounded temporary is needed only when a tap touches a region boundary.
+func resample(s: &mut stream, z: &Zone, last: f64, gain: f64, left: []mut f32, right: []mut f32) {
+    let src_l = PCM(z.Asset, false)
+    let src_r = PCM(z.Asset, true)
+    let width = taps(s.Band)
+    let first = (s.Phase as i64) - ((width / 2) as i64) + 1
+    let stop = (last as i64) + ((width / 2) as i64) + 1
+    var lo = z.Start
+    var hi = z.End
+    var boundary: usize = 0
+    if z.Loop {
+        boundary = z.LoopEnd
+        hi = boundary - z.Crossfade
+        if s.Wrapped {
+            lo = z.LoopStart + z.Crossfade
+        }
+    }
+    if first >= (lo as i64) && stop <= (hi as i64) {
+        let a = first as usize
+        let b = stop as usize
+        interpolate(s, src_l[a..b], src_r[a..b], gain, left, right)
+        return
+    }
+    let n = (stop - first) as usize
+    var l: [1792]f32
+    var r: [1792]f32
+    voicesdsp.SampleWindow(
+        src_l,
+        src_r,
+        l[..n],
+        r[..n],
+        first,
+        z.Start as i64,
+        z.End as i64,
+        z.LoopStart as i64,
+        boundary as i64,
+        z.Crossfade as i64,
+        s.Wrapped,
+    )
+    interpolate(s, l[..n], r[..n], gain, left, right)
+}
+
+func direct(s: &mut stream, z: &Zone, total: usize, left: []mut f32, right: []mut f32) {
+    let l = PCM(z.Asset, false)
+    let r = PCM(z.Asset, true)
+    let pos = s.Phase as usize
+    var head: usize = 0
+    var offset: usize = 0
+    var overlap: usize = 0
+    if z.Loop && pos >= z.LoopEnd - z.Crossfade {
+        overlap = z.Crossfade
+        offset = pos - (z.LoopEnd - overlap)
+        head = z.LoopStart + offset
+    }
+    s.Phase = s.Phase + (left.len as f64)
+    voicesdsp.SamplePcm(
+        l[pos..pos + left.len],
+        r[pos..pos + left.len],
+        l[head..head + left.len],
+        r[head..head + left.len],
+        offset,
+        overlap,
+        left,
+        right,
+        1.0,
+        1.0,
+        0.0,
+        s.Remaining,
+        total,
+    )
+}
+
+// Advance to the next wrap, end of source, or output limit. The final
+// sample already counts as the first frame of the hold fade.
+func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32) {
+    var pos: usize = 0
+    while s.Active && pos < left.len {
+        var available = left.len - pos
+        if s.Remaining > 0 && available > s.Remaining {
+            available = s.Remaining
+        }
+        if s.HeldFrames > 0 {
+            voicesdsp.SampleHold(
+                left[pos..pos + available],
+                right[pos..pos + available],
+                s.HeldL,
+                s.HeldR,
+                s.Remaining,
+                s.HeldFrames,
+                1.0,
+                1.0,
+                0.0,
+            )
+            pos = pos + available
+            s.Remaining = s.Remaining - available
+            s.Active = s.Remaining > 0
+            continue
+        }
+        let z = &zones[s.Region]
+        var end = z.End
+        if z.Loop {
+            end = z.LoopEnd
+        }
+        var n = available
+        if s.Step == 1.0 {
+            let start = s.Phase as usize
+            var boundary = end
+            if z.Loop && start < end - z.Crossfade {
+                boundary = end - z.Crossfade
+            }
+            if n > boundary - start {
+                n = boundary - start
+            }
+            direct(s, z, total, left[pos..pos + n], right[pos..pos + n])
+        } else {
+            var gain = 1.0
+            if s.Remaining > 0 {
+                gain = (s.Remaining as f64) / (total as f64)
+                n = 1
+            }
+            var last = s.Phase
+            var count: usize = 1
+            while count < n && last + s.Step < (end as f64) {
+                last = last + s.Step
+                count = count + 1
+            }
+            n = count
+            resample(s, z, last, gain, left[pos..pos + n], right[pos..pos + n])
+        }
+        pos = pos + n
+        if s.Remaining > 0 {
+            s.Remaining = s.Remaining - n
+            if s.Remaining == 0 {
+                s.Active = false
+                break
+            }
+        }
+        if s.Phase >= (end as f64) {
+            if z.Loop {
+                let head = z.LoopStart + z.Crossfade
+                let length = (end - head) as f64
+                let wraps = ((s.Phase - (head as f64)) / length) as usize
+                s.Phase = s.Phase - (wraps as f64) * length
+                s.Wrapped = true
+            } else {
+                if s.Remaining == 0 {
+                    s.Remaining = total - 1
+                }
+                s.HeldFrames = s.Remaining + 1
+                s.HeldL = left[pos - 1]
+                s.HeldR = right[pos - 1]
+            }
+        }
+    }
+    for i in pos..left.len {
+        left[i] = 0.0
+        right[i] = 0.0
+    }
+}

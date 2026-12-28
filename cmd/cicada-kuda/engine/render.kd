@@ -5,6 +5,7 @@ pkg cicada.engine
 import (
     cicada.acid
     cicada.drums
+    cicada.sampler
     cicada.schedule
     cicada.voices
     lib.math
@@ -61,6 +62,8 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
     let kind = schedule.Kind(track)
     if kind == 41 {
         if !prepare_graph(track, rate, base == 0) { return false }
+    } else if kind == 42 {
+        if base == 0 && !sampler.Begin(track, sampler.BankFor(track), rate, schedule.Sampler(track).Voices) { return false }
     } else if base != 0 {
         if kind == 1 {
             drums.Load(track)
@@ -124,7 +127,10 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
             }
             if change.Frame < base + at { return false }
             if change.Kind == schedule.PedalChange {
-                voices.PianoSustain(change.Value as f32)
+                if kind == 42 { sampler.Pedal(track, change.Value >= 0.5) }
+                else { voices.PianoSustain(change.Value as f32) }
+            } else if change.Kind == schedule.GraphChange {
+                if kind != 41 || !graph_change(track, change.Lane, change.Value as f32) { return false }
             } else if change.Kind == schedule.GuitarChange {
                 voices.GuitarChange(change.Lane, change.Value as f32)
             } else if change.Kind == schedule.CutoffChange {
@@ -178,6 +184,12 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
                 }
             } else if kind == 41 {
                 graph_event(track, event)
+            } else if kind == 42 {
+                if event.On {
+                    if !sampler.NoteOn(track, event.Note, event.Velocity) { return false }
+                } else {
+                    sampler.NoteOff(track, event.Note)
+                }
             } else if event.On && kind >= 25 && kind <= 33 {
                 voices.ModalOn(event.Note, event.Velocity, event.Slide)
             } else if event.On && kind == 36 {
@@ -202,6 +214,8 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
         } else {
             if kind == 41 {
                 graph_block(track, base + at, left, right)
+            } else if kind == 42 {
+                if !sampler.Block(track, left, right) { return false }
             } else if kind == 34 || kind == 35 {
                 if !voices.TextureBlock(left, right) { return false }
             } else {
@@ -236,7 +250,7 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
         } else if kind == 6 {
             acid.Save(track)
         } else {
-            if kind != 41 { voices.Save(track) }
+            if kind != 41 && kind != 42 { voices.Save(track) }
         }
     }
     return true

@@ -3,6 +3,7 @@ pkg cicada
 
 import (
     cicada.engine
+    cicada.sampler
     cicada.schedule
     cicada.studio
     kudac
@@ -10,12 +11,26 @@ import (
     std.text
 )
 
-func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str {
+func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs:ro {
     if root == 0 {
         return "invalid score syntax or parser limit reached"
     }
     if !schedule.Compile(data, blob, root, rate) {
         return schedule.Error()
+    }
+    sampler.ResetBanks()
+    let dir = str.slice(os.argv(2), 0, pack_dir_len)
+    var file: [4096]u8
+    for i in 0..schedule.Tracks() {
+        if schedule.Kind(i) != 42 { continue }
+        let pack = schedule.Sampler(i)
+        let n = file_name(dir, pack.Path, file[..])
+        if n == 0 || !safe_member(pack.Path) { return "invalid sampler manifest path" }
+        let name = file[..n].as_str()
+        if !fs.exists(name) { return "sampler pack manifest is missing" }
+        let index = sampler.Load(name, pack.Hash) ?? 16usize
+        if index >= 16 { return "sampler manifest, asset or bank limits failed validation" }
+        sampler.BindBank(i, index)
     }
     return ""
 }
@@ -181,7 +196,7 @@ func score_command(data: []u8, check: bool) -> i32 uses /io/stdout:wo, /io/stder
     return 0
 }
 
-func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo {
+func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo, /fs:ro {
     let blob = kudac.GrammarTables()
     let root = kudac.GtsParse(blob, data)
     if root == 0 {

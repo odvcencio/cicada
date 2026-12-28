@@ -4,6 +4,7 @@ pkg cicada.schedule
 
 import (
     lib.math
+    lib.text as values
     std.text
 )
 
@@ -16,7 +17,9 @@ struct AutomationLane {
     High: f64,
     Step: f64,
     Kind: u32,
+    Node: u32,
     Log: bool,
+    Decibels: bool,
 }
 
 struct AutomationPoint {
@@ -24,6 +27,7 @@ struct AutomationPoint {
     Value: f64,
     Curve: f64,
     Shape: str,
+    Send: u8,
 }
 
 struct AutomationValue {
@@ -49,6 +53,101 @@ func add_automation(node: usize) -> bool {
     return true
 }
 
+// Instrument parameters occupy the first eight declared slots. A graph
+// event carries the actual node index so the player need not resolve names.
+func graph_lane(track: usize, field: str, lane: &mut AutomationLane) -> bool {
+    let k = instrument_tracks[track]
+    var slot = 0usize
+    for i in 4..instruments[k].Spec.Count {
+        let n = instruments[k].Nodes[i]
+        if n.Param == 0 { continue }
+        slot += 1
+        if source_text(n.Param) != field { continue }
+        if slot > 8 { return reject("only the first eight instrument parameters can be automated") }
+        lane.Kind = GraphChange
+        lane.Node = i as u32
+        if n.Unit == UNIT_HZ {
+            lane.Low = 1.0
+            lane.High = 20000.0
+        } else if n.Unit == UNIT_MS {
+            lane.High = 60000.0
+        } else if n.Unit == UNIT_RATIO {
+            lane.Low = -1000.0
+            lane.High = 1000.0
+        } else if matches_unit(n.Unit, "db") {
+            lane.Low = -60.0
+            lane.High = 24.0
+        } else {
+            return reject("unsupported graph automation unit")
+        }
+        let value = n.Value as f64
+        if value < lane.Low { lane.Low = value }
+        if value > lane.High { lane.High = value }
+        lane.Log = n.Unit == UNIT_HZ && lane.Low > 0.0
+        return true
+    }
+    return reject("unknown instrument automation parameter")
+}
+
+func graph_point(lane: &AutomationLane, value: str, point: &mut AutomationPoint) -> bool {
+    let node = instruments[instrument_tracks[lane.Target]].Nodes[lane.Node as usize]
+    let v = values.ParseF64Prefix(value.bytes())
+    if !v.ok || graph_number(value).Unit != node.Unit { return reject("invalid instrument automation unit") }
+    point.Value = v.val
+    let unit = str.slice(value, v.consumed, value.len)
+    if unit == "s" || unit == "kHz" || unit == "khz" || unit == "KHz" { point.Value *= 1000.0 }
+    if unit == "%" { point.Value *= 0.01 }
+    return true
+}
+
+// Resolve the send after bus routing. Both the effect name and its
+// canonical delay/reverb spelling must select the same control.
+func send_lane(name: str, field: str, lane: &mut AutomationLane) -> bool {
+    let track = find_track(str.slice(name, 0, name.len - 5))
+    if track == track_count { return reject("unknown send automation track") }
+    let requested = find_effect(field)
+    for i in 0..routes[track].Count {
+        let target = routes[track].Targets[i]
+        if target >= return_count { continue }
+        let effect = returns[target]
+        let verb = effects[effect].Params.Kind == Reverb
+        if effect != requested && !(verb && field == "reverb") && !(!verb && field == "delay") { continue }
+        lane.Kind = SendAChange
+        if verb { lane.Kind = SendBChange }
+        lane.Target = SEND_TARGET + track
+        return true
+    }
+    return reject("automation requires a matching send")
+}
+
+const LINEAR_SEND: u8 = 1
+const DB_SEND: u8 = 2
+const SILENT_SEND: u8 = 3
+
+func send_point(value: str, point: &mut AutomationPoint) -> bool {
+    if value == "off" {
+        point.Send = SILENT_SEND
+        return true
+    }
+    let n = values.ParseF64Prefix(value.bytes())
+    if !n.ok { return reject("invalid send automation gain") }
+    let unit = str.slice(value, n.consumed, value.len)
+    point.Value = n.val
+    if unit == "db" || unit == "dB" {
+        if n.val < -60.0 || n.val > 0.0 { return reject("send level must be -60 to 0 dB") }
+        point.Send = DB_SEND
+    } else {
+        if unit != "" || n.val < 0.0 || n.val > 1.0 { return reject("send gain must be 0 to 1") }
+        point.Send = LINEAR_SEND
+    }
+    return true
+}
+
+func point_gain(point: &AutomationPoint) -> f64 {
+    if point.Send == DB_SEND { return math.PowF64(10.0, point.Value / 20.0) }
+    return point.Value
+}
+
 func automation_target(path: str, lane: &mut AutomationLane) -> bool {
     let split = control_separator(path)
     if split == path.len { return reject("expected a qualified automation path") }
@@ -62,6 +161,8 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
         lane.Target = MASTER_TARGET
         lane.Low = -60.0
         lane.High = 6.0
+    } else if name.ends_with(".send") {
+        if !send_lane(name, field, lane) { return false }
     } else if track != track_count {
         lane.Target = track
         if field == "level" && !tracks[track].Muted {
@@ -84,6 +185,8 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
             lane.Kind = AccentChange
         } else if field == "sustain" && (tracks[track].Kind == 24 || tracks[track].Kind == 27) {
             lane.Kind = PedalChange
+        } else if tracks[track].Kind == 41 {
+            if !graph_lane(track, field, lane) { return false }
         }
     } else if fx != effect_count {
         let kind = effects[fx].Params.Kind
@@ -111,6 +214,11 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
             lane.Low = 10.0
             lane.High = 19845.0
             lane.Log = true
+        } else if kind == Reverb && field == "decay" {
+            lane.Kind = DecayChange
+            lane.Low = 300.0
+            lane.High = 12000.0
+            lane.Log = true
         } else if kind == Comp && field == "threshold" {
             lane.Kind = ThresholdChange
             lane.Low = -60.0
@@ -136,7 +244,11 @@ func automation_end() -> usize {
 
 func control_value(lane: &AutomationLane, value_node: usize, point: &mut AutomationPoint) -> bool {
     let value = source_text(value_node)
-    if lane.Kind == LevelChange {
+    if lane.Kind == SendAChange || lane.Kind == SendBChange {
+        return send_point(value, point)
+    } else if lane.Kind == GraphChange {
+        if !graph_point(lane, value, point) { return false }
+    } else if lane.Kind == LevelChange {
         if !value.ends_with("dB") && !value.ends_with("db") { return reject("automation level requires dB") }
         let n = text.ParseF64(value.bytes()[..value.len - 2])
         if !n.ok || n.consumed + 2 != value.len { return reject("invalid automation level") }
@@ -144,6 +256,7 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
     } else if lane.Mapping == 0 && lane.Target >= 16 {
         var patch = Insert.{ Kind: effects[lane.Target - 16].Params.Kind }
         var key = "mix"
+        if lane.Kind == DecayChange { key = "decay" }
         if lane.Kind == WowChange { key = "wow" }
         if lane.Kind == FlutterChange { key = "flutter" }
         if lane.Kind == SaturationChange { key = "saturation" }
@@ -154,6 +267,7 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
         if lane.Kind == ThresholdChange { key = "threshold" }
         if effect_setting(&mut patch, key, value, value_node) == 0 { return reject("invalid automation value") }
         point.Value = patch.Mix
+        if lane.Kind == DecayChange { point.Value = patch.Decay }
         if lane.Kind == WowChange { point.Value = patch.Wow }
         if lane.Kind == FlutterChange { point.Value = patch.Flutter }
         if lane.Kind == SaturationChange { point.Value = patch.Saturation }
@@ -199,6 +313,15 @@ func automation_point(lane: &AutomationLane, node: usize, point: &mut Automation
     return true
 }
 
+func control_measure(lane: &AutomationLane, value: f64) -> f64 {
+    if lane.Log { return math.LogF64(value) }
+    if lane.Decibels {
+        if value < 0.000001 { return -120.0 }
+        return 20.0 * math.Log10F64(value)
+    }
+    return value
+}
+
 func emit_automation(lane: &AutomationLane, tick: usize, value: f64, endpoint: bool) -> bool {
     var n = value
     if n < lane.Low { n = lane.Low }
@@ -207,16 +330,14 @@ func emit_automation(lane: &AutomationLane, tick: usize, value: f64, endpoint: b
     if automation_used > lane.Start {
         let previous = automation_values[automation_used - 1]
         if !endpoint && tick - previous.Tick < 240 {
-            var measure = n
-            if lane.Log { measure = math.LogF64(n) }
+            let measure = control_measure(lane, n)
             let difference = measure - previous.Measure
             if difference > -lane.Step && difference < lane.Step { return true }
         }
         if previous.Value == exact { return true }
     }
     if automation_used == automation_values.len { return reject("more than 8192 prepared controls") }
-    var measure = exact
-    if lane.Log { measure = math.LogF64(exact) }
+    let measure = control_measure(lane, exact)
     automation_values[automation_used] = AutomationValue.{ Tick: tick, Value: exact, Measure: measure }
     automation_used += 1
     control_counts[lane.Target] += 1
@@ -224,10 +345,15 @@ func emit_automation(lane: &AutomationLane, tick: usize, value: f64, endpoint: b
 }
 
 func ramp(lane: &AutomationLane, a: &AutomationPoint, b: &AutomationPoint) -> bool {
-    if b.Shape == "step" || a.Value == b.Value { return true }
+    if b.Shape == "step" || (a.Value == b.Value && a.Send == b.Send) { return true }
     var x = a.Value
     var y = b.Value
-    if lane.Log {
+    // Silence has no finite dB level. Ramp through it in linear gain.
+    let decibels = a.Send == DB_SEND && b.Send == DB_SEND
+    if lane.Decibels && !decibels {
+        x = point_gain(a)
+        y = point_gain(b)
+    } else if lane.Log {
         x = math.LogF64(x)
         y = math.LogF64(y)
     }
@@ -243,6 +369,7 @@ func ramp(lane: &AutomationLane, a: &AutomationPoint, b: &AutomationPoint) -> bo
         }
         var n = x + (y - x) * t
         if lane.Log { n = math.ExpF64(n) }
+        if decibels { n = math.PowF64(10.0, n / 20.0) }
         if !emit_automation(lane, tick, n, false) { return false }
         tick += 4
     }
@@ -309,7 +436,7 @@ func compile_lane(node: usize, spec: AutomationLane) -> bool {
     }
     for j in 0..automation_prepared {
         let prior = automation_lanes[j]
-        if prior.Mapping == lane.Mapping && prior.Target == lane.Target && prior.Kind == lane.Kind {
+        if prior.Mapping == lane.Mapping && prior.Target == lane.Target && prior.Kind == lane.Kind && prior.Node == lane.Node {
             return reject("duplicate automation lane")
         }
     }
@@ -327,11 +454,17 @@ func compile_lane(node: usize, spec: AutomationLane) -> bool {
         if points == 1024 { return reject("more than 1024 points in an automation lane") }
         var point: AutomationPoint
         if !automation_point(&lane, next, &mut point) { return false }
+        if point.Send != 0 {
+            let decibels = point.Send != LINEAR_SEND
+            if points > 0 && lane.Decibels != decibels { return reject("cannot mix linear and dB send values") }
+            lane.Decibels = decibels
+            if decibels { lane.Step = 60.0 / 4096.0 }
+        }
         if points > 0 {
             if point.Tick <= previous.Tick { return reject("automation points must increase") }
             if !ramp(&lane, &previous, &point) { return false }
         }
-        if !emit_automation(&lane, point.Tick, point.Value, true) { return false }
+        if !emit_automation(&lane, point.Tick, point_gain(&point), true) { return false }
         previous = point
         points += 1
         next = tree[next].After
@@ -366,7 +499,7 @@ func merge_automation() {
                 scheduled_controls[dst] = scheduled_controls[old]
             } else {
                 fresh -= 1
-                var control = Control.{ Frame: frame, Kind: lane.Kind, Value: value.Value }
+                var control = Control.{ Frame: frame, Kind: lane.Kind, Value: value.Value, Lane: lane.Node }
                 if lane.Mapping != 0 {
                     let mapping = mappings[lane.Mapping - 1]
                     control.Kind = macro_controls[lane.Mapping - 1].Control.Kind

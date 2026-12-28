@@ -47,6 +47,12 @@ struct Insert {
     Output: f64,
     Depth: f64,
     Spread: f64,
+    Studio: Studio,
+    Cross: Crossover,
+    Fast: f64,
+    Slow: f64,
+    Sustain: f64,
+    Stages: u32,
     Cabinet: u32,
     Voices: u32,
     Channel: u32,
@@ -149,6 +155,12 @@ const Chorus: u32 = 13
 
 const AmpCab: u32 = 14
 
+const Multiband: u32 = 15
+
+const Transient: u32 = 16
+
+const Phaser: u32 = 17
+
 func effect_defaults(kind: str) -> Insert {
     if kind == "bitcrush" {
         return Insert.{ Kind: Crush, Crush: true, Bits: 12, Rate: 26040.0, Mix: 1.0 }
@@ -166,6 +178,31 @@ func effect_defaults(kind: str) -> Insert {
             Attack: 1.0,
             Release: 80.0,
             Mix: 1.0,
+        }
+    }
+    if kind == "multiband" {
+        return Insert.{
+            Kind: Multiband,
+            Ratio: 4.0,
+            Mix: 1.0,
+            Attack: 5.0,
+            Release: 100.0,
+            Cross: Crossover.{ Low: 180.0, High: 2800.0, Threshold: [-24.0, -22.0, -24.0], Upward: 0.5 },
+        }
+    }
+    if kind == "transient" {
+        return Insert.{ Kind: Transient, Fast: 1.0, Slow: 30.0, Release: 120.0 }
+    }
+    if kind == "phaser" {
+        return Insert.{
+            Kind: Phaser,
+            Rate: 0.4,
+            Depth: 0.75,
+            Frequency: 1000.0,
+            Feedback: 0.4,
+            Stages: 6,
+            Spread: 0.5,
+            Mix: 0.5,
         }
     }
     if kind == "ampcab" {
@@ -211,7 +248,15 @@ func effect_defaults(kind: str) -> Insert {
         return Insert.{ Kind: Drive, Tone: 12000.0, Mix: 1.0 }
     }
     if kind == "delay" {
-        return Insert.{ Kind: Delay, Beats: 0.5, Feedback: 0.35, Damp: 6000.0, Width: 1.0, Mix: 1.0 }
+        return Insert.{
+            Kind: Delay,
+            Studio: Studio.{ Spread: 0.7 },
+            Beats: 0.5,
+            Feedback: 0.35,
+            Damp: 6000.0,
+            Width: 1.0,
+            Mix: 1.0,
+        }
     }
     if kind == "comp" {
         return Insert.{
@@ -388,6 +433,15 @@ func effect_setting(p: &mut Insert, key: str, value: str, node: usize) -> u32 {
             return 1024
         }
     }
+    if p.Kind == Multiband {
+        return multiband_setting(p, key, v, hz, db, millis, plain)
+    }
+    if p.Kind == Transient {
+        return transient_setting(p, key, v, db, millis)
+    }
+    if p.Kind == Phaser {
+        return phaser_setting(p, key, v, hz, plain)
+    }
     if p.Kind == AmpCab {
         if key == "drive" && plain && v >= 0.0 && v <= 1.0 {
             p.Drive = v
@@ -520,6 +574,7 @@ func effect_setting(p: &mut Insert, key: str, value: str, node: usize) -> u32 {
         }
         if p.Kind == Delay && key == "width" && plain && v >= 0.0 && v <= 1.0 {
             p.Width = v
+            p.Studio.Spread = v
             return 16
         }
         if key == "highpass" && hz && v >= 20.0 && v <= 2000.0 {
@@ -629,7 +684,7 @@ func add_effect(node: usize, edition: u32) -> bool {
     if p.Kind == 0 {
         return reject("unsupported insert effect")
     }
-    var seen = 0u32
+    var seen = 0u64
     // The instance can replace one inherited value. Repeating a field
     // within either declaration is still an error.
     if preset != 0 {
@@ -638,7 +693,7 @@ func add_effect(node: usize, edition: u32) -> bool {
             let field = source_text(child(item, 0))
             if field != "instrument" && find_setting(node, field, false) == 0 {
                 let value = child(item, 1)
-                let bit = effect_setting(&mut p, field, source_text(value), value)
+                let bit = setting_bit(&mut p, field, source_text(value), value)
                 if bit == 0 || (seen & bit) != 0 {
                     return reject("invalid effect preset parameter")
                 }
@@ -651,7 +706,7 @@ func add_effect(node: usize, edition: u32) -> bool {
         if tree[i].Kind != N_PARAM_DECL {
             return reject("expected an effect parameter")
         }
-        let bit = effect_setting(&mut p, source_text(child(i, 0)), source_text(child(i, 1)), child(i, 1))
+        let bit = setting_bit(&mut p, source_text(child(i, 0)), source_text(child(i, 1)), child(i, 1))
         if bit == 0 || (seen & bit) != 0 {
             return reject("invalid or repeated insert parameter")
         }
@@ -659,6 +714,15 @@ func add_effect(node: usize, edition: u32) -> bool {
         i = tree[i].After
     }
     p.Index = effect_count
+    if p.Kind == Multiband && p.Cross.Low >= p.Cross.High {
+        return reject("multiband crossovers must be in ascending order")
+    }
+    if p.Kind == Transient && p.Fast >= p.Slow {
+        return reject("transient fast attack must be shorter than slow attack")
+    }
+    if p.Kind == Eq && p.Studio.Active && (p.Dynamic || p.Channel != 0) {
+        return reject("Studio EQ requires static stereo bands")
+    }
     if p.Kind == Eq && !valid_eq(&p) {
         return false
     }

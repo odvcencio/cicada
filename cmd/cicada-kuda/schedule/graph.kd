@@ -80,8 +80,39 @@ struct GraphNode {
     Param: usize,
 }
 
+struct Vibrato {
+    Depth: f32,
+    Hertz: f32,
+    Delay: f32,
+    Seen: u32,
+}
+
+var track_vibrato: [16]Vibrato
+
+func vibrato_option(v: &mut Vibrato, key: str, value: str) -> bool {
+    let parsed = text.ParseF32Prefix(value.bytes())
+    if !parsed.ok || !math.IsFiniteF32(parsed.val) || parsed.val < 0.0 { return reject("invalid vibrato value") }
+    let unit = str.slice(value, parsed.consumed, value.len)
+    if key == "vibrato" && unit == "ct" && parsed.val <= 9600.0 && (v.Seen & 1) == 0 {
+        v.Depth = parsed.val
+        v.Seen = v.Seen | 1
+    } else if key == "vibrato_rate" && (v.Seen & 2) == 0 {
+        let number = graph_number(value)
+        if number.Unit != UNIT_HZ || number.Value > 100.0 { return reject("vibrato rate must be 0 to 100 Hz") }
+        v.Hertz = number.Value
+        v.Seen = v.Seen | 2
+    } else if key == "vibrato_delay" && (v.Seen & 4) == 0 {
+        let number = graph_number(value)
+        if number.Unit != UNIT_MS || number.Value > 10000.0 { return reject("vibrato delay must be 0 to 10000 ms") }
+        v.Delay = number.Value
+        v.Seen = v.Seen | 4
+    } else { return reject("invalid or repeated vibrato setting") }
+    return true
+}
+
 struct GraphSpec {
     Glide: f64,
+    Modulation: Vibrato,
     Count: usize,
     Output: usize,
     Rings: usize,
@@ -112,7 +143,9 @@ const invalid: usize = 128
 
 func Graph(track: usize) -> GraphSpec {
     if Kind(track) != 41 { return GraphSpec.{} }
-    return instruments[instrument_tracks[track]].Spec
+    var spec = instruments[instrument_tracks[track]].Spec
+    spec.Modulation = track_vibrato[track]
+    return spec
 }
 
 func Instruction(track: usize, i: usize) -> GraphNode {
@@ -305,7 +338,7 @@ func add_instrument(node: usize) -> bool {
     instruments[k].Name = name
     instruments[k].Octave = 2
     instruments[k].Stateful = 0
-    instruments[k].Spec = GraphSpec.{ Glide: 60.0 }
+    instruments[k].Spec = GraphSpec.{ Glide: 60.0, Modulation: Vibrato.{ Hertz: 5.0 } }
     emit_node(GraphNode.{ Op: GraphOp.Pitch, Unit: UNIT_HZ })
     emit_node(GraphNode.{ Op: GraphOp.Gate, Unit: UNIT_GATE })
     emit_node(GraphNode.{ Op: GraphOp.Velocity, Unit: UNIT_RATIO })
@@ -317,6 +350,11 @@ func add_instrument(node: usize) -> bool {
             let oct = text.ParseU64(source_text(field).bytes())
             if !oct.ok || oct.val > 6 { return reject("instrument octave must be 0 to 6") }
             instruments[k].Octave = oct.val as i32
+        } else if tree[i].Kind == N_INSTRUMENT_VIBRATO {
+            let full = source_text(i)
+            let equal = text.SplitNextEnd(full.bytes(), 0, 61)
+            let key = str.slice(full, 0, equal).trim()
+            if !vibrato_option(&mut instruments[k].Spec.Modulation, key, source_text(field)) { return false }
         } else if tree[i].Kind == N_INSTRUMENT_GLIDE {
             let glide = graph_number(source_text(field))
             if glide.Unit != UNIT_MS || glide.Value < 0.0 { return reject("invalid glide time") }
@@ -353,6 +391,8 @@ func add_instrument(node: usize) -> bool {
 
 func bind_instrument(track: usize, index: usize) -> i32 {
     instrument_tracks[track] = index
+    track_vibrato[track] = instruments[index].Spec.Modulation
+    track_vibrato[track].Seen = 0
     for i in 0..instruments[index].Spec.Count {
         controls[track][i] = instruments[index].Nodes[i].Value
         overridden[track][i] = false
@@ -381,5 +421,6 @@ func graph_control(track: usize, name: str, value: str) -> bool {
             return true
         }
     }
+    if name.starts_with("vibrato") { return vibrato_option(&mut track_vibrato[track], name, value) }
     return reject("unknown instrument parameter")
 }

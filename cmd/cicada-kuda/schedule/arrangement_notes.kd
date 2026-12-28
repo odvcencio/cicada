@@ -73,17 +73,23 @@ func load_performance(index: usize) -> bool {
             } else {
                 return reject("unsupported or repeated performance attribute")
             }
-        } else if tree[i].Kind == N_PERFORMED_GROUP {
-            if patterns[index].Kind != 6 && patterns[index].Kind != 41 {
-                return reject("gestures require acid or an authored synth")
-            }
-            if grid == 0 || !read_group(i) { return false }
-        } else if tree[i].Kind != N_PERFORMED_NOTE {
+        } else if tree[i].Kind != N_PERFORMED_NOTE && tree[i].Kind != N_PERFORMED_GROUP {
             return reject("unsupported performance element")
         }
         i = tree[i].After
     }
     if grid == 0 { return reject("performance requires a loop length") }
+    // Length and group names can appear after the gestures that use them.
+    i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        if tree[i].Kind == N_PERFORMED_GROUP {
+            if patterns[index].Kind != 6 && patterns[index].Kind != 41 {
+                return reject("gestures require acid or an authored synth")
+            }
+            if !read_group(i) { return false }
+        }
+        i = tree[i].After
+    }
     i = tree[child(node, 0)].After
     while i < tree[node].After {
         if tree[i].Kind == N_PERFORMED_NOTE && !read_performed_note(i, patterns[index].Kind) { return false }

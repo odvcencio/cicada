@@ -354,7 +354,7 @@ func velocity_row(node: usize) -> bool {
 }
 
 func unrestricted_pitch(kind: u32) -> bool {
-    return kind == 6 || (kind >= 25 && kind <= 36) || kind == 40 || kind == 41
+    return kind == 6 || (kind >= 25 && kind <= 36) || kind == 40 || kind == 41 || kind == 42
 }
 
 // A plain notes pattern is compiled once with the representative track's

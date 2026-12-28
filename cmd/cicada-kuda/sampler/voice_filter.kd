@@ -1,0 +1,84 @@
+pkg cicada.sampler
+
+import lib.math
+
+// Each band protects Nyquist at its largest admitted playback ratio.
+// There are 1024 phases plus one endpoint for linear interpolation.
+var kernels: [2152500]f32
+
+var prepared: [8]bool
+
+func taps(band: usize) -> usize {
+    let n: [8]usize = [96, 108, 120, 144, 192, 288, 384, 768]
+    return n[band]
+}
+
+func weights_at(band: usize) -> usize {
+    let offsets: [8]usize = [0, 96, 204, 324, 468, 660, 948, 1332]
+    return offsets[band] * 1025
+}
+
+func limit(band: usize) -> f64 {
+    return (taps(band) as f64) / 96.0
+}
+
+func select_band(step: f64) -> usize {
+    for i in 0..7 {
+        if step <= limit(i) * (1.0 + 1.0e-14) {
+            return i
+        }
+    }
+    return 7
+}
+
+func bessel_i0(x: f64) -> f64 {
+    var sum = 1.0
+    var term = 1.0
+    for k in 1..33 {
+        term = term * ((x * x / 4.0) / ((k * k) as f64))
+        sum = sum + term
+    }
+    return sum
+}
+
+// Prepare only bands reachable from a validated zone, outside playback.
+func prepare(band: usize) {
+    if prepared[band] {
+        return
+    }
+    let scale = bessel_i0(12.0)
+    let width = taps(band)
+    let cutoff = 0.45 / limit(band)
+    for p in 0..1025 {
+        let offset = weights_at(band) + p * width
+        var sum = 0.0
+        for i in 0..width {
+            let x = (i as f64) - (width as f64) / 2.0 + 1.0 - (p as f64) / 1024.0
+            let u = 2.0 * x / (width as f64)
+            if u * u >= 1.0 {
+                continue
+            }
+            let window = bessel_i0(12.0 * math.sqrt(1.0 - u * u)) / scale
+            var value = 2.0 * cutoff
+            if x != 0.0 {
+                value = math.SinRadiansF64(6.283185307179586 * cutoff * x) / (3.141592653589793 * x)
+            }
+            let rounded = (value * window) as f32
+            kernels[offset + i] = rounded
+            sum = sum + (rounded as f64)
+        }
+        for i in 0..width {
+            kernels[offset + i] = ((kernels[offset + i] as f64) / sum) as f32
+        }
+    }
+    prepared[band] = true
+}
+
+func pitch(z: &Zone, note: u8, rate: u32, tuning: f64) -> f64 {
+    let base = (z.Rate as f64) / (rate as f64)
+    let cents = tuning + z.TuneCents
+    if note == z.Root && cents == 0.0 {
+        return base
+    }
+    return base * math.Exp2F64(((note as f64) - (z.Root as f64)) / 12.0 + cents / 1200.0)
+}

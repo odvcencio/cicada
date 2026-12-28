@@ -20,6 +20,18 @@ struct InsertState {
     Active: usize,
     Kind: u32,
     Channel: u32,
+    Studio: bool,
+    EqMode: u32,
+    StudioEq: proeffectsdsp.EqParams,
+    EqState: proeffectsdsp.EqState,
+    StudioComp: effectsdsp.StudioParams,
+    StudioDetector: effectsdsp.StudioState,
+    StudioDelay: StudioDelayLine,
+    Multi: proeffectsdsp.MultibandState,
+    Split: proeffectsdsp.MultibandParams,
+    Phaser: proeffectsdsp.PhaserState,
+    Sweep: proeffectsdsp.PhaserParams,
+    Transient: TransientState,
     Amp: AmpState,
     Chorus: ChorusState,
     Drive: DriveStage,
@@ -65,10 +77,35 @@ var inserts: [128]InsertState
 func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
     var state: InsertState
     state.Kind = p.Kind
+    state.Studio = p.Studio.Active
     state.Clock.Index = p.Index
     state.ControlCount = schedule.EffectControlCount(p.Index)
     state.FirstBand = p.Bands[0]
     state.Automatic = p.Automatic
+    if p.Kind == schedule.Multiband {
+        prepare_multiband(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Transient {
+        prepare_transient(&mut state.Transient, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Phaser {
+        let sr = rate as f64
+        state.Sweep = proeffectsdsp.PhaserParams.{
+            InvRate: 1.0 / sr,
+            MaxFreq: 0.42 * sr,
+            PhaseInc: p.Rate / sr,
+            Octaves: 2.0 * p.Depth,
+            Center: p.Frequency,
+            Feedback: p.Feedback,
+            Stereo: p.Spread,
+            Mix: p.Mix,
+            Stages: p.Stages,
+            Enabled: true,
+        }
+        return state
+    }
     if p.Kind == schedule.AmpCab {
         prepare_amp(&mut state.Amp, p, rate)
         return state
@@ -96,6 +133,10 @@ func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
         prepare_gate(&mut state, p, rate)
         return state
     }
+    if p.Kind == schedule.Eq && state.Studio {
+        prepare_studio_eq(&mut state, p, rate)
+        return state
+    }
     if p.Kind == schedule.Eq && p.Dynamic {
         prepare_dynamic(&mut state, p, rate)
         return state
@@ -118,6 +159,9 @@ func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
     }
     if p.Kind == schedule.Comp {
         prepare_comp(&mut state, p, rate)
+        if state.Studio {
+            studio_compressor(&mut state, p, rate)
+        }
         prepare_filters(&mut state, p, rate)
         return state
     }
@@ -159,7 +203,17 @@ func reset_inserts(track: usize, rate: u32) {
 }
 
 func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f32) {
-    if s.Kind == schedule.AmpCab {
+    if s.Kind == schedule.Multiband {
+        if proeffectsdsp.Multiband(&mut s.Multi, &s.Split, left, right) != left.len {
+            fx_fault = true
+        }
+    } else if s.Kind == schedule.Transient {
+        transient_block(&mut s.Transient, left, right)
+    } else if s.Kind == schedule.Phaser {
+        if proeffectsdsp.Phaser(&mut s.Phaser, &s.Sweep, left, right) != left.len {
+            fx_fault = true
+        }
+    } else if s.Kind == schedule.AmpCab {
         amp_block(&mut s.Amp, left, right)
     } else if s.Kind == schedule.Chorus {
         chorus_block(&mut s.Chorus, left, right)
@@ -173,6 +227,8 @@ func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f
         clip_block(s, left, right)
     } else if s.Kind == schedule.Gate {
         gate_block(s, &mut gate_data[s.Buffer], left, right)
+    } else if s.Kind == schedule.Eq && s.Studio {
+        proeffectsdsp.StudioEq(&mut s.EqState, &s.StudioEq, left, right)
     } else if s.Dynamic {
         dynamic_eq(s, at, left, right)
     } else if s.Kind == schedule.Eq {

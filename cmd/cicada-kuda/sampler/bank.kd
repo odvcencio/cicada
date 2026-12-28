@@ -60,6 +60,17 @@ var zones: [8192]Zone
 var samples: [67108864]f32
 var used: usize
 
+var bindings: [16]usize
+
+func BindBank(track: usize, index: usize) {
+    if track < bindings.len && index < bank_count { bindings[track] = index + 1 }
+}
+
+func BankFor(track: usize) -> usize {
+    if track >= bindings.len || bindings[track] == 0 { return banks.len }
+    return bindings[track] - 1
+}
+
 func Settings(index: usize) -> Config {
     if index >= bank_count { return Config.{} }
     return banks[index].Options

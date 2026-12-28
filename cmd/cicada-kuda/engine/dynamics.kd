@@ -70,6 +70,9 @@ func prepare_delay(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
         Flush: true,
     }
     s.Echo = params
+    if p.Studio.Active {
+        prepare_studio_delay(s, p, rate)
+    }
     s.Delay = sendfxdsp.DelayState.{
         Fade: 1.0,
         Feedback: p.Feedback,
@@ -180,7 +183,9 @@ func delay_block(s: &mut InsertState, left: []mut f32, right: []mut f32) {
             return
         }
         var n: usize = 0
-        if s.Kind == schedule.Tape {
+        if s.Studio {
+            n = studio_delay_block(s, left[at..end], right[at..end])
+        } else if s.Kind == schedule.Tape {
             n = tapedsp.TapeInterleaved(
                 left[at..end],
                 right[at..end],
@@ -251,6 +256,23 @@ func compress(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f32)
         run_filters(s, key_l[at..at + side], key_r[at..at + side])
     }
     var unused: [1]f32
+    if s.Studio {
+        if effectsdsp.StudioCompress(
+            left,
+            right,
+            key_l[at..at + side],
+            key_r[at..at + side],
+            s.Rms[..s.RmsLen],
+            unused[..0],
+            &mut s.Detector,
+            &s.Comp,
+            &mut s.StudioDetector,
+            &s.StudioComp,
+        ) != left.len {
+            fx_fault = true
+        }
+        return
+    }
     let valid = effectsdsp.Compress(
         left,
         right,

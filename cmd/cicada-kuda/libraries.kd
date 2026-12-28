@@ -129,7 +129,16 @@ func link_library(blob: []u8, ns: str, data: []u8, external: bool) -> bool {
             named = true
             qualify = keep
         } else if keep && tag == "kit_target" {
-            qualify = !data[cursor.Start..cursor.End].as_str().contains(".")
+            // Terminate the rewritten binding before another lane such as
+            // cb, which is also a pitch name in an expression.
+            if !data[cursor.Start..cursor.End].as_str().contains(".") {
+                if !append_source(data[start..cursor.Start]) || !append_source(ns.bytes()) ||
+                    !append_source(b".") || !append_source(data[cursor.Start..cursor.End]) { return false }
+                start = cursor.End
+                var next = start
+                while next < data.len && data[next] <= 32 { next += 1 }
+                if next < data.len && data[next] != 59 && data[next] != 125 && !append_source(b";") { return false }
+            }
         } else if keep && tag == "phrase_use" {
             qualify = true
         } else if keep && tag == "identifier" && data[cursor.Start..cursor.End].as_str() == "instrument" {

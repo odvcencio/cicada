@@ -109,6 +109,8 @@ func read_zone(src: []u8, first: usize) -> !Zone {
     z.Rate = a.Rate
     z.Start = integer(src, "Start", a.Frames)?
     z.End = integer(src, "End", a.Frames)?
+    // Zero denotes the end of the decoded asset in instrument-pack/1.
+    if z.End == 0 { z.End = a.Frames }
     if z.End <= z.Start { fail 1 }
     z.Root = (integer(src, "Root", 127)?) as u8
     z.KeyLow = (integer(src, "KeyLow", 127)?) as u8

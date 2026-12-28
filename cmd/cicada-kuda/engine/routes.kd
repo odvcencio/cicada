@@ -72,6 +72,7 @@ func reset_buses(rate: u32) {
     gate_next = 0
     room_next = 0
     echo_next = 0
+    grain_count = 0
     latency_max = 0
     master_latency = 0
     has_sfx = false
@@ -104,6 +105,7 @@ func reset_buses(rate: u32) {
 
 func align_tracks(track: usize, latency: usize) {
     let route = schedule.Route(track)
+    reset_sends(track, &route)
     if route.Sfx {
         has_sfx = true
     }
@@ -190,26 +192,7 @@ func mix_routed(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: 
             mixingdsp.PostFader(left, right, key_l[at..end], key_r[at..end], &f)
         }
         if route.Count != 0 {
-            var sends: mixingdsp.Sends
-            for i in 0..route.Count {
-                if route.Targets[i] == 0 {
-                    sends.A = route.Gains[i]
-                    sends.PreA = route.Pre[i]
-                } else if route.Targets[i] == 1 {
-                    sends.B = route.Gains[i]
-                    sends.PreB = route.Pre[i]
-                }
-            }
-            mixingdsp.SendPair(
-                left,
-                right,
-                send_a_l[at..end],
-                send_a_r[at..end],
-                send_b_l[at..end],
-                send_b_r[at..end],
-                &f,
-                &mut sends,
-            )
+            send_span(track, at, left, right, &f)
         }
         if route.Sfx {
             mixingdsp.MixTapped(left, right, sfx_l[at..end], sfx_r[at..end], &mut f)

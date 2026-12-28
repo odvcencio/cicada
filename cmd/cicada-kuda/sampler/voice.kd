@@ -1,0 +1,371 @@
+// Tracks share a read-only bank and resampling coefficients. Every cursor,
+// envelope and round-robin counter belongs to just one track.
+pkg cicada.sampler
+
+struct slot {
+    Attack: [2]stream,
+    Release: [2]stream,
+    Cycle: u64,
+    Id: u64,
+    Age: usize,
+    Stage: usize,
+    ReleaseAge: usize,
+    Level: f64,
+    Initial: f64,
+    Tail: usize,
+    LastL: f32,
+    LastR: f32,
+    TailL: f32,
+    TailR: f32,
+    Note: u8,
+    Velocity: u8,
+    Active: bool,
+    Off: bool,
+    Deferred: bool,
+    Choked: bool,
+    Layered: bool,
+}
+
+struct shape {
+    Fade: usize,
+    Attack: usize,
+    Decay: usize,
+    Release: usize,
+    Sustain: f64,
+}
+
+struct player {
+    Slots: [64]slot,
+    Cycles: [256]u64,
+    Serial: u64,
+    Options: Config,
+    Bank: usize,
+    Shape: shape,
+    Rate: u32,
+    Recorded: bool,
+    Down: bool,
+}
+
+var players: [16]player
+
+func clear_players() {
+    for i in 0..players.len {
+        players[i].Rate = 0
+    }
+}
+
+func duration(ms: f64, rate: u32) -> usize {
+    let frames = (ms * (rate as f64) / 1000.0) as usize
+    if frames < 1 {
+        return 1
+    }
+    return frames
+}
+
+// Prepare all pitch ranges before starting playback. Shared coefficient
+// tables are immutable once populated. A failed Begin leaves its track idle.
+func Begin(track: usize, index: usize, rate: u32, count: usize) -> bool {
+    if track >= players.len {
+        return false
+    }
+    let p = &mut players[track]
+    p.Rate = 0
+    if index >= bank_count || (rate != 44100 && rate != 48000 && rate != 96000) {
+        return false
+    }
+    var config = Settings(index)
+    if count > 0 {
+        config.Voices = count
+    }
+    let regions = Zones(index)
+    if !valid_options(&config) || regions.len == 0 || regions.len > 4096 {
+        return false
+    }
+    var first = 0.0
+    var recorded = true
+    var bands: [8]bool
+    for i in 0..regions.len {
+        let z = &regions[i]
+        if z.Asset >= asset_count || z.Rate != assets[z.Asset].Rate || !valid_region(z, assets[z.Asset].Frames) {
+            return false
+        }
+        if z.Gain > 0.0 {
+            if first == 0.0 {
+                first = z.Gain
+            }
+            if math.abs(z.Gain - first) > first * 1.0e-6 {
+                recorded = false
+            }
+        }
+        for k in (z.KeyLow as usize)..(z.KeyHigh as usize) + 1 {
+            let step = pitch(z, k as u8, rate, config.TuneCents)
+            if step < 0.125 || step > 8.0 {
+                return false
+            }
+            if step != 1.0 {
+                bands[select_band(step)] = true
+            }
+        }
+    }
+    if !valid_cycles(regions) {
+        return false
+    }
+    for i in 0..bands.len {
+        if bands[i] {
+            prepare(i)
+        }
+    }
+    for i in 0..config.Voices {
+        p.Slots[i] = slot.{  }
+    }
+    for i in 0..p.Cycles.len {
+        p.Cycles[i] = 0
+    }
+    p.Options = config
+    p.Bank = index
+    p.Serial = 0
+    p.Shape.Fade = (rate / 500) as usize
+    p.Shape.Attack = duration(math.max(2.0, config.Attack), rate)
+    p.Shape.Decay = duration(config.Decay, rate)
+    p.Shape.Release = duration(config.Release, rate)
+    p.Shape.Sustain = config.Sustain
+    p.Recorded = recorded
+    p.Down = false
+    p.Rate = rate
+    return true
+}
+
+func ready(track: usize) -> bool {
+    return track < players.len && players[track].Rate != 0 && players[track].Bank < bank_count
+}
+
+struct pair {
+    Low: stream,
+    High: stream,
+    Layered: bool,
+}
+
+// Recorded layers supply their own dynamics. Gain-shaped packs instead
+// restrict selection to the velocity range and apply velocity / 127.
+// A release uses its attack's take number and velocity law.
+func select_pair(p: &player, note: u8, velocity: u8, release: bool, cycle: u64, attack_layered: bool) -> pair {
+    let b = &banks[p.Bank]
+    var low = b.Stop
+    var high = b.Stop
+    var softest: u8 = 128
+    var loudest: u8 = 0
+    for i in b.Start..b.Stop {
+        let z = &zones[i]
+        if z.Release != release || note < z.KeyLow || note > z.KeyHigh || z.Position != ((cycle % (z.Count as u64)) as u8) {
+            continue
+        }
+        if !p.Recorded && (velocity < z.VelocityLow || velocity > z.VelocityHigh) {
+            continue
+        }
+        if z.Layer < softest {
+            softest = z.Layer
+        }
+        if z.Layer > loudest {
+            loudest = z.Layer
+        }
+        if z.Layer <= velocity && (low == b.Stop || z.Layer > zones[low].Layer) {
+            low = i
+        }
+        if z.Layer >= velocity && (high == b.Stop || z.Layer < zones[high].Layer) {
+            high = i
+        }
+    }
+    if low == b.Stop {
+        low = high
+    }
+    if high == b.Stop {
+        high = low
+    }
+    if low == b.Stop {
+        return pair.{  }
+    }
+    var layered = softest != loudest
+    if release {
+        layered = attack_layered
+    }
+    var numerator = velocity as f64
+    var denominator = 127.0
+    if p.Recorded && layered {
+        if velocity < softest {
+            denominator = softest as f64
+        } else {
+            numerator = 1.0
+            denominator = 1.0
+        }
+    }
+    var result = pair.{ Layered: layered }
+    var weight = 0.0
+    if low != high {
+        weight = ((velocity - zones[low].Layer) as f64) / ((zones[high].Layer - zones[low].Layer) as f64)
+        let gain = weight * zones[high].Gain * p.Options.Gain * numerator / denominator
+        result.High = start_stream(high, note, p.Rate, p.Options.TuneCents, gain)
+    }
+    let gain = (1.0 - weight) * zones[low].Gain * p.Options.Gain * numerator / denominator
+    result.Low = start_stream(low, note, p.Rate, p.Options.TuneCents, gain)
+    return result
+}
+
+func prefer(a: &slot, b: &slot) -> bool {
+    if a.Off != b.Off {
+        return a.Off
+    }
+    if !a.Off {
+        return a.Id < b.Id
+    }
+    if (a.Note >= 48) != (b.Note >= 48) {
+        return a.Note >= 48
+    }
+    return a.Level < b.Level
+}
+
+func choke_group(p: &mut player, group: u8) {
+    for i in 0..p.Options.Voices {
+        let v = &mut p.Slots[i]
+        if !v.Active || zones[v.Attack[0].Region].ChokeGroup != group {
+            continue
+        }
+        v.Off = true
+        v.Deferred = false
+        v.Choked = true
+        v.Initial = v.Level
+        v.Stage = 3
+        v.Age = 0
+        for j in 0..2 {
+            if v.Release[j].Active && v.Release[j].Remaining == 0 {
+                v.Release[j].Remaining = p.Shape.Fade
+            }
+        }
+    }
+}
+
+func NoteOn(track: usize, note: u8, velocity: u8) -> bool {
+    if !ready(track) || note > 127 || velocity > 127 {
+        return false
+    }
+    if velocity == 0 {
+        return true
+    }
+    let p = &mut players[track]
+    let b = &banks[p.Bank]
+    var group = p.Cycles.len
+    for i in b.Start..b.Stop {
+        let z = &zones[i]
+        if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
+            group = z.Group as usize
+            break
+        }
+    }
+    if group == p.Cycles.len || p.Serial == 18446744073709551615u64 {
+        return false
+    }
+    let cycle = p.Cycles[group]
+    let attack = select_pair(p, note, velocity, false, cycle, false)
+    if !attack.Low.Active {
+        return false
+    }
+    p.Cycles[group] = cycle + 1
+    let first = &zones[attack.Low.Region]
+    if first.ChokeGroup != 0 && !first.ChokeSustain {
+        choke_group(p, first.ChokeGroup)
+        if first.Gain == 0.0 && (!attack.High.Active || zones[attack.High.Region].Gain == 0.0) {
+            return true
+        }
+    }
+    var index: usize = 0
+    for i in 0..p.Options.Voices {
+        let v = &p.Slots[i]
+        if !v.Active && v.Tail == 0 {
+            index = i
+            break
+        }
+        if prefer(v, &p.Slots[index]) {
+            index = i
+        }
+    }
+    p.Serial = p.Serial + 1
+    let v = &mut p.Slots[index]
+    var fresh = slot.{
+        Note: note,
+        Velocity: velocity,
+        Active: true,
+        Cycle: cycle,
+        Id: p.Serial,
+        Layered: attack.Layered,
+    }
+    if v.Active || v.Tail > 0 {
+        fresh.Tail = p.Shape.Fade
+        fresh.TailL = v.LastL
+        fresh.TailR = v.LastR
+    }
+    fresh.Attack[0] = attack.Low
+    fresh.Attack[1] = attack.High
+    p.Slots[index] = fresh
+    return true
+}
+
+func release_key(p: &mut player, index: usize) {
+    let v = &mut p.Slots[index]
+    if !v.Active || v.Off || zones[v.Attack[0].Region].OneShot {
+        return
+    }
+    v.Deferred = false
+    v.Off = true
+    v.Initial = v.Level
+    v.Stage = 3
+    v.Age = 0
+    let release = select_pair(p, v.Note, v.Velocity, true, v.Cycle, v.Layered)
+    v.Release[0] = release.Low
+    v.Release[1] = release.High
+}
+
+func NoteOff(track: usize, note: u8) {
+    if !ready(track) {
+        return
+    }
+    let p = &mut players[track]
+    var index = p.Options.Voices
+    for i in 0..p.Options.Voices {
+        let v = &p.Slots[i]
+        if v.Active && !v.Off && !v.Deferred && v.Note == note && !zones[v.Attack[0].Region].OneShot && (index == p.Options.Voices || v.Id < p.Slots[index].Id) {
+            index = i
+        }
+    }
+    if index == p.Options.Voices {
+        return
+    }
+    if p.Down {
+        p.Slots[index].Deferred = true
+    } else {
+        release_key(p, index)
+    }
+}
+
+func Pedal(track: usize, down: bool) {
+    if !ready(track) {
+        return
+    }
+    let p = &mut players[track]
+    p.Down = down
+    if !down {
+        for i in 0..p.Options.Voices {
+            if p.Slots[i].Deferred {
+                release_key(p, i)
+            }
+        }
+    }
+}
+
+func ReleaseAll(track: usize) {
+    if !ready(track) {
+        return
+    }
+    let p = &mut players[track]
+    for i in 0..p.Options.Voices {
+        release_key(p, i)
+    }
+}

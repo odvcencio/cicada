@@ -1,0 +1,74 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    lib.math
+)
+
+func env_coeff(ms: f64, sr: f64) -> f64 {
+    return 1.0 - math.ExpF64(-1.0 / (ms * 0.001 * sr))
+}
+
+func studio_compressor(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    var attack = p.Attack
+    var slow = attack
+    var fast_release = p.Release
+    var slow_release = p.Release
+    var knee = p.Knee
+    let mode = p.Studio.Mode
+    if mode == 1 {
+        attack = math.max(0.1, p.Attack * 0.85)
+        slow = 140.0
+        fast_release = math.max(15.0, p.Release * 0.38)
+        slow_release = math.min(1200.0, math.max(160.0, p.Release * 2.8))
+        knee = math.min(12.0, math.max(2.5, p.Knee * 0.75 + 1.5))
+    } else if mode == 2 {
+        attack = math.max(10.0, p.Attack * 0.5 + 8.0)
+        slow = 40.0
+        fast_release = math.min(90.0, math.max(35.0, p.Release * 0.55))
+        slow_release = math.min(700.0, 420.0 + p.Release * 0.45)
+        knee = math.min(18.0, p.Knee * 0.85 + 6.0)
+    } else if mode == 3 {
+        attack = math.max(0.05, p.Attack * 0.2)
+        slow = 20.0
+        fast_release = math.max(12.0, p.Release * 0.45)
+        slow_release = fast_release
+        knee = p.Knee * 0.45
+    }
+    var q: effectsdsp.StudioParams = effectsdsp.StudioParams.{
+        Character: mode,
+        Warmth: p.Studio.Warmth,
+        CharAttack: env_coeff(attack, sr),
+        CharSlowAtk: env_coeff(slow, sr),
+        CharRelFast: env_coeff(fast_release, sr),
+        CharRelSlow: env_coeff(slow_release, sr),
+        EffKnee: knee,
+        EffKneeFloor: math.PowF64(10.0, (p.Threshold - knee * 0.5) / 20.0),
+        OptoDetectCoeff: env_coeff(8.0, sr),
+        FetSlowCoeff: env_coeff(8.0, sr),
+        DCCoeff: math.ExpF64(-6.283185307179586 * 15.0 / sr),
+    }
+    if p.Studio.SideHP > 0.0 {
+        let f = design_band(rate, p.Studio.SideHP, 0.7071067811865476, 0.0, 3)
+        q.HP.B0 = f.B0
+        q.HP.B1 = f.B1
+        q.HP.B2 = f.B2
+        q.HP.A1 = f.A1
+        q.HP.A2 = f.A2
+        q.HPMix = 1.0
+    }
+    s.StudioComp = q
+    s.StudioDetector = effectsdsp.StudioState.{
+        CharAttack: q.CharAttack,
+        CharSlowAtk: q.CharSlowAtk,
+        CharRelFast: q.CharRelFast,
+        CharRelSlow: q.CharRelSlow,
+        EffKnee: q.EffKnee,
+        EffKneeFloor: q.EffKneeFloor,
+        Warmth: q.Warmth,
+        HPMix: q.HPMix,
+        HP: q.HP,
+    }
+}

@@ -1,0 +1,125 @@
+pkg cicada.schedule
+
+struct Crossover {
+    Low: f64,
+    High: f64,
+    Threshold: [3]f64,
+    Gain: [3]f64,
+    Upward: f64,
+}
+
+func multiband_setting(p: &mut Insert, key: str, v: f64, hz: bool, db: bool, ms: bool, plain: bool) -> u32 {
+    if key == "low_xover" && hz && v >= 40.0 && v <= 800.0 {
+        p.Cross.Low = v
+        return 1
+    }
+    if key == "high_xover" && hz && v >= 800.0 && v <= 12000.0 {
+        p.Cross.High = v
+        return 2
+    }
+    if key == "ratio" && plain && v >= 1.0 && v <= 20.0 {
+        p.Ratio = v
+        return 4
+    }
+    if key == "upward" && plain && v >= 0.0 && v <= 1.0 {
+        p.Cross.Upward = v
+        return 8
+    }
+    if key == "attack" && ms && v >= 0.5 && v <= 100.0 {
+        p.Attack = v
+        return 16
+    }
+    if key == "release" && ms && v >= 10.0 && v <= 1000.0 {
+        p.Release = v
+        return 32
+    }
+    if key == "mix" && plain && v >= 0.0 && v <= 1.0 {
+        p.Mix = v
+        return 256
+    }
+    if !db {
+        return 0
+    }
+    var band = 0usize
+    var prefix = 4usize
+    if key.starts_with("high_") {
+        band = 2
+        prefix = 5
+    } else if key.starts_with("mid_") {
+        band = 1
+    } else if !key.starts_with("low_") {
+        return 0
+    }
+    let field = str.slice(key, prefix, key.len)
+    if field == "thresh" && v >= -48.0 && v <= 0.0 {
+        p.Cross.Threshold[band] = v
+        return 512u32 << (band as u32)
+    }
+    if field == "gain" && v >= -24.0 && v <= 24.0 {
+        p.Cross.Gain[band] = v
+        return 4096u32 << (band as u32)
+    }
+    return 0
+}
+
+func transient_setting(p: &mut Insert, key: str, v: f64, db: bool, ms: bool) -> u32 {
+    if key == "attack" && db && v >= -18.0 && v <= 18.0 {
+        p.Attack = v
+        return 1
+    }
+    if key == "sustain" && db && v >= -18.0 && v <= 18.0 {
+        p.Sustain = v
+        return 2
+    }
+    if key == "fast" && ms && v >= 0.1 && v <= 10.0 {
+        p.Fast = v
+        return 4
+    }
+    if key == "slow" && ms && v >= 10.0 && v <= 100.0 {
+        p.Slow = v
+        return 8
+    }
+    if key == "release" && ms && v >= 20.0 && v <= 1000.0 {
+        p.Release = v
+        return 16
+    }
+    return 0
+}
+
+func phaser_setting(p: &mut Insert, key: str, v: f64, hz: bool, plain: bool) -> u32 {
+    if key == "rate" && hz && v >= 0.05 && v <= 10.0 {
+        p.Rate = v
+        return 1
+    }
+    if key == "center" && hz && v >= 100.0 && v <= 6000.0 {
+        p.Frequency = v
+        return 2
+    }
+    if !plain {
+        return 0
+    }
+    if key == "stages" && (v == 4.0 || v == 6.0 || v == 8.0) {
+        p.Stages = v as u32
+        return 4
+    }
+    if key == "feedback" && v >= -0.9 && v <= 0.9 {
+        p.Feedback = v
+        return 8
+    }
+    if v < 0.0 || v > 1.0 {
+        return 0
+    }
+    if key == "depth" {
+        p.Depth = v
+        return 16
+    }
+    if key == "stereo" {
+        p.Spread = v
+        return 32
+    }
+    if key == "mix" {
+        p.Mix = v
+        return 256
+    }
+    return 0
+}

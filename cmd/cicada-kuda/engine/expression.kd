@@ -11,6 +11,8 @@ struct expression_state {
     Member: schedule.Event,
     Shared: schedule.Event,
     Phase: f64,
+    BasePhase: f64,
+    Elapsed: usize,
     Bend: f32,
     Pressure: f32,
     Timbre: f32,
@@ -37,6 +39,8 @@ func shared_controls(c: &mut expression_state, event: schedule.Event) {
 func voice_controls(c: &mut expression_state, event: schedule.Event, onset: bool) {
     if onset {
         c.Phase = 0.0
+        c.BasePhase = 0.0
+        c.Elapsed = 0
         c.Group = event.Group
         c.Shared = schedule.Event.{}
     }
@@ -51,17 +55,31 @@ func voice_controls(c: &mut expression_state, event: schedule.Event, onset: bool
 func graph_tuning(tuning: &mut graphdsp.PitchState, c: &mut expression_state, rate: f32, dst: []mut f32) {
     var cents: [256]f64
     let bend = c.Bend as f64
-    if c.Member.Vibrato == 0.0 || c.Member.Rate == 0.0 {
+    let mod = spec.Modulation
+    let baseline = mod.Depth != 0.0 && mod.Hertz != 0.0
+    let member = c.Member.Vibrato != 0.0 && c.Member.Rate != 0.0
+    if !baseline && !member {
         var ratio = 1.0
         if bend != 0.0 { ratio = math.Exp2ChebyshevF64(bend / 1200.0) }
         graphdsp.GraphPitch(tuning, cents[..0], ratio, dst)
         return
     }
     let increment = (c.Member.Rate as f64) / (rate as f64)
+    let delay = ((mod.Delay as f64) * (rate as f64) / 1000.0 + 0.5) as usize
+    let step = (mod.Hertz as f64) / (rate as f64)
     for i in 0..dst.len {
-        cents[i] = bend + (c.Member.Vibrato as f64) * math.SinPiF64(2.0 * c.Phase)
-        c.Phase += increment
-        if c.Phase >= 1.0 { c.Phase -= 1.0 }
+        cents[i] = bend
+        if baseline && c.Elapsed >= delay {
+            cents[i] += (mod.Depth as f64) * math.SinPiF64(2.0 * c.BasePhase)
+            c.BasePhase += step
+            if c.BasePhase >= 1.0 { c.BasePhase -= 1.0 }
+        }
+        c.Elapsed += 1
+        if member {
+            cents[i] += (c.Member.Vibrato as f64) * math.SinPiF64(2.0 * c.Phase)
+            c.Phase += increment
+            if c.Phase >= 1.0 { c.Phase -= 1.0 }
+        }
     }
     graphdsp.GraphPitch(tuning, cents[..dst.len], 1.0, dst)
 }

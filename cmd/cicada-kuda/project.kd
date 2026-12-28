@@ -16,6 +16,7 @@ struct manifest {
 var assembled: [1048576]u8
 var assembled_len: usize
 var root_len: usize
+var pack_dir_len: usize
 
 func safe_member(name: str) -> bool {
     if name.len == 0 || name.len > 1024 || name[0] == 47 || name[name.len - 1] == 47 { return false }
@@ -82,6 +83,21 @@ func append_part(file: str) -> !bool uses /fs:ro {
     return append_source(data) && append_source(b"\n")
 }
 
+// The edition belongs to the first declaration. Comments and blank
+// lines before it must not cause a second header to be inserted.
+func has_edition(data: []u8) -> bool {
+    var pos = 0usize
+    while pos < data.len {
+        let stop = text.SplitNextEnd(data, pos, 10)
+        let line = data[pos..stop].as_str().trim()
+        if line.len > 0 && !line.starts_with("//") {
+            return line.starts_with("cicada ") || line.starts_with("cicada\t")
+        }
+        pos = stop + 1
+    }
+    return false
+}
+
 func project_parts(dir: str, requested: str, data: []u8, m: &manifest) -> bool uses /fs:ro {
     var path: [4096]u8
     if m.Count == 0 { return false }
@@ -96,7 +112,7 @@ func project_parts(dir: str, requested: str, data: []u8, m: &manifest) -> bool u
     if !found { return false }
     let n = file_name(dir, main, path[..])
     if n == 0 || !(append_part(path[..n].as_str()) ?? false) { return false }
-    if m.Second && !assembled[..assembled_len].as_str().trim().starts_with("cicada ") {
+    if m.Second && !has_edition(assembled[..assembled_len]) {
         if assembled.len - assembled_len < 9 { return false }
         var i = assembled_len
         while i > 0 {
@@ -123,9 +139,11 @@ func snapshot(file: str, fallback: []u8) -> !bool uses /fs:ro {
     root_len = 0
     var path: [4096]u8
     var end = file.len
+    pack_dir_len = 0
     var library = false
     while true {
         while end > 0 && file[end - 1] != 47 { end -= 1 }
+        if pack_dir_len == 0 { pack_dir_len = end }
         let dir = str.slice(file, 0, end)
         let n = file_name(dir, "cicada.mod", path[..])
         if n == 0 { return false }
@@ -138,6 +156,7 @@ func snapshot(file: str, fallback: []u8) -> !bool uses /fs:ro {
             if !m.Library {
                 root_len = end
                 if m.Count == 0 { return append_source(fallback) }
+                pack_dir_len = end
                 return project_parts(dir, str.slice(file, end, file.len), data, &m)
             }
             library = true

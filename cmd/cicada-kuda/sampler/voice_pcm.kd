@@ -1,0 +1,103 @@
+pkg cicada.sampler
+
+import lib.math
+
+func valid_options(c: &Config) -> bool {
+    return c.Voices > 0 && c.Voices <= 64 && c.Attack >= 0.0 && c.Attack <= 30000.0 && c.Decay >= 0.0 && c.Decay <= 30000.0 && c.Sustain >= 0.0 && c.Sustain <= 1.0 && c.Release >= 0.0 && c.Release <= 30000.0 && c.Gain >= 0.0 && c.Gain <= 16.0 && c.TuneCents >= -1200.0 && c.TuneCents <= 1200.0
+}
+
+func valid_region(z: &Zone, frames: usize) -> bool {
+    if z.Root > 127 || z.Rate < 8000 || z.Rate > 192000 || z.Start >= z.End || z.End > frames {
+        return false
+    }
+    if z.Loop {
+        if z.Release || z.LoopStart < z.Start || z.LoopEnd > z.End || z.LoopStart >= z.LoopEnd {
+            return false
+        }
+        if z.Crossfade > (z.LoopEnd - z.LoopStart) / 2 {
+            return false
+        }
+    } else if z.Crossfade != 0 {
+        return false
+    }
+    return z.KeyLow <= z.KeyHigh && z.KeyHigh <= 127 && z.VelocityLow > 0 && z.VelocityLow <= z.Layer && z.Layer <= z.VelocityHigh && z.VelocityHigh <= 127 && z.Position < z.Count && z.Count <= 32 && z.Gain >= 0.0 && z.Gain <= 16.0 && z.TuneCents >= -1200.0 && z.TuneCents <= 1200.0
+}
+
+// All takes at a velocity centre must describe exactly one complete cycle.
+// Two independent counters may not claim the same key and velocity.
+func valid_cycles(regions: []Zone) -> bool {
+    for i in 0..regions.len {
+        let z = &regions[i]
+        var seen: u64 = 0
+        for j in 0..regions.len {
+            let other = &regions[j]
+            if z.Release != other.Release {
+                continue
+            }
+            if z.Group != other.Group {
+                if j < i && z.KeyLow <= other.KeyHigh && other.KeyLow <= z.KeyHigh && z.VelocityLow <= other.VelocityHigh && other.VelocityLow <= z.VelocityHigh {
+                    return false
+                }
+            } else if z.Layer == other.Layer {
+                let mask = 1u64 << (other.Position as u64)
+                if z.Count != other.Count || (seen & mask) != 0 || z.KeyLow != other.KeyLow || z.KeyHigh != other.KeyHigh || z.VelocityLow != other.VelocityLow || z.VelocityHigh != other.VelocityHigh || z.OneShot != other.OneShot || z.ChokeGroup != other.ChokeGroup || z.ChokeSustain != other.ChokeSustain {
+                    return false
+                }
+                seen = seen | mask
+            }
+        }
+        if seen != (1u64 << (z.Count as u64)) - 1 {
+            return false
+        }
+    }
+    return true
+}
+
+// Register one caller-owned planar asset. Empty right duplicates the left.
+// Copy only after validation so failed registrations consume no storage.
+// The returned index is 16 on failure, outside the range of bank slots.
+func AddPCM(config: &Config, regions: []Zone, left: []f32, right: []f32) -> usize {
+    if bank_count >= banks.len || asset_count >= assets.len || !valid_options(config) || regions.len == 0 || regions.len > 4096 || regions.len > zones.len - zone_count || left.len == 0 || (right.len != 0 && right.len != left.len) || left.len > samples.len - used || right.len > samples.len - used - left.len {
+        return banks.len
+    }
+    for i in 0..regions.len {
+        if regions[i].Rate != regions[0].Rate || !valid_region(&regions[i], left.len) {
+            return banks.len
+        }
+    }
+    if !valid_cycles(regions) {
+        return banks.len
+    }
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) {
+            return banks.len
+        }
+    }
+    for i in 0..right.len {
+        if !math.IsFiniteF32(right[i]) {
+            return banks.len
+        }
+    }
+    let id = bank_count
+    var second = used
+    if right.len > 0 {
+        second = used + left.len
+    }
+    for i in 0..left.len {
+        samples[used + i] = left[i]
+    }
+    for i in 0..right.len {
+        samples[second + i] = right[i]
+    }
+    for i in 0..regions.len {
+        zones[zone_count + i] = regions[i]
+        zones[zone_count + i].Asset = asset_count
+    }
+    assets[asset_count] = asset.{ Offset: used, Frames: left.len, Right: second, Rate: regions[0].Rate }
+    banks[id] = bank.{ Options: *config, Start: zone_count, Stop: zone_count + regions.len }
+    used = used + left.len + right.len
+    zone_count = zone_count + regions.len
+    asset_count = asset_count + 1
+    bank_count = bank_count + 1
+    return id
+}

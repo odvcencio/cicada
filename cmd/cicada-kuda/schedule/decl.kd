@@ -98,10 +98,13 @@ func add_track(node: usize) -> bool {
     if preset != 0 {
         kind = source_text(find_setting(preset, "instrument", false))
     }
+    // A sampler named after the keyboard it samples overrides that
+    // unqualified name. An explicit builtin or namespace stays distinct.
+    let pack = find_sampler(kind)
     let builtin = kind.starts_with("builtin.")
     if builtin {
         kind = str.slice(kind, 8, kind.len)
-    } else if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && find_instrument(kind) == instrument_count && find_kit(kind) == kit_count {
+    } else if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && pack == pack_count && find_instrument(kind) == instrument_count && find_kit(kind) == kit_count {
         if !imported_keys || source_text(child(voice, 0)) != "keys" || child(voice, 2) != 0 {
             return reject("unknown instrument namespace")
         }
@@ -119,7 +122,12 @@ func add_track(node: usize) -> bool {
     if kind == "acid" { t.Kind = 6 }
     if t.Kind == 0 { t.Kind = extra_kind(kind) }
     if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && t.Kind >= 24 { return reject("unknown std/keys preset") }
-    if !builtin {
+    if !builtin && pack != pack_count {
+        pack_for_track[track_count] = pack
+        t.Kind = 42
+        t.Voices = packs[pack].Voices
+        t.Octave = (packs[pack].Root as i32) / 12 - 1
+    } else if !builtin {
         let index = find_instrument(kind)
         if index != instrument_count {
             t.Kind = 41
@@ -173,6 +181,9 @@ func add_track(node: usize) -> bool {
         }
         let field = source_text(child(param, 0))
         let value = source_text(child(param, 1))
+        if t.Kind == 42 && (field == "octave" || field == "voices") {
+            return reject("sampler tracks accept mixer settings only")
+        }
         if field == "octave" && t.Kind != 1 && !seen {
             let n = text.ParseU64(value.bytes())
             if !n.ok || n.val > 6 { return reject("octave must be 0 to 6") }
@@ -278,10 +289,12 @@ func bind_pattern(t: usize, p: usize) -> bool {
         patterns[p].Gate = tracks[t].Gate
         patterns[p].Acid = acid
         patterns[p].Used = true
+        if tracks[t].Kind == 42 { return check_pack_pattern(t, p) }
         if !load_pattern(p) { return false }
     } else if acid != patterns[p].Acid {
-        return shared_melody(p, tracks[t].Kind)
+        if !shared_melody(p, tracks[t].Kind) { return false }
     }
+    if tracks[t].Kind == 42 { return check_pack_pattern(t, p) }
     return true
 }
 
@@ -357,6 +370,12 @@ func declarations() -> bool {
         if tree[decl].Kind == N_KIT_DECL && !add_kit(decl) { return false }
         decl = tree[decl].After
     }
+    pack_count = 0
+    decl = 2
+    while decl < tree[1].After {
+        if tree[decl].Kind == N_SAMPLER_DECL && !add_sampler(decl) { return false }
+        decl = tree[decl].After
+    }
     imported_keys = false
     var live = 0usize
     var midi = 0usize
@@ -410,6 +429,8 @@ func declarations() -> bool {
         } else if kind == N_KEY_DECL {
             if has_key || !key(name, source_text(child(i, 1))) { return reject("invalid or duplicate key") }
             has_key = true
+        } else if kind == N_SAMPLER_DECL {
+            if edition != 2 { return reject("sampler requires edition 2") }
         } else if kind == N_INSTRUMENT_DECL || kind == N_PRESET_DECL || kind == N_KIT_DECL {
             // Compiled before track binding so forward references work.
         } else if kind == N_TRACK_DECL {

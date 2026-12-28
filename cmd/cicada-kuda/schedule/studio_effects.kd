@@ -1,0 +1,134 @@
+pkg cicada.schedule
+
+import lib.text
+
+struct Studio {
+    Warmth: f64,
+    Air: f64,
+    Punch: f64,
+    SideHP: f64,
+    Mod: f64,
+    Duck: f64,
+    Drive: f64,
+    Spread: f64,
+    Mode: u32,
+    Active: bool,
+}
+
+// Keep the base and Studio fields in separate halves of the duplicate
+// mask. This leaves all four dynamic EQ bands independently addressable.
+func setting_bit(p: &mut Insert, key: str, value: str, node: usize) -> u64 {
+    let bit = studio_setting(&mut p.Studio, p.Kind, key, value)
+    if bit != 0 {
+        return (bit as u64) << 32
+    }
+    return effect_setting(p, key, value, node) as u64
+}
+
+func studio_setting(s: &mut Studio, kind: u32, key: str, value: str) -> u32 {
+    if kind == Comp && key == "character" {
+        if value == "vca" {
+            s.Mode = 1
+        } else if value == "opto" {
+            s.Mode = 2
+        } else if value == "fet" {
+            s.Mode = 3
+        } else if value != "clean" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Eq && key == "character" {
+        if value == "pultec" {
+            s.Mode = 1
+        } else if value == "neve" {
+            s.Mode = 2
+        } else if value == "ssl" {
+            s.Mode = 3
+        } else if value == "air" {
+            s.Mode = 4
+        } else if value != "clean" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Delay && key == "mode" {
+        if value == "tape" {
+            s.Mode = 1
+        } else if value == "bbd" {
+            s.Mode = 2
+        } else if value == "duck" {
+            s.Mode = 3
+        } else if value == "shimmer" {
+            s.Mode = 4
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind != Eq && kind != Comp && kind != Delay {
+        return 0
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed > value.len {
+        return 0
+    }
+    let unit = str.slice(value, n.consumed, value.len)
+    var v = n.val
+    if kind == Comp && key == "sc_highpass" {
+        if unit == "kHz" || unit == "khz" {
+            let scaled = text.ParseF64Scaled(value.bytes()[..n.consumed], 3)
+            if !scaled.ok {
+                return 0
+            }
+            v = scaled.val
+        } else if unit != "Hz" && unit != "hz" {
+            return 0
+        }
+        if v < 0.0 || v > 300.0 {
+            return 0
+        }
+        s.SideHP = v
+        s.Active = s.Active || v != 0.0
+        return 2
+    }
+    if unit == "%" {
+        let percent = text.ParseF64Scaled(value.bytes()[..n.consumed], -2)
+        if !percent.ok {
+            return 0
+        }
+        v = percent.val
+    } else if unit != "" {
+        return 0
+    }
+    if v < 0.0 || v > 1.0 {
+        return 0
+    }
+    var bit = 0u32
+    if (kind == Eq || kind == Comp) && key == "warmth" {
+        s.Warmth = v
+        bit = 4
+    } else if kind == Eq && key == "air" {
+        s.Air = v
+        bit = 8
+    } else if kind == Eq && key == "punch" {
+        s.Punch = v
+        bit = 16
+    } else if kind == Delay && key == "mod" {
+        s.Mod = v
+        bit = 2
+    } else if kind == Delay && key == "duck" {
+        s.Duck = v
+        bit = 4
+    } else if kind == Delay && key == "drive" {
+        s.Drive = v
+        bit = 8
+    }
+    if bit != 0 && v != 0.0 {
+        s.Active = true
+    }
+    return bit
+}

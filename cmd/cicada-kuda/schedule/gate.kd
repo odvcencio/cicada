@@ -50,6 +50,9 @@ func stage_latency(p: &Insert) -> usize {
         }
         return n + 64
     }
+    if p.Kind == Transient && (p.Attack != 0.0 || p.Sustain != 0.0) {
+        return ((sample_rate as usize) + 999) / 1000
+    }
     if p.Kind == AmpCab {
         return 31
     }
