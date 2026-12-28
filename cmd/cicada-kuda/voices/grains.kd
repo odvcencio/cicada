@@ -1,0 +1,182 @@
+// A fixed pool belongs to one track. Grain positions, envelopes and
+// random sequences travel with that track when pages are interleaved.
+pkg cicada.voices
+
+import (
+    grainsdsp
+    lib.math
+)
+
+struct cloud_track {
+    Params: grainsdsp.GrainParams,
+    State: grainsdsp.GrainState,
+    Studio: grainsdsp.GrainStudio,
+    Clock: u64,
+}
+
+var cloud: cloud_track
+
+var cloud_saved: [16]cloud_track
+
+func grain_filter(rate: f64, frequency: f64, band: bool) -> grainsdsp.GrainFilter {
+    let pair = math.SinCosF64(6.283185307179586 * frequency / rate)
+    var q = 0.7071067811865476
+    if band {
+        q = 0.75
+    }
+    let alpha = pair.sin / (2.0 * q)
+    let d = 1.0 + alpha
+    let half = (1.0 - pair.cos) * 0.5
+    var f = grainsdsp.GrainFilter.{
+        A1: -2.0 * pair.cos / d,
+        A2: (1.0 - alpha) / d,
+        B0: half / d,
+        B1: (1.0 - pair.cos) / d,
+        B2: half / d,
+    }
+    if band {
+        f.B0 = alpha / d
+        f.B1 = 0.0
+        f.B2 = -alpha / d
+    }
+    return f
+}
+
+func studio(rate: f64, p: &Texture) {
+    let a: [4]f64 = [0.47940086558884, 0.8762184935393101, 0.9765975895081993, 0.9974992559355491]
+    let b: [4]f64 = [0.16175849836770106, 0.7330289323414905, 0.9453497003291133, 0.9905991566845292]
+    for i in 0..4 {
+        cloud.Params.HilbertA[i] = a[i]
+        cloud.Params.HilbertB[i] = b[i]
+    }
+    if p.Shimmer > 0.0 {
+        prepare_source(10)
+        prepare_source(11)
+    }
+    let pair = math.SinCosF64(3.141592653589793 * 240.0 / rate)
+    let k = pair.sin / pair.cos
+    let inv = 1.0 / (1.0 + k)
+    let t = math.TanhPadeF64(0.34)
+    cloud.Studio = grainsdsp.GrainStudio.{
+        Active: true,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.012 * rate)),
+        Highpass: grainsdsp.GrainHighpass.{ B0: inv, B1: -inv, A1: (k - 1.0) * inv },
+        Lowpass: grain_filter(rate, math.min(11500.0, rate * 0.25), false),
+        WarmBPF: grain_filter(rate, 240.0, true),
+        SatLP: grain_filter(rate, math.min(10000.0, rate * 0.125), false),
+        WarmT0: t,
+        WarmInvNorm: 1.0 / (1.35 * (1.0 - t * t)),
+        DcAlpha: 1.0 - math.ExpF64(-6.283185307179586 * 15.0 / rate),
+        Rng: 0x73747564696f4772u64,
+        PanSign: 1.0,
+        ShimPanSign: -1.0,
+        Shimmer: p.Shimmer,
+        TargetShimmer: p.Shimmer,
+        Warmth: p.Warmth,
+        TargetWarmth: p.Warmth,
+        Width: p.Width,
+        TargetWidth: p.Width,
+    }
+}
+
+func reset_grains(rate: f64, p: &Texture) {
+    prepare_source(p.Source as usize)
+    cloud = cloud_track.{  }
+    cloud.Params = grainsdsp.GrainParams.{
+        Source: p.Source,
+        Rate: rate,
+        Flush: true,
+        Target: p.Grain,
+        AttackStep: 1.0 / math.max(1.0, p.Attack * rate),
+        DecayCoeff: decay_coeff(p.Decay, rate),
+        SustainLevel: p.Sustain,
+        ReleaseCoeff: decay_coeff(p.Release, rate),
+    }
+    cloud.State.Current = p.Grain
+    if p.Shimmer != 0.0 || p.Warmth != 0.0 || p.Width != 0.0 {
+        studio(rate, p)
+    }
+}
+
+func grain_slot(note: u8) -> usize {
+    var repeat = cloud.State.Voices.len
+    var oldest = 0usize
+    var released = cloud.State.Voices.len
+    var level = 2.0
+    for i in 0..cloud.State.Voices.len {
+        let v = &cloud.State.Voices[i]
+        if !v.Active {
+            return i
+        }
+        if v.Note == note && repeat == cloud.State.Voices.len {
+            repeat = i
+        }
+        if !v.Held && v.Env < level {
+            released = i
+            level = v.Env
+        }
+        if v.Age < cloud.State.Voices[oldest].Age {
+            oldest = i
+        }
+    }
+    if repeat < cloud.State.Voices.len {
+        return repeat
+    }
+    if released < cloud.State.Voices.len {
+        return released
+    }
+    return oldest
+}
+
+func retire_grains(grains: []mut grainsdsp.Grain, slot: usize) {
+    for i in 0..grains.len {
+        if grains[i].Voice == slot as u8 {
+            grains[i].Active = false
+        }
+    }
+}
+
+func trigger_grain(note: u8, velocity: u8, slide: bool) {
+    var vel = (velocity as f32) / 127.0
+    if vel < 0.05 {
+        vel = 0.05
+    }
+    cloud.Clock += 1
+    if slide {
+        var latest = cloud.State.Voices.len
+        var last = 0u64
+        for i in 0..cloud.State.Voices.len {
+            let prior = &cloud.State.Voices[i]
+            if prior.Active && prior.Held && prior.Age >= last {
+                latest = i
+                last = prior.Age
+            }
+        }
+        if latest < cloud.State.Voices.len {
+            cloud.State.Voices[latest].Note = note
+            cloud.State.Voices[latest].Velocity = vel
+            cloud.State.Voices[latest].Age = cloud.Clock
+            return
+        }
+    }
+    let slot = grain_slot(note)
+    if cloud.State.Voices[slot].Active {
+        retire_grains(cloud.State.Grains[..], slot)
+        if cloud.Studio.Active {
+            retire_grains(cloud.Studio.ShimmerGrains[..], slot)
+        }
+    }
+    cloud.Studio.NoteFirstGrain[slot] = false
+    let seed = ((slot + 1) as u64) * 0x9e3779b97f4a7c15u64 ^ ((note as u64) + 1) * 0xbf58476d1ce4e5b9u64 ^ cloud.Clock * 0x94d049bb133111ebu64
+    cloud.State.Voices[slot] = grainsdsp.GrainNote.{
+        Age: cloud.Clock,
+        Note: note,
+        Velocity: vel,
+        Rng: grain_seed(seed),
+        Active: true,
+        Held: true,
+        Stage: 1,
+        SpawnPhase: 1.0,
+        NextJitter: 1.0,
+    }
+}

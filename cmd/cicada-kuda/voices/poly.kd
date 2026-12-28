@@ -1,0 +1,259 @@
+// The four PolyKeys patches differ in oscillator mix, envelope, filter and
+// chorus. Each patch keeps its own coefficients for interleaved tracks.
+pkg cicada.voices
+
+import (
+    lib.math
+    voicesdsp
+)
+
+struct poly_patch {
+    Saw: f64,
+    Pulse: f64,
+    Sub: f64,
+    Detune: f64,
+    Cutoff: f64,
+    Env: f64,
+    Resonance: f64,
+    Attack: f64,
+    Decay: f64,
+    Release: f64,
+    Drive: f64,
+    Level: f64,
+    Pwm: f32,
+    Sync: f32,
+    Sustain: f32,
+    Chorus: f32,
+    Velocity: f32,
+    TrimDB: f32,
+    StateVariable: bool,
+}
+
+struct poly_bank {
+    Tuning: [8]voicesdsp.PolyTuning,
+    Table: [257]voicesdsp.PolyCoefficients,
+    Params: voicesdsp.PolyParams,
+    Initial: voicesdsp.PolyState,
+    Delta: [88]f32,
+    Cutoff: [88]f32,
+    G: [257]f32,
+    Velocity: f32,
+    Rate: u32,
+}
+
+var poly_banks: [4]poly_bank
+
+var poly_voices: [8]voicesdsp.PolyVoice
+
+var poly: voicesdsp.PolyState
+
+var poly_sine: [1025]f32
+
+var poly_delay: [8192]f32
+
+func is_poly(kind: u32) -> bool {
+    return kind == 3 || (kind >= 20 && kind <= 22)
+}
+
+func poly_index(kind: u32) -> usize {
+    if kind == 3 {
+        return 0
+    }
+    return (kind - 19) as usize
+}
+
+func poly_defaults(kind: u32) -> poly_patch {
+    if kind == 20 {
+        return poly_patch.{
+            Saw: 1.0,
+            Pulse: 0.15,
+            Pwm: 0.04,
+            Sub: 0.25,
+            Detune: 7.0,
+            Sync: 1.0,
+            Cutoff: 850.0,
+            Env: 3.8,
+            Resonance: 0.24,
+            Drive: 0.22,
+            Attack: 0.015,
+            Decay: 0.32,
+            Sustain: 0.48,
+            Release: 0.14,
+            Velocity: 0.75,
+            Chorus: 0.16,
+            Level: -9.0,
+            TrimDB: 14.51,
+        }
+    }
+    if kind == 21 {
+        return poly_patch.{
+            Saw: 0.45,
+            Pulse: 0.7,
+            Pwm: 0.24,
+            Sub: 0.16,
+            Detune: 9.0,
+            Sync: 1.0,
+            Cutoff: 1450.0,
+            Env: 1.2,
+            Resonance: 0.12,
+            Drive: 0.12,
+            Attack: 0.65,
+            Decay: 1.8,
+            Sustain: 0.82,
+            Release: 1.6,
+            Velocity: 0.35,
+            Chorus: 0.65,
+            Level: -11.0,
+            TrimDB: 9.69,
+        }
+    }
+    if kind == 22 {
+        return poly_patch.{
+            Saw: 1.0,
+            Pulse: 0.0,
+            Pwm: 0.12,
+            Sub: 0.14,
+            Detune: 7.0,
+            Sync: 2.75,
+            Cutoff: 1800.0,
+            Env: 2.5,
+            Resonance: 0.42,
+            Drive: 0.28,
+            StateVariable: true,
+            Attack: 0.004,
+            Decay: 0.3,
+            Sustain: 0.65,
+            Release: 0.16,
+            Velocity: 0.75,
+            Chorus: 0.08,
+            Level: -9.0,
+            TrimDB: 2.82,
+        }
+    }
+    return poly_patch.{
+        Saw: 0.7,
+        Pulse: 0.3,
+        Pwm: 0.12,
+        Sub: 0.16,
+        Detune: 7.0,
+        Sync: 1.0,
+        Cutoff: 2400.0,
+        Env: 2.4,
+        Resonance: 0.18,
+        Drive: 0.12,
+        Attack: 0.008,
+        Decay: 0.7,
+        Sustain: 0.55,
+        Release: 0.3,
+        Velocity: 0.75,
+        Chorus: 0.28,
+        Level: -9.0,
+        TrimDB: 15.05,
+    }
+}
+
+// The PolyKeys patch uses a logarithmic cutoff table and a deterministic
+// detune per slot. Triggering only needs the note and selected slot.
+func poly_tables(b: &mut poly_bank, patch: &poly_patch, rate: f64, span: f64) {
+    let pi = 3.141592653589793
+    for i in 0..b.Delta.len {
+        let note = (i + 21) as f64
+        b.Delta[i] = (frequency(note) / (2.0 * rate)) as f32
+        let cutoff = patch.Cutoff * math.Exp2F64(0.45 * (note - 60.0) / 12.0)
+        b.Cutoff[i] = (math.Log2F64(cutoff / 20.0) * 256.0 / span) as f32
+    }
+    for i in 0..b.Table.len {
+        let cutoff = 20.0 * math.Exp2F64((i as f64) * span / 256.0)
+        let g = math.TanRadiansF64(pi * cutoff / (2.0 * rate))
+        let gl = g / 0.43497944204608224
+        let k = 1.4142135623730951 * (1.0 - 0.95 * patch.Resonance)
+        let a1 = 1.0 / (1.0 + g * (g + k))
+        b.Table[i].Ladder = (gl / (1.0 + gl)) as f32
+        b.Table[i].A1 = a1 as f32
+        b.Table[i].A2 = (g * a1) as f32
+        b.Table[i].A3 = (g * g * a1) as f32
+        b.G[i] = g as f32
+    }
+    var seed: u32 = 0x9e3779b9
+    for i in 0..b.Tuning.len {
+        seed = seed * 1664525 + 1013904223
+        let offset = ((seed >> 8) as f64) / 8388607.5 - 1.0
+        let pan = (i as f64) / 7.0 * 0.6 - 0.3
+        b.Tuning[i].Detune = math.Exp2F64((patch.Detune + offset * 2.0) / 1200.0) as f32
+        b.Tuning[i].DriftAmount = (2.0 * 0.00057762265) as f32
+        b.Tuning[i].DriftRate = ((0.071 + (i as f64) * 0.013) / rate) as f32
+        b.Tuning[i].PanL = math.sqrt((1.0 - pan) * 0.5) as f32
+        b.Tuning[i].PanR = math.sqrt((1.0 + pan) * 0.5) as f32
+    }
+    prepare_chorus_sine()
+}
+
+func prepare_chorus_sine() {
+    let pi = 3.141592653589793
+    for i in 0..poly_sine.len {
+        poly_sine[i] = math.SinRadiansF64(2.0 * pi * (i as f64) / 1024.0) as f32
+    }
+}
+
+func prepare_poly(b: &mut poly_bank, kind: u32, sr: u32) {
+    let rate = sr as f64
+    let patch = poly_defaults(kind)
+    b.Rate = sr
+    b.Velocity = patch.Velocity
+    let tau = 6.283185307179586
+    let span = math.Log2F64(math.min(18000.0, rate * 0.2) / 20.0)
+    let norm = 1.0 / (patch.Saw + patch.Pulse + 0.5 * patch.Sub)
+    b.Initial = voicesdsp.PolyState.{  }
+    b.Initial.Drive = (1.0 + 4.0 * patch.Drive) as f32
+    b.Initial.Gain = (0.4 * math.Exp10F64(patch.Level / 20.0)) as f32
+    b.Initial.Cutoff = (math.Log2F64(patch.Cutoff / 20.0) * 256.0 / span) as f32
+    b.Initial.Feedback = (3.8 * patch.Resonance) as f32
+    b.Initial.Resonance = patch.Resonance as f32
+    b.Params = voicesdsp.PolyParams.{  }
+    b.Params.Attack = (1.0 / (patch.Attack * rate)) as f32
+    b.Params.Decay = math.ExpF64(-4.605170186 / (patch.Decay * rate)) as f32
+    b.Params.Release = math.ExpF64(-4.605170186 / (patch.Release * rate)) as f32
+    b.Params.Sustain = patch.Sustain
+    b.Params.Saw = (patch.Saw * norm) as f32
+    b.Params.Pulse = (patch.Pulse * norm) as f32
+    b.Params.Width = 0.45
+    b.Params.Pwm = patch.Pwm
+    b.Params.PwmRate = (0.41 / rate) as f32
+    b.Params.Sub = (0.5 * patch.Sub * norm) as f32
+    b.Params.Sync = patch.Sync
+    b.Params.EnvIndex = (patch.Env * 256.0 / span) as f32
+    b.Params.Chorus = patch.Chorus
+    b.Params.ChorusBase = (rate * 0.013) as f32
+    b.Params.ChorusDepth = (rate * 0.0034) as f32
+    b.Params.ChorusInput = (1.0 - math.ExpF64(-tau * 8000.0 / rate)) as f32
+    b.Params.ChorusOutput = (1.0 - math.ExpF64(-tau * 6500.0 / rate)) as f32
+    b.Params.DcAlpha = math.ExpF64(-tau * 12.0 / rate) as f32
+    b.Params.Trim = trim(patch.TrimDB)
+    b.Params.DriveTarget = b.Initial.Drive
+    b.Params.GainTarget = b.Initial.Gain
+    b.Params.CutoffInitial = b.Initial.Cutoff
+    b.Params.CutoffTarget = b.Initial.Cutoff
+    b.Params.FeedbackTarget = b.Initial.Feedback
+    b.Params.ResonanceTarget = b.Initial.Resonance
+    b.Params.StateVariable = patch.StateVariable
+    b.Params.Flush = true
+    for i in 0..3 {
+        b.Initial.Phases[i] = (i as f32) / 3.0f32
+        b.Params.Rates[i] = ((0.31 + (i as f64) * 0.137) / rate) as f32
+    }
+    poly_tables(b, &patch, rate, span)
+}
+
+func reset_poly(kind: u32, rate: u32) {
+    let b = &mut poly_banks[poly_index(kind)]
+    if b.Rate != rate {
+        prepare_poly(b, kind, rate)
+    }
+    poly = b.Initial
+    for i in 0..poly_voices.len {
+        poly_voices[i] = voicesdsp.PolyVoice.{  }
+    }
+    for i in 0..poly_delay.len {
+        poly_delay[i] = 0.0
+    }
+}

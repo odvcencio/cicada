@@ -1,0 +1,119 @@
+pkg patchtest
+
+import (
+    cicada.schedule
+    cicada.voices
+    kudac
+)
+
+func compile(src: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, 48000)
+}
+
+func continuation() -> u64 {
+    var left: [2049]f32
+    var right: [2049]f32
+    voices.NoteOff(53)
+    voices.NoteOn(84, 96)
+    voices.Block(left[..], right[..])
+    var h = 14695981039346656037u64
+    for i in 0..left.len {
+        h = (h ^ (math.f32_bits(left[i]) as u64)) * 1099511628211u64
+        h = (h ^ (math.f32_bits(right[i]) as u64)) * 1099511628211u64
+    }
+    return h
+}
+
+// Compare stopped track declarations with independently prepared patches.
+// Identical voice families must keep their own settings across page swaps.
+func registrations_match() -> bool {
+    if !compile(
+        b"track a tine_ep { release = 520ms hammer_felt = 0.72 pickup_distance = 0.86 tremolo = 0.13 tremolo_rate = 0.83Hz auto_pan = 0.18 } track b tine_ep { oversample = 4 velocity_response = 1 sustain = on gain = 75% } track c reed_ep { decay = 2.8s drive = 0.08 release = 420ms } track d string_machine { octave16 = 0.06 octave8 = 0.83 octave4 = 0.17 attack = 140ms release = 950ms cutoff = 3100Hz velocity = 0.72 ensemble = 0.46 ensemble_rate = 0.53 } track e string_machine { output = -15dB sustain = on } scene s { a = off b = off c = off d = off e = off } song { s }",
+    ) {
+        return false
+    }
+    var expected: [5]u64
+    for i in 0..5 {
+        var p = voices.KeyDefaults(schedule.Kind(i))
+        if i == 0 {
+            p.Electric.Release = 0.52
+            p.Electric.Felt = 0.72
+            p.Electric.Distance = 0.86
+            p.Electric.Tremolo = 0.13
+            p.Electric.TremoloRate = 0.83
+            p.Electric.Pan = 0.18
+        } else if i == 1 {
+            p.Electric.Oversample = 4
+            p.Electric.Measured = true
+            p.Electric.Pedal = true
+            p.Electric.Gain = 0.75
+        } else if i == 2 {
+            p.Electric.Decay = 2.8
+            p.Electric.Drive = 0.08
+            p.Electric.Release = 0.42
+        } else if i == 3 {
+            p.Strings.Octave16 = 0.06
+            p.Strings.Octave8 = 0.83
+            p.Strings.Octave4 = 0.17
+            p.Strings.Attack = 0.14
+            p.Strings.Release = 0.95
+            p.Strings.Cutoff = 3100.0
+            p.Strings.Velocity = 0.72
+            p.Strings.Ensemble = 0.46
+            p.Strings.EnsembleRate = 0.53
+        } else {
+            p.Strings.LevelDB = -15.0
+            p.Strings.Pedal = true
+        }
+        if !voices.ResetPatch(48000, 0, &p) {
+            return false
+        }
+        voices.NoteOn(53, 71)
+        continuation()
+        expected[i] = continuation()
+        if !schedule.BeginKeys(i, 48000) {
+            return false
+        }
+        voices.NoteOn(53, 71)
+        continuation()
+        voices.Save(i)
+    }
+    for i in 0..5 {
+        voices.Load(i)
+        if continuation() != expected[i] {
+            return false
+        }
+    }
+    return expected[0] != expected[1] && expected[3] != expected[4]
+}
+
+func main() -> i32 {
+    if !registrations_match() {
+        return 1
+    }
+    if compile(b"track a tine_ep { oversample = 3 } scene s { a = off } song { s }") {
+        return 2
+    }
+    if compile(b"track a tine_ep { hammer_felt = 1.01 } scene s { a = off } song { s }") {
+        return 3
+    }
+    if compile(
+        b"track a reed_ep { pickup_distance = 1 pickup_distance = 1 } scene s { a = off } song { s }",
+    ) {
+        return 4
+    }
+    if compile(b"track a reed_ep { tremolo_rate = 10ms } scene s { a = off } song { s }") {
+        return 5
+    }
+    if compile(
+        b"track a string_machine { octave4 = 0 octave8 = 0 octave16 = 0 } scene s { a = off } song { s }",
+    ) {
+        return 6
+    }
+    if compile(b"track a string_machine { cutoff = 500 } scene s { a = off } song { s }") {
+        return 7
+    }
+    return 0
+}

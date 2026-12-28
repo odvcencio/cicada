@@ -1,0 +1,219 @@
+pkg cliptest
+
+import (
+    cicada.audio
+    cicada.clip
+    shimu.audio.wav
+)
+
+// Read the rendered bytes independently of the input decoder.
+func code(src: []u8, i: usize) -> i16 {
+    let at = 44 + i * 2
+    return ((src[at] as u16) | ((src[at + 1] as u16) << 8)) as i16
+}
+
+// Fades follow playback order. At frame 2 each ramp is 2/3.
+func mono() -> i32 {
+    var src: [56]u8
+    if !wav.Header(src[..], 1, 48000) {
+        return 1
+    }
+    let samples: [6]i16 = [42, -32768, 16384, -8192, 32767, -42]
+    for i in 0..6 {
+        if !wav.Sample(src[44..], i, samples[i]) {
+            return 2
+        }
+    }
+    let wave = audio.Parse(src[..])
+    var edit = clip.Edit.{ Start: 1, End: 5, FadeIn: 3, FadeOut: 3, Reverse: true, Gain: 150 }
+    if !clip.Valid(&wave, &edit) {
+        return 3
+    }
+    var dst: [64]u8
+    for i in 0..dst.len {
+        dst[i] = 111
+    }
+    var meter: clip.Meter
+    let count = clip.RenderMeasured(src[..], &wave, &edit, dst[..], &mut meter)
+    if count != 60 || meter.Peak != 0.5 {
+        return 4
+    }
+    for i in 60..64 {
+        if dst[i] != 111 {
+            return 5
+        }
+    }
+    let output = audio.Parse(dst[..60])
+    if output.Frames != 4 || output.Channels != 2 || output.Rate != 48000 || output.Bits != 16 {
+        return 6
+    }
+    let levels: [4]f32 = [0.0, -0.125, 0.5, -0.5]
+    let expected: [4]i16 = [0, -4096, 16384, -16384]
+    for i in 0..4 {
+        for channel in 0..2 {
+            if clip.Sample(src[..], &wave, &edit, i, channel) != levels[i] {
+                return 7
+            }
+            if code(dst[..], 2 * i + channel) != expected[i] {
+                return 8
+            }
+        }
+    }
+    if clip.Sample(src[..], &wave, &edit, 4, 0) != 0.0 || clip.Sample(src[..], &wave, &edit, 1, 2) != 0.0 {
+        return 9
+    }
+    edit.FadeIn = 0
+    edit.FadeOut = 0
+    edit.Gain = 200
+    if clip.RenderMeasured(src[..], &wave, &edit, dst[..60], &mut meter) != 60 || meter.Peak != 2.0 {
+        return 10
+    }
+    if code(dst[..], 0) != 32767 || code(dst[..], 6) != -32768 {
+        return 11
+    }
+    edit.Gain = 0
+    if clip.RenderMeasured(src[..], &wave, &edit, dst[..], &mut meter) != 60 || meter.Peak != 0.0 {
+        return 12
+    }
+    for i in 44..60 {
+        if dst[i] != 0 {
+            return 13
+        }
+    }
+    return 0
+}
+
+func stereo() -> i32 {
+    var src: [52]u8
+    if !wav.Header(src[..], 2, 44100) {
+        return 20
+    }
+    if !wav.Sample(src[44..], 2, -32768) || !wav.Sample(src[44..], 3, 8192) {
+        return 21
+    }
+    let wave = audio.Parse(src[..])
+    var edit = clip.Edit.{ Start: 1, End: 2, FadeIn: 0, FadeOut: 1, Reverse: false, Gain: 100 }
+    var dst: [48]u8
+    if clip.Render(src[..], &wave, &edit, dst[..]) != 48 {
+        return 22
+    }
+    if code(dst[..], 0) != -32767 || code(dst[..], 1) != 8192 {
+        return 23
+    }
+    if dst[24] != 68 || dst[25] != 172 || dst[40] != 4 || dst[4] != 40 {
+        return 24
+    }
+    edit.FadeIn = 1
+    if clip.Render(src[..], &wave, &edit, dst[..]) != 48 || code(dst[..], 0) != 0 || code(dst[..], 1) != 0 {
+        return 25
+    }
+    return 0
+}
+
+// At 133% gain with a 2/3 envelope, applying both in one multiply
+// produces PCM code 17235. The voice rounds first in Cicada.
+func voice_rounding() -> i32 {
+    var src: [52]u8
+    if !wav.Header(src[..], 1, 48000) || !wav.Sample(src[44..], 2, 19438) {
+        return 26
+    }
+    let wave = audio.Parse(src[..])
+    let edit = clip.Edit.{ Start: 0, End: 4, FadeIn: 3, FadeOut: 0, Reverse: false, Gain: 133 }
+    var dst: [60]u8
+    if clip.Render(src[..], &wave, &edit, dst[..]) != 60 || code(dst[..], 4) != 17234 {
+        return 27
+    }
+    if math.f32_bits(clip.Sample(src[..], &wave, &edit, 2, 0)) != 0x3f06a60d {
+        return 28
+    }
+    return 0
+}
+
+func rejected() -> i32 {
+    var src: [52]u8
+    if !wav.Header(src[..], 1, 48000) {
+        return 30
+    }
+    let wave = audio.Parse(src[..])
+    var edit = clip.Edit.{ Start: 0, End: 4, FadeIn: 0, FadeOut: 0, Reverse: false, Gain: 100 }
+    var dst: [60]u8
+    for i in 0..dst.len {
+        dst[i] = 99
+    }
+    var meter = clip.Meter.{ Peak: 3.5 }
+    for size in 0..60 {
+        if clip.RenderMeasured(src[..], &wave, &edit, dst[..size], &mut meter) != 0 {
+            return 31
+        }
+    }
+    if clip.RenderMeasured(src[..51], &wave, &edit, dst[..], &mut meter) != 0 {
+        return 32
+    }
+    edit.Start = 4
+    if clip.Valid(&wave, &edit) {
+        return 33
+    }
+    edit.Start = 5
+    if clip.Valid(&wave, &edit) {
+        return 34
+    }
+    edit.Start = 0
+    edit.End = 5
+    if clip.Valid(&wave, &edit) {
+        return 35
+    }
+    edit.End = 4
+    edit.FadeIn = 5
+    if clip.Valid(&wave, &edit) {
+        return 36
+    }
+    edit.FadeIn = 4
+    edit.FadeOut = 5
+    if clip.Valid(&wave, &edit) {
+        return 37
+    }
+    edit.FadeOut = 4
+    if !clip.Valid(&wave, &edit) {
+        return 38
+    }
+    edit.Gain = 201
+    if clip.Valid(&wave, &edit) || clip.RenderMeasured(src[..], &wave, &edit, dst[..], &mut meter) != 0 {
+        return 39
+    }
+    if meter.Peak != 3.5 {
+        return 40
+    }
+    for i in 0..dst.len {
+        if dst[i] != 99 {
+            return 41
+        }
+    }
+    var large = wave
+    large.Frames = 1073741815
+    edit.Gain = 100
+    edit.End = large.Frames
+    if clip.Valid(&large, &edit) {
+        return 42
+    }
+    edit.End = edit.End - 1
+    if !clip.Valid(&large, &edit) || clip.Render(src[..], &large, &edit, dst[..]) != 0 {
+        return 43
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let a = mono()
+    if a != 0 {
+        return a
+    }
+    let b = stereo()
+    if b != 0 {
+        return b
+    }
+    let c = voice_rounding()
+    if c != 0 {
+        return c
+    }
+    return rejected()
+}

@@ -1,0 +1,446 @@
+// Four independent contacts excite damped modes. Neighboring ringing
+// modes can run together, but always accumulate in strike and mode order.
+pkg cicada.voices
+
+import (
+    kudadsp
+    lib.math
+)
+
+struct surface {
+    Ratio: [10]f64,
+    Weight: [10]f64,
+    T60: [10]f64,
+    Soft: f64,
+    Hard: f64,
+    Noise: f64,
+    Count: usize,
+}
+
+struct mode {
+    Wave: [4]f64,
+    Hz: f64,
+    Radius: f64,
+    Gain: f64,
+    DC: f64,
+    DS: f64,
+    Active: bool,
+}
+
+struct contact {
+    Modes: [10]mode,
+    Count: usize,
+    Age: usize,
+    Excitation: usize,
+    Glide: usize,
+    GrainNext: usize,
+    GrainLength: usize,
+    GrainAge: usize,
+    GrainSpacing: usize,
+    Noise: u32,
+    PulseX: f64,
+    PulseY: f64,
+    PulseC: f64,
+    PulseS: f64,
+    Force: f64,
+    Note: u8,
+    KeyUp: bool,
+    Active: bool,
+}
+
+struct modal_track {
+    Strikes: [4]contact,
+    Recipe: surface,
+    Rate: f64,
+    Damper: f64,
+    Sequence: u32,
+    Latest: usize,
+    Tail: f64,
+    Remaining: usize,
+    Pedal: bool,
+}
+
+var modal: modal_track
+
+var modal_saved: [16]modal_track
+
+func is_modal(kind: u32) -> bool {
+    return kind >= 25 && kind <= 33
+}
+
+func profile(ratios: []f64, weights: []f64, seconds: []f64, soft: f64, hard: f64, noise: f64) {
+    let r = &mut modal.Recipe
+    r.Soft = soft
+    r.Hard = hard
+    r.Noise = noise
+    r.Count = ratios.len
+    for i in 0..ratios.len {
+        r.Ratio[i] = ratios[i]
+        r.Weight[i] = weights[i]
+        r.T60[i] = seconds[i]
+    }
+}
+
+func reset_modal(kind: u32, rate: u32) {
+    let sr = rate as f64
+    modal = modal_track.{ Rate: sr, Damper: math.ExpF64(-math.LogF64(1000.0) / (0.07 * sr)) }
+    if kind == 25 {
+        // Steelpan
+        let ratios: [9]f64 = [1.0, 1.008, 2.0, 3.0, 4.09, 5.41, 6.8, 8.3, 9.6]
+        let weights: [9]f64 = [1.0, 0.08, 0.62, 0.36, 0.16, 0.11, 0.075, 0.05, 0.035]
+        let seconds: [9]f64 = [2.4, 2.8, 1.8, 1.25, 0.72, 0.46, 0.3, 0.2, 0.15]
+        profile(ratios[..], weights[..], seconds[..], 0.00045, 0.0001, 0.04)
+    } else if kind == 26 {
+        // Marimba
+        let ratios: [6]f64 = [1.0, 4.0, 9.9, 17.1, 24.5, 33.2]
+        let weights: [6]f64 = [1.0, 0.64, 0.3, 0.16, 0.08, 0.04]
+        let seconds: [6]f64 = [1.7, 0.7, 0.32, 0.17, 0.105, 0.075]
+        profile(ratios[..], weights[..], seconds[..], 0.00085, 0.00024, 0.025)
+    } else if kind == 27 {
+        // Vibraphone
+        let ratios: [6]f64 = [1.0, 4.0, 9.9, 17.2, 25.4, 35.1]
+        let weights: [6]f64 = [1.0, 0.62, 0.24, 0.12, 0.06, 0.03]
+        let seconds: [6]f64 = [4.2, 2.6, 1.3, 0.65, 0.32, 0.2]
+        profile(ratios[..], weights[..], seconds[..], 0.00065, 0.00018, 0.02)
+    } else if kind == 28 {
+        // Conga
+        let ratios: [8]f64 = [1.0, 1.593, 2.135, 2.296, 2.917, 3.155, 3.6, 4.21]
+        let weights: [8]f64 = [1.0, 0.76, 0.52, 0.31, 0.23, 0.19, 0.14, 0.1]
+        let seconds: [8]f64 = [0.62, 0.4, 0.29, 0.22, 0.18, 0.13, 0.1, 0.075]
+        profile(ratios[..], weights[..], seconds[..], 0.0016, 0.00032, 0.35)
+    } else if kind == 29 {
+        // Shaker
+        let ratios: [6]f64 = [8.0, 12.0, 18.0, 23.0, 31.0, 40.0]
+        let weights: [6]f64 = [0.4, 0.66, 1.0, 0.9, 0.7, 0.42]
+        let seconds: [6]f64 = [0.08, 0.065, 0.045, 0.035, 0.025, 0.02]
+        profile(ratios[..], weights[..], seconds[..], 0.00024, 0.0001, 1.0)
+    } else if kind == 30 {
+        // Wood
+        let ratios: [6]f64 = [1.0, 2.76, 5.4, 8.9, 13.1, 18.2]
+        let weights: [6]f64 = [1.0, 0.64, 0.35, 0.2, 0.11, 0.06]
+        let seconds: [6]f64 = [0.28, 0.18, 0.12, 0.085, 0.055, 0.035]
+        profile(ratios[..], weights[..], seconds[..], 0.0005, 0.00012, 0.15)
+    } else if kind == 31 {
+        // Zinc
+        let ratios: [10]f64 = [1.0, 1.47, 2.31, 3.07, 4.48, 6.09, 8.4, 11.3, 15.2, 19.7]
+        let weights: [10]f64 = [1.0, 0.81, 0.7, 0.51, 0.4, 0.3, 0.22, 0.16, 0.1, 0.07]
+        let seconds: [10]f64 = [1.8, 1.5, 1.25, 1.0, 0.8, 0.65, 0.48, 0.32, 0.22, 0.15]
+        profile(ratios[..], weights[..], seconds[..], 0.00027, 8.5e-05, 0.2)
+    } else if kind == 32 {
+        // Felt
+        let ratios: [5]f64 = [1.0, 2.2, 4.6, 7.9, 12.3]
+        let weights: [5]f64 = [1.0, 0.43, 0.2, 0.09, 0.04]
+        let seconds: [5]f64 = [0.075, 0.05, 0.032, 0.02, 0.013]
+        profile(ratios[..], weights[..], seconds[..], 0.0017, 0.0007, 0.3)
+    } else if kind == 33 {
+        // Marble
+        let ratios: [8]f64 = [1.0, 2.33, 3.76, 5.9, 8.1, 11.6, 15.3, 21.4]
+        let weights: [8]f64 = [1.0, 0.81, 0.65, 0.44, 0.3, 0.2, 0.12, 0.08]
+        let seconds: [8]f64 = [0.3, 0.23, 0.16, 0.11, 0.08, 0.055, 0.04, 0.025]
+        profile(ratios[..], weights[..], seconds[..], 0.00023, 8.5e-05, 0.18)
+    }
+}
+
+func modal_pitch(note: u8) -> f64 {
+    if instrument == 29 {
+        return 330.0 * math.Exp2F64(((note as f64) - 60.0) / 48.0)
+    }
+    return frequency(note as f64)
+}
+
+func quietest() -> usize {
+    var best = 0usize
+    var energy = 0.0
+    for i in 0..modal.Strikes.len {
+        let s = &modal.Strikes[i]
+        if !s.Active {
+            return i
+        }
+        var sum = 0.0
+        for j in 0..s.Count {
+            let x = s.Modes[j].Wave[0]
+            let y = s.Modes[j].Wave[1]
+            sum += x * x + y * y
+        }
+        if i == 0 || sum < energy {
+            best = i
+            energy = sum
+        }
+    }
+    return best
+}
+
+// All vibraphone bars lift together. Settle just before a sample or
+// retune, so a simultaneous key-up and pedal change may arrive either way.
+func release_bars() {
+    for i in 0..modal.Strikes.len {
+        modal.Strikes[i].KeyUp = true
+    }
+}
+
+func settle(s: &mut contact) {
+    if !s.KeyUp || modal.Pedal {
+        return
+    }
+    s.Excitation = 0
+    s.Glide = 0
+    for i in 0..s.Count {
+        let m = &mut s.Modes[i]
+        m.Wave[2] = m.Wave[2] * modal.Damper / m.Radius
+        m.Wave[3] = m.Wave[3] * modal.Damper / m.Radius
+        m.Radius = modal.Damper
+        m.DC = 0.0
+        m.DS = 0.0
+    }
+    s.KeyUp = false
+}
+
+func retune(s: &mut contact, note: u8) {
+    settle(s)
+    let ratio = modal_pitch(note) / modal_pitch(s.Note)
+    s.Glide = (0.003 * modal.Rate) as usize
+    for i in 0..s.Count {
+        let m = &mut s.Modes[i]
+        m.Hz *= ratio
+        if m.Hz >= 0.45 * modal.Rate {
+            m.Active = false
+            m.Wave[0] = 0.0
+            m.Wave[1] = 0.0
+            continue
+        }
+        let target = math.SinCosF64(6.283185307179586 * m.Hz / modal.Rate)
+        m.DC = (m.Radius * target.cos - m.Wave[2]) / (s.Glide as f64)
+        m.DS = (m.Radius * target.sin - m.Wave[3]) / (s.Glide as f64)
+    }
+    s.Note = note
+    s.KeyUp = false
+}
+
+func excite(s: &mut contact, velocity: u8) {
+    let r = &modal.Recipe
+    let variation = modal.Sequence & 3
+    modal.Sequence += 1
+    s.Noise = 0x6d2b79f5u32 ^ (((s.Note as u32) + 1) * 0x9e3779b9u32) ^ ((variation + 1) * 0x85ebca6bu32)
+    let vel = (velocity as f64) / 127.0
+    let level = 0.9 * vel * math.sqrt(vel)
+    let hardness = vel * vel
+    let width = (r.Soft + (r.Hard - r.Soft) * hardness) * (1.0 + 0.045 * ((variation as f64) - 1.5))
+    let rate = modal.Rate
+    var length = (width * rate + 0.5) as usize
+    if length < 4 {
+        length = 4
+    }
+    s.Excitation = length
+    s.Force = 2.0 / (length as f64)
+    let angle = 6.283185307179586 / (length as f64)
+    let step = math.SinCosF64(angle)
+    let half = math.SinCosF64(angle / 2.0)
+    s.PulseS = step.sin
+    s.PulseC = step.cos
+    s.PulseY = half.sin
+    s.PulseX = half.cos
+    let hz = modal_pitch(s.Note)
+    var weight = 0.0
+    for j in 0..r.Count {
+        if hz * r.Ratio[j] < 0.45 * rate {
+            weight += r.Weight[j]
+        }
+    }
+    for j in 0..r.Count {
+        let f = hz * r.Ratio[j]
+        if f >= 0.45 * rate {
+            continue
+        }
+        let m = &mut s.Modes[s.Count]
+        m.Hz = f
+        m.Active = true
+        m.Radius = math.ExpF64(-math.LogF64(1000.0) / (r.T60[j] * rate))
+        let pair = math.SinCosF64(6.283185307179586 * f / rate)
+        m.Wave[2] = pair.cos * m.Radius
+        m.Wave[3] = pair.sin * m.Radius
+        var brightness = 1.0
+        if j != 0 {
+            brightness = 0.25 + 0.75 * hardness
+        }
+        let at = (j + 1) * ((variation as usize) + 1)
+        let position = 1.0 + 0.055 * math.SinRadiansF64((at as f64) * 1.7)
+        m.Gain = level * r.Weight[j] / weight * brightness * position
+        s.Count += 1
+    }
+    if instrument == 29 {
+        s.Excitation = ((0.045 + 0.035 * vel) * rate) as usize
+        s.GrainSpacing = (0.0027 * rate) as usize
+        if s.GrainSpacing <= length {
+            s.GrainSpacing = length + 1
+        }
+        s.GrainLength = length
+        s.Force *= 1.8
+    }
+    s.Active = s.Count != 0
+}
+
+@assert_fact(allocates == none)
+func ModalOn(note: u8, velocity: u8, slide: bool) {
+    if !is_modal(instrument) || note > 127 || velocity > 127 {
+        return
+    }
+    if velocity == 0 {
+        NoteOff(note)
+        return
+    }
+    if slide && modal.Strikes[modal.Latest].Active {
+        retune(&mut modal.Strikes[modal.Latest], note)
+        return
+    }
+    let i = quietest()
+    let s = &mut modal.Strikes[i]
+    if s.Active {
+        modal.Tail *= (modal.Remaining as f64) / 64.0
+        for j in 0..s.Count {
+            modal.Tail += s.Modes[j].Wave[1]
+        }
+        modal.Remaining = 64
+    }
+    modal.Strikes[i] = contact.{ Note: note }
+    excite(&mut modal.Strikes[i], velocity)
+    modal.Latest = i
+}
+
+func random_contact(s: &mut contact) -> f64 {
+    var x = s.Noise
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    s.Noise = x
+    return ((x as i32) as f64) / 2147483648.0
+}
+
+func drive(s: &mut contact, frame: usize) -> f64 {
+    if instrument == 29 {
+        if frame >= s.GrainNext {
+            s.GrainAge = 0
+            let jitter = (random_contact(s) * 0.3 * (s.GrainSpacing as f64)) as i64
+            s.GrainNext = (((frame + s.GrainSpacing) as i64) + jitter) as usize
+        }
+        if s.GrainAge >= s.GrainLength {
+            return 0.0
+        }
+        let x = ((s.GrainAge as f64) + 0.5) / (s.GrainLength as f64)
+        s.GrainAge += 1
+        return 4.0 * x * (1.0 - x) * random_contact(s) * s.Force
+    }
+    let pulse = 0.5 * (1.0 - s.PulseX)
+    let x = s.PulseC * s.PulseX - s.PulseS * s.PulseY
+    s.PulseY = s.PulseS * s.PulseX + s.PulseC * s.PulseY
+    s.PulseX = x
+    let noise = modal.Recipe.Noise
+    return pulse * s.Force * ((1.0 - noise) + noise * random_contact(s))
+}
+
+// The paired kernel stops just before either mode might retire. Finish
+// both individually to find the precise last sample of a quiet strike.
+func ring_pair(modes: []mut mode, sum: []mut f64) -> usize {
+    let a = &mut modes[0]
+    let b = &mut modes[1]
+    var pair: [8]f64
+    for j in 0..4 {
+        pair[j] = a.Wave[j]
+        pair[j + 4] = b.Wave[j]
+    }
+    let until = kudadsp.RingPair(pair[..], sum)
+    a.Wave[0] = pair[0]
+    a.Wave[1] = pair[1]
+    b.Wave[0] = pair[4]
+    b.Wave[1] = pair[5]
+    return until
+}
+
+func ring(s: &mut contact, sum: []mut f64) {
+    settle(s)
+    var impulse: [128]f64
+    var width = 0usize
+    if s.Age < s.Excitation {
+        width = s.Excitation - s.Age
+        if width > sum.len {
+            width = sum.len
+        }
+    }
+    for i in 0..width {
+        impulse[i] = drive(s, s.Age + i)
+    }
+    var advanced = width
+    if advanced == 0 {
+        advanced = 1
+    }
+    var alive = false
+    var j = 0usize
+    while j < s.Count {
+        let first = j
+        j += 1
+        if !s.Modes[first].Active {
+            continue
+        }
+        var at = 0usize
+        if width == 0 && s.Glide == 0 && j < s.Count && s.Modes[j].Active {
+            at = ring_pair(s.Modes[first..j + 1], sum)
+            j += 1
+            if at == sum.len {
+                alive = true
+                continue
+            }
+        }
+        for k in first..j {
+            let m = &mut s.Modes[k]
+            let stop = kudadsp.Resonator(m.Wave[..], impulse[at..sum.len], sum[at..], m.Gain, m.DC, m.DS, s.Glide, width)
+            m.Active = stop == 0
+            alive = alive || m.Active
+            if advanced < at + stop {
+                advanced = at + stop
+            }
+        }
+    }
+    if alive {
+        advanced = sum.len
+    }
+    s.Age += advanced
+    if s.Glide <= advanced {
+        s.Glide = 0
+    } else {
+        s.Glide -= advanced
+    }
+    s.Active = alive || s.Age < s.Excitation
+}
+
+func modal_span(dst: []mut f32) {
+    var sum: [128]f64
+    for i in 0..modal.Strikes.len {
+        if modal.Strikes[i].Active {
+            ring(&mut modal.Strikes[i], sum[..dst.len])
+        }
+    }
+    for i in 0..dst.len {
+        if modal.Remaining != 0 {
+            sum[i] += modal.Tail * (modal.Remaining as f64) / 64.0
+            modal.Remaining -= 1
+            if modal.Remaining == 0 {
+                modal.Tail = 0.0
+            }
+        }
+        dst[i] = sum[i] as f32
+    }
+}
+
+func render_modal(left: []mut f32, right: []mut f32) {
+    var at = 0usize
+    while at < left.len {
+        var end = at + 128
+        if end > left.len {
+            end = left.len
+        }
+        modal_span(left[at..end])
+        at = end
+    }
+    for i in 0..left.len {
+        right[i] = left[i]
+    }
+}

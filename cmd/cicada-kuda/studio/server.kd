@@ -1,0 +1,388 @@
+pkg cicada.studio
+
+import (
+    cicada.audio
+    cicada.clip
+    shimu.net.http
+    std.text
+    x.web
+)
+
+// One response per connection. A disconnected player abandons that
+// response without stopping the listener.
+func Send(fd: i32, data: []u8) -> bool uses /net:rw {
+    var pos: usize = 0
+    while pos < data.len {
+        let sent = net.write_timeout(fd, data[pos..data.len], 2000)
+        if sent.err != 0 || sent.val == 0 {
+            return false
+        }
+        pos = pos + sent.val
+    }
+    return true
+}
+
+func responseHead(mut dst: []mut u8, code: usize) -> usize {
+    let n = web.Status(dst, code)
+    let pos = web.Security(dst, n)
+    return text.Put(dst, pos, b"Cache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\n")
+}
+
+// Pages and styles share the same origin policy as the audio routes.
+// Use Shimu's chunk writer only after sending these local headers.
+func SendChunkedHead(fd: i32, mime: []u8) -> bool uses /net:rw {
+    var head: [768]u8
+    let n = responseHead(head[..], 200)
+    let end = web.Body(head[..], n, mime, 0, true, false)
+    return end <= 768 && Send(fd, head[0..end])
+}
+
+func problem(fd: i32, code: usize, details: []u8) -> bool uses /net:rw {
+    var head: [768]u8
+    var pos = responseHead(head[..], code)
+    if code == 405 {
+        pos = text.Put(head[..], pos, b"Allow: GET\r\n")
+    }
+    let end = web.Body(head[..], pos, b"text/plain; charset=utf-8", details.len, false, false)
+    return end <= 768 && Send(fd, head[0..end]) && Send(fd, details)
+}
+
+// The request parser already requires a single Host. Match this exact
+// listener too, including when a browser omits Origin for a media GET.
+func headerError(req: []u8, at: usize, origin: []u8) -> usize {
+    var pos = at
+    var seenOrigin = false
+    var seenRange = false
+    while pos < req.len {
+        let h = web.Next(req, pos)
+        if h.next == 0 {
+            break
+        }
+        let key = req[h.name..h.end]
+        let val = req[h.value..h.stop]
+        if text.EqIgnoreCaseASCII(key, b"Host") {
+            if !text.Equal(val, origin[7..origin.len]) {
+                return 403
+            }
+        } else if text.EqIgnoreCaseASCII(key, b"Origin") {
+            if seenOrigin || !text.Equal(val, origin) {
+                return 403
+            }
+            seenOrigin = true
+        } else if text.EqIgnoreCaseASCII(key, b"Sec-Fetch-Site") {
+            if !text.Equal(val, b"same-origin") && !text.Equal(val, b"none") {
+                return 403
+            }
+        } else if text.EqIgnoreCaseASCII(key, b"Referer") {
+            if val.len <= origin.len || val[origin.len] != 47 || !text.Equal(val[0..origin.len], origin) {
+                return 403
+            }
+        } else if text.EqIgnoreCaseASCII(key, b"Range") {
+            if seenRange || val.len == 0 {
+                return 400
+            }
+            seenRange = true
+        }
+        pos = h.next
+    }
+    return 0
+}
+
+func fieldBit(key: []u8) -> u32 {
+    if text.Equal(key, b"start") {
+        return 1
+    }
+    if text.Equal(key, b"end") {
+        return 2
+    }
+    if text.Equal(key, b"in") {
+        return 4
+    }
+    if text.Equal(key, b"out") {
+        return 8
+    }
+    if text.Equal(key, b"gain") {
+        return 16
+    }
+    if text.Equal(key, b"reverse") {
+        return 32
+    }
+    return 0
+}
+
+// Parse a submitted HTML form into a fresh copy of the initial settings.
+// An unchecked checkbox is absent. A URL without a form keeps the original.
+func readEdit(query: []u8, frames: usize, edit: &mut clip.Edit) -> bool {
+    if query.len == 0 {
+        return true
+    }
+    edit.Reverse = false
+    var key: [8]u8
+    var digits: [20]u8
+    var seen: u32 = 0
+    var pos: usize = 0
+    while pos < query.len {
+        let end = web.Find(query, pos, 38)
+        let eq = pos + web.Find(query[pos..end], 0, 61)
+        if eq == end || end + 1 == query.len {
+            return false
+        }
+        let k = text.FormDecode(query[pos..eq], key[..])
+        let n = text.FormDecode(query[eq + 1..end], digits[..])
+        if k > 8 || n > 20 {
+            return false
+        }
+        let bit = fieldBit(key[0..k])
+        if bit == 0 || (seen & bit) != 0 {
+            return false
+        }
+        seen = seen | bit
+        let num = text.ParseU64(digits[0..n])
+        if !num.ok || num.consumed != n {
+            return false
+        }
+        if bit == 32 {
+            if num.val != 1 || n != 1 {
+                return false
+            }
+            edit.Reverse = true
+        } else if bit == 16 {
+            if num.val > 200 {
+                return false
+            }
+            edit.Gain = num.val as u32
+        } else {
+            if num.val > frames as u64 {
+                return false
+            }
+            let value = num.val as usize
+            if bit == 1 {
+                edit.Start = value
+            }
+            if bit == 2 {
+                edit.End = value
+            }
+            if bit == 4 {
+                edit.FadeIn = value
+            }
+            if bit == 8 {
+                edit.FadeOut = value
+            }
+        }
+        pos = end + 1
+    }
+    return true
+}
+
+// HTTP names an inclusive last byte. Keep an exclusive end for slicing,
+// with an empty span reserved for an unsatisfiable range.
+struct ByteSpan {
+    first: usize,
+    end: usize,
+}
+
+func ByteRange(value: []u8, size: usize) -> ByteSpan {
+    let span = http.ByteRange(value, size)
+    return ByteSpan.{ first: span.first, end: span.end }
+}
+
+func waveReply(fd: i32, wav: []u8, download: bool, range: []u8, score: bool) -> bool uses /net:rw {
+    var head: [768]u8
+    var span = ByteSpan.{ first: 0, end: wav.len }
+    var status: usize = 200
+    if !download && range.len != 0 {
+        span = ByteRange(range, wav.len)
+        status = 206
+        if span.end == 0 {
+            status = 416
+        }
+    }
+    var pos = responseHead(head[..], status)
+    if download && score {
+        pos = text.Put(head[..], pos, b"Content-Disposition: attachment; filename=\"cicada-score.wav\"\r\n")
+    } else if download {
+        pos = text.Put(head[..], pos, b"Content-Disposition: attachment; filename=\"cicada-clip.wav\"\r\n")
+    } else {
+        pos = text.Put(head[..], pos, b"Content-Disposition: inline\r\nAccept-Ranges: bytes\r\n")
+    }
+    if status != 200 {
+        pos = text.Put(head[..], pos, b"Content-Range: bytes ")
+        if status == 416 {
+            pos = text.Byte(head[..], pos, 42)
+        } else {
+            pos = web.Format(head[..], pos, span.first, 10)
+            pos = text.Byte(head[..], pos, 45)
+            pos = web.Format(head[..], pos, span.end - 1, 10)
+        }
+        pos = text.Byte(head[..], pos, 47)
+        pos = web.Format(head[..], pos, wav.len, 10)
+        pos = text.Put(head[..], pos, b"\r\n")
+    }
+    let end = web.Body(head[..], pos, b"audio/wav", span.end - span.first, false, false)
+    if end > 768 || !Send(fd, head[0..end]) {
+        return false
+    }
+    return Send(fd, wav[span.first..span.end])
+}
+
+// Route evaluates an HTTP request without reading the source, rendering,
+// or sending bytes. A valid audio request with Download false is a preview.
+struct Route {
+    Status: usize,
+    Page: bool,
+    Sheet: bool,
+    InvalidEdit: bool,
+    Download: bool,
+    Edit: clip.Edit,
+}
+
+func requestStatus(req: []u8, msg: &web.Message, origin: []u8) -> usize {
+    if msg.state != 1 || msg.status != 0 || msg.used > req.len || origin.len < 8 {
+        return 400
+    }
+    let code = headerError(req, msg.headers, origin)
+    if code != 0 {
+        return code
+    }
+    if msg.method != 1 {
+        return 405
+    }
+    if msg.chunked || msg.length != 0 {
+        return 400
+    }
+    return 200
+}
+
+func ParseRoute(req: []u8, msg: &web.Message, origin: []u8, wave: &audio.Wave, initial: &clip.Edit) -> Route {
+    let code = requestStatus(req, msg, origin)
+    if code != 200 {
+        return Route.{ Status: code }
+    }
+    let target = req[msg.path..msg.end]
+    let mark = web.Find(target, 0, 63)
+    let path = target[0..mark]
+    if text.Equal(path, b"/studio.css") {
+        return Route.{ Status: 200, Sheet: true }
+    }
+    let page = text.Equal(path, b"/")
+    let download = text.Equal(path, b"/export.wav")
+    if !page && !download && !text.Equal(path, b"/preview.wav") {
+        return Route.{ Status: 404 }
+    }
+    var edit = *initial
+    if mark < target.len && !readEdit(target[mark + 1..target.len], wave.Frames, &mut edit) {
+        return Route.{ Status: 400, InvalidEdit: true }
+    }
+    if !clip.Valid(wave, &edit) {
+        return Route.{ Status: 400, InvalidEdit: true }
+    }
+    return Route.{ Status: 200, Page: page, Download: download, Edit: edit }
+}
+
+func respond(
+    fd: i32,
+    req: []u8,
+    msg: &web.Message,
+    origin: []u8,
+    src: []u8,
+    wave: &audio.Wave,
+    initial: &clip.Edit,
+    mut dst: []mut u8,
+    name: str,
+) -> bool uses /net:rw {
+    let route = ParseRoute(req, msg, origin, wave, initial)
+    if route.Status != 200 {
+        if route.InvalidEdit {
+            return problem(
+                fd,
+                400,
+                b"Start must precede end. Fades must fit the selection. Gain must be 0 to 200%. Use the Back button to adjust.\n",
+            )
+        }
+        return problem(fd, route.Status, b"")
+    }
+    if route.Sheet {
+        return Styles(fd)
+    }
+    if route.Page {
+        return Page(fd, src, wave, &route.Edit, name)
+    }
+    let size = clip.Render(src, wave, &route.Edit, dst)
+    if size == 0 || size > dst.len {
+        return problem(fd, 500, b"")
+    }
+    let requested = web.Header(req, msg.headers, b"Range")
+    return waveReply(fd, dst[0..size], route.Download, requested, false)
+}
+
+// The request and render buffers are reused after each connection closes.
+func Serve(
+    src: []u8,
+    wave: &audio.Wave,
+    initial: &clip.Edit,
+    mut dst: []mut u8,
+    name: str,
+    port: u16,
+) -> i32 uses /net:rw, /io/stderr:wo {
+    if !audio.Valid(src, wave) || !clip.Valid(wave, initial) {
+        return 22
+    }
+    let file = StudioFile.{ Wave: *wave, Initial: *initial }
+    return serveFile(src, &file, dst, name, port)
+}
+
+// A nonzero tree root selects the read-only score routes.
+struct StudioFile {
+    Wave: audio.Wave,
+    Initial: clip.Edit,
+    Root: u32,
+    Blob: []u8,
+    Count: usize,
+    Preview: []u8,
+    Reason: str,
+}
+
+func serveFile(src: []u8, file: &StudioFile, dst: []mut u8, name: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo {
+    if port < 1024 {
+        return 22
+    }
+    var address: [32]u8
+    let prefix = text.Put(address[..], 0, b"http://127.0.0.1:")
+    let end = web.Format(address[..], prefix, port as usize, 10)
+    if end > 32 {
+        return 22
+    }
+    let listener = net.listen(address[7..end].as_str())
+    if listener.err != 0 {
+        if listener.err == 95 {
+            eprintln("cicada: this Kuda runtime does not support Studio sockets")
+        } else {
+            eprintln("cicada: cannot listen on 127.0.0.1:{} (error {})", port, listener.err)
+        }
+        return listener.err
+    }
+    defer net.close(listener.val)
+    eprintln("Cicada Studio  http://127.0.0.1:{}/", port)
+    var req: [16384]u8
+    while true {
+        let client = net.accept(listener.val)
+        if client.err != 0 {
+            return client.err
+        }
+        let fd = client.val
+        let msg = http.ReadReq(fd, req[..], 1000)
+        if msg.state == 1 && msg.used <= 16384 {
+            let request = req[0..msg.used]
+            let origin = address[0..end]
+            if file.Root != 0 {
+                score_response(fd, request, &msg, origin, src, file, name)
+            } else {
+                respond(fd, request, &msg, origin, src, &file.Wave, &file.Initial, dst, name)
+            }
+        } else {
+            problem(fd, 400, b"")
+        }
+        net.close(fd)
+    }
+    return 0
+}

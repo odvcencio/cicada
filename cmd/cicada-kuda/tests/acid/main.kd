@@ -1,0 +1,72 @@
+pkg acidtest
+
+import cicada.acid
+
+// FNV-1a of raw little-endian float32 from the scalar acid voice. Exercise
+// both attack and release, restoring a saved oscillator mid-phrase.
+func render(rate: u32, accent: bool) -> u64 {
+    let p = acid.Defaults()
+    if !acid.Reset(rate, &p) {
+        return 0
+    }
+    acid.NoteOn(48, accent, false)
+    var l: [512]f32
+    var r: [512]f32
+    var h = 14695981039346656037u64
+    for block in 0..32 {
+        if block == 11 {
+            acid.Save(1)
+            if !acid.Reset(rate, &p) {
+                return 0
+            }
+            acid.Load(1)
+        }
+        if block == 16 {
+            acid.NoteOff()
+        }
+        if !acid.Block(l[..], r[..]) {
+            return 0
+        }
+        for i in 0..l.len {
+            if l[i] != r[i] {
+                return 0
+            }
+            var bits = math.f32_bits(l[i])
+            for j in 0..4 {
+                h = (h ^ ((bits & 255) as u64)) * 1099511628211u64
+                bits = bits >> 8
+            }
+        }
+    }
+    return h
+}
+
+func main() -> i32 {
+    if render(44100, false) != 0x40bc2f3b3fd4f1f3u64 {
+        return 1
+    }
+    if render(44100, true) != 0x2c21b2795227813au64 {
+        return 2
+    }
+    if render(48000, false) != 0xbecc49b22a11a440u64 {
+        return 3
+    }
+    if render(48000, true) != 0x47083de15bfd1242u64 {
+        return 4
+    }
+    if render(96000, false) != 0xb1df2c8b4ea584a2u64 {
+        return 5
+    }
+    if render(96000, true) != 0xab3724ff80143033u64 {
+        return 6
+    }
+    var p = acid.Defaults()
+    if acid.Reset(0, &p) {
+        return 7
+    }
+    p.Slide = 0.0
+    if acid.Reset(48000, &p) {
+        return 8
+    }
+    return 0
+}

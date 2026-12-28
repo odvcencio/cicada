@@ -1,0 +1,34 @@
+pkg cicada.acid
+
+struct Params {
+    Tune: f64,
+    Fine: f64,
+    Wave: f64,
+    Width: f64,
+    Detune: f64,
+    Sub: f64,
+    Cutoff: f64,
+    Resonance: f64,
+    EnvMod: f64,
+    Decay: f64,
+    Accent: f64,
+    Drive: f64,
+    Release: f64,
+    Slide: f64,
+    Ladder: bool,
+    Savage: bool,
+}
+
+func Defaults() -> Params {
+    return Params.{
+        Width: 0.5,
+        Cutoff: 600.0,
+        Resonance: 0.55,
+        EnvMod: 0.6,
+        Decay: 0.4,
+        Accent: 0.7,
+        Drive: 0.2,
+        Release: 0.03,
+        Slide: 0.06,
+    }
+}

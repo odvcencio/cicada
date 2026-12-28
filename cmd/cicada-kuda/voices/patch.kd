@@ -1,0 +1,42 @@
+// The scheduler starts each track with its calibrated registration and
+// overrides only the settings present in the score.
+pkg cicada.voices
+
+struct KeyPatch {
+    Kind: u32,
+    Electric: ElectricPatch,
+    Strings: StringPatch,
+}
+
+func KeyDefaults(kind: u32) -> KeyPatch {
+    if is_ep(kind) {
+        return KeyPatch.{ Kind: kind, Electric: ep_patch(kind) }
+    }
+    if kind == 23 {
+        return KeyPatch.{ Kind: kind, Strings: string_patch() }
+    }
+    return KeyPatch.{  }
+}
+
+func ValidPatch(p: &KeyPatch) -> bool {
+    if is_ep(p.Kind) {
+        let e = &p.Electric
+        return e.Position >= 0.0 && e.Position <= 1.0 && e.Distance >= 0.2 && e.Distance <= 2.0 && e.Felt >= 0.0 && e.Felt <= 1.0 && e.Decay >= 0.3 && e.Decay <= 20.0 && e.Release >= 0.02 && e.Release <= 2.0 && e.Drive >= 0.0 && e.Drive <= 1.0 && e.Tremolo >= 0.0 && e.Tremolo <= 1.0 && e.TremoloRate >= 0.1 && e.TremoloRate <= 12.0 && e.Pan >= 0.0 && e.Pan <= 1.0 && e.Gain >= 0.0 && e.Gain <= 2.0 && (e.Oversample == 2 || e.Oversample == 4)
+    }
+    let s = &p.Strings
+    return p.Kind == 23 && s.Octave16 >= 0.0 && s.Octave16 <= 1.0 && s.Octave8 >= 0.0 && s.Octave8 <= 1.0 && s.Octave4 >= 0.0 && s.Octave4 <= 1.0 && s.Octave16 + s.Octave8 + s.Octave4 > 0.0 && s.Attack >= 0.001 && s.Attack <= 10.0 && s.Release >= 0.01 && s.Release <= 3.0 && s.Cutoff >= 200.0 && s.Cutoff <= 16000.0 && s.Velocity >= 0.0 && s.Velocity <= 1.0 && s.Ensemble >= 0.0 && s.Ensemble <= 1.0 && s.EnsembleRate >= 0.1 && s.EnsembleRate <= 3.0 && s.LevelDB >= -60.0 && s.LevelDB <= 6.0
+}
+
+@assert_fact(allocates == none)
+func ResetPatch(rate: u32, count: usize, patch: &KeyPatch) -> bool {
+    if !begin_track(rate, count) || !ValidPatch(patch) {
+        return false
+    }
+    if patch.Kind == 23 {
+        reset_strings(rate, &patch.Strings)
+    } else {
+        reset_ep(rate, &patch.Electric)
+    }
+    instrument = patch.Kind
+    return true
+}

@@ -1,0 +1,153 @@
+pkg modaltest
+
+import (
+    cicada.voices
+    cicada.engine
+    cicada.schedule
+    kudac
+)
+
+// Hash every sample and metadata byte against the calibrated reference at
+// 48 kHz, 24-bit PCM, default dither and three seconds of tail.
+var output: [3628868]u8
+
+func fixture(path: str, size: usize, golden: u64) -> !bool uses /fs:ro {
+    let source = fs.mmap_ro(path)?
+    defer fs.munmap(source)
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, source)
+    let opts = engine.Defaults()
+    if root == 0 || !schedule.Compile(source, tables, root, opts.Rate) || engine.Render(output[..], &opts) != size {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..size {
+        h = (h ^ (output[i] as u64)) * 1099511628211u64
+    }
+    return h == golden
+}
+
+// The split version advances the same contacts across arbitrary boundaries
+// and a save/load cycle. Require identical stereo channels and sample bits.
+func words(split: bool, n: usize) -> u64 {
+    var left: [2053]f32
+    var right: [2053]f32
+    if split {
+        voices.Block(left[..1], right[..1])
+        voices.Block(left[1..73], right[1..73])
+        voices.Block(left[73..n], right[73..n])
+    } else {
+        voices.Block(left[..n], right[..n])
+    }
+    var h = 14695981039346656037u64
+    var active = false
+    for i in 0..n {
+        if math.f32_bits(left[i]) != math.f32_bits(right[i]) {
+            return 0
+        }
+        active = active || left[i] != 0.0
+        h = (h ^ (math.f32_bits(left[i]) as u64)) * 1099511628211u64
+    }
+    if !active {
+        return 0
+    }
+    return h
+}
+
+func contacts(rate: u32) -> bool {
+    var expected: [9]u64
+    for i in 0..9 {
+        if !voices.Reset(25 + (i as u32), rate) {
+            return false
+        }
+        for j in 0..5 {
+            voices.ModalOn((33 + j * 12) as u8, 93, false)
+            if words(false, 139) == 0 {
+                return false
+            }
+        }
+        voices.ModalOn(73, 78, true)
+        voices.Save(i)
+        expected[i] = words(false, 2053)
+    }
+    for i in 0..9 {
+        voices.Load(i)
+        if expected[i] == 0 || expected[i] != words(true, 2053) {
+            return false
+        }
+    }
+    return true
+}
+
+func pedal() -> bool {
+    if !voices.Reset(27, 48000) {
+        return false
+    }
+    voices.NoteOn(57, 94)
+    if words(false, 511) == 0 {
+        return false
+    }
+    voices.Save(15)
+    let ringing = words(false, 2053)
+    voices.Load(15)
+    voices.NoteOff(57)
+    voices.PianoSustain(0.5)
+    if ringing == 0 || ringing != words(false, 2053) {
+        return false
+    }
+    voices.Save(14)
+    let held = words(false, 2053)
+    voices.Load(14)
+    voices.PianoSustain(0.49)
+    let damped = words(false, 2053)
+    return held != 0 && damped != 0 && damped != held
+}
+
+func main() -> !i32 uses /fs:ro {
+    if voices.Reset(29, 192000) || voices.ResetCount(28, 48000, 3) {
+        return 1
+    }
+    if !pedal() {
+        return 2
+    }
+    if !contacts(44100) {
+        return 3
+    }
+    if !contacts(48000) {
+        return 4
+    }
+    if !contacts(96000) {
+        return 5
+    }
+    if !fixture("examples/modeled/conga.cicada", 2144072, 0x6547389a5b50d293u64)? {
+        return 10
+    }
+    if !fixture("examples/modeled/domino-slam.cicada", 3628868, 0xc93bc3abe65d6dc2u64)? {
+        return 11
+    }
+    if !fixture("examples/modeled/felt.cicada", 2144072, 0xb8c9714e844d368bu64)? {
+        return 12
+    }
+    if !fixture("examples/modeled/marble.cicada", 2144072, 0xed01fba05afbce0u64)? {
+        return 13
+    }
+    if !fixture("examples/modeled/marimba.cicada", 2144072, 0xee633a28258eae29u64)? {
+        return 14
+    }
+    if !fixture("examples/modeled/shaker.cicada", 2144072, 0x3a1d544ad34fcc2fu64)? {
+        return 15
+    }
+    if !fixture("examples/modeled/steelpan.cicada", 2144072, 0xdc8d4a25ea8477a7u64)? {
+        return 16
+    }
+    if !fixture("examples/modeled/vibraphone.cicada", 2144072, 0xb3ddc1aea939d9c3u64)? {
+        return 17
+    }
+    if !fixture("examples/modeled/wood.cicada", 2144072, 0xc3a2ef28588533acu64)? {
+        return 18
+    }
+    if !fixture("examples/modeled/zinc.cicada", 2144072, 0x9dcce5fdfe541367u64)? {
+        return 19
+    }
+    return 0
+}

@@ -1,0 +1,24 @@
+// Preserve the clip and Studio API while Shimu owns WAV decoding.
+pkg cicada.audio
+
+import shimu.audio.wav
+
+type Wave = wav.Wave
+
+func Supported(w: &Wave) -> bool {
+    return wav.Supported(w)
+}
+
+func Valid(src: []u8, w: &Wave) -> bool {
+    return wav.Valid(src, w)
+}
+
+@assert_fact(allocates == none)
+func Parse(src: []u8) -> Wave {
+    return wav.Parse(src)
+}
+
+@assert_fact(allocates == none)
+func Sample(src: []u8, w: &Wave, frame: usize, channel: usize) -> f32 {
+    return wav.ReadSample(src, w, frame, channel)
+}

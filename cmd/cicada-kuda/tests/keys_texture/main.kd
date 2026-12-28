@@ -1,0 +1,157 @@
+pkg texturetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.voices
+    kudac
+    wavesdsp
+)
+
+var buffer: [2400068]u8
+
+func compile(source: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, source)
+    return root != 0 && schedule.Compile(source, tables, root, 48000)
+}
+
+// Compare all bytes from the two published examples at 48 kHz, PCM24,
+// three seconds of tail, including the reference renderer's dither.
+func example(path: str, size: usize, golden: u64) -> !bool uses /fs:ro {
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    if !compile(src) {
+        return false
+    }
+    let opts = engine.Defaults()
+    if engine.Render(buffer[..], &opts) != size {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..size {
+        h = (h ^ (buffer[i] as u64)) * 1099511628211u64
+    }
+    return h == golden
+}
+
+func span(split: bool) -> u64 {
+    var l: [4159]f32
+    var r: [4159]f32
+    if split {
+        if !voices.TextureBlock(l[..37], r[..37]) || !voices.TextureBlock(l[37..], r[37..]) {
+            return 0
+        }
+    } else if !voices.TextureBlock(l[..], r[..]) {
+        return 0
+    }
+    var h = 14695981039346656037u64
+    var active = false
+    for i in 0..l.len {
+        if !(l[i] >= -100.0 && l[i] <= 100.0 && r[i] >= -100.0 && r[i] <= 100.0) {
+            return 0
+        }
+        active = active || l[i] != 0.0 || r[i] != 0.0
+        h = (h ^ (math.f32_bits(l[i]) as u64)) * 1099511628211u64
+        h = (h ^ (math.f32_bits(r[i]) as u64)) * 1099511628211u64
+    }
+    if !active {
+        return 0
+    }
+    return h
+}
+
+// Force stealing, retune the most recent held note and snapshot before
+// rendering. Restore with a different block split and compare both channels.
+func presets(kind: u32, count: usize) -> bool {
+    var expected: [12]u64
+    for i in 0..count {
+        var p = voices.TextureDefaults(kind)
+        if kind == 34 {
+            p.Table = i
+            p.Unison = 3
+            p.Filter = (i % 4) as u8
+            p.Glide = 0.02
+        } else {
+            p.Source = i as u8
+            if i >= 5 {
+                p.Shimmer = 0.45
+                p.Warmth = 0.35
+                p.Width = 0.85
+            }
+        }
+        if !voices.ResetTexture(48000, &p) {
+            return false
+        }
+        for j in 0..13 {
+            voices.TextureOn((43 + j) as u8, 87, false)
+        }
+        if span(false) == 0 {
+            return false
+        }
+        voices.NoteOff(54)
+        voices.TextureOn(82, 114, true)
+        voices.Save(i)
+        expected[i] = span(false)
+    }
+    for i in 0..count {
+        voices.Load(i)
+        if expected[i] == 0 || span(true) != expected[i] {
+            return false
+        }
+    }
+    return true
+}
+
+var bank: [8]wavesdsp.WaveFrame
+
+func checked() -> bool {
+    var l: [1]f32
+    var r: [1]f32
+    var voiceslots: [1]wavesdsp.WaveVoice
+    var state: wavesdsp.WaveState
+    let params = wavesdsp.WaveParams.{ Unison: 1 }
+    l[0] = 1.0
+    r[0] = 2.0
+    if wavesdsp.WaveFrames(bank[..7], voiceslots[..], &mut state, &params, l[..], r[..]) != 0 {
+        return false
+    }
+    if !state.Fault || state.Frames != 0 || l[0] != 1.0 || r[0] != 2.0 {
+        return false
+    }
+    return wavesdsp.WaveFrames(bank[..], voiceslots[..], &mut state, &params, l[..], r[..]) == 0 && state.Fault
+}
+
+func main() -> !i32 uses /fs:ro {
+    if !checked() {
+        return 1
+    }
+    if compile(b"track a granular { density = 90 } scene s { a = off } song { s }") {
+        return 2
+    }
+    if compile(b"track a granular { source = unknown } scene s { a = off } song { s }") {
+        return 3
+    }
+    if compile(b"track a wavetable { unison = 2.5 } scene s { a = off } song { s }") {
+        return 4
+    }
+    if compile(b"track a wavetable { cutoff = 4500 } scene s { a = off } song { s }") {
+        return 5
+    }
+    if compile(b"track a granular { grain_ms = 20ms grain_ms = 30ms } scene s { a = off } song { s }") {
+        return 6
+    }
+    if !presets(34, 12) {
+        return 7
+    }
+    if !presets(35, 10) {
+        return 8
+    }
+    if !example("examples/voices/granular.cicada", 2400068, 0x27ccae3e99c4ba28u64)? {
+        return 9
+    }
+    if !example("examples/voices/wavetable.cicada", 2120798, 0x17915adf50750ee0u64)? {
+        return 10
+    }
+    return 0
+}

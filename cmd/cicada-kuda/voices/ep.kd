@@ -1,0 +1,205 @@
+// Six electric pianos share the same trigger and pickup kernels. The two
+// resonator banks use different mode ratios, excitation and decay laws.
+pkg cicada.voices
+
+import (
+    lib.math
+    voicesdsp
+)
+
+struct ElectricPatch {
+    Release: f64,
+    TremoloRate: f64,
+    Gain: f64,
+    Oversample: u32,
+    Measured: bool,
+    Pedal: bool,
+    Position: f64,
+    Distance: f64,
+    Felt: f64,
+    Decay: f64,
+    Drive: f64,
+    Tremolo: f64,
+    Pan: f64,
+    TrimDB: f32,
+    Reed: bool,
+}
+
+struct ep_bank {
+    Keys: [88]voicesdsp.EpKey,
+    Params: voicesdsp.EpParams,
+    Initial: voicesdsp.EpState,
+    Trim: f32,
+}
+
+struct ep_track {
+    Bank: ep_bank,
+    Voices: [8]voicesdsp.EpVoice,
+    State: voicesdsp.EpState,
+}
+
+var ep: ep_track
+
+var ep_saved: [16]ep_track
+
+func is_ep(kind: u32) -> bool {
+    return kind >= 7 && kind <= 12
+}
+
+func ep_patch(kind: u32) -> ElectricPatch {
+    var p = ElectricPatch.{
+        Position: 0.05,
+        Distance: 0.5,
+        Felt: 0.6,
+        Release: 0.12,
+        TremoloRate: 4.6,
+        Gain: 0.7,
+        Oversample: 2,
+        Decay: 20.0,
+        TrimDB: 1.95,
+    }
+    if kind == 8 {
+        p.Distance = 0.8
+        p.Felt = 0.4
+        p.Position = 0.2
+        p.TrimDB = 2.96
+    } else if kind == 9 {
+        p.Distance = 0.45
+        p.Drive = 0.3
+        p.Felt = 0.48
+        p.TrimDB = 5.14
+    } else if kind == 10 {
+        p.Tremolo = 0.5
+        p.Pan = 0.8
+        p.TrimDB = 3.84
+    } else if kind >= 11 {
+        p.Reed = true
+        p.Decay = 3.4
+        p.Distance = 0.68
+        if kind == 11 {
+            p.Position = 0.45
+            p.Drive = 0.12
+            p.Felt = 0.46
+            p.TrimDB = 5.01
+        } else {
+            p.Position = 0.32
+            p.Tremolo = 0.48
+            p.Drive = 0.2
+            p.TrimDB = 7.75
+        }
+    }
+    return p
+}
+
+func ep_tune(bank: &mut ep_bank, patch: &ElectricPatch, rate: f64, ratios: []f64, weights: []f64) {
+    let fs = rate * (patch.Oversample as f64)
+    let tau = 6.283185307179586
+    let release = math.ExpF64(-6.907755 / (patch.Release * fs)) as f32
+    for i in 0..bank.Keys.len {
+        let note = (i + 21) as f64
+        let hz = frequency(note)
+        let decay = patch.Decay * math.Exp2F64((60.0 - note) / 35.0)
+        let upper = math.Exp2F64((60.0 - note) / 50.0)
+        bank.Keys[i] = voicesdsp.EpKey.{
+            Release: release,
+            Derivative: (fs / (tau * hz)) as f32,
+            Lifetime: (math.min(40.0, decay * 1.4) * rate) as u32,
+        }
+        let k = &mut bank.Keys[i]
+        if !patch.Reed {
+            k.VelocityLoss = (4.8354285 / (decay * fs)) as f32
+        }
+        for m in 0..6 {
+            let partial = hz * ratios[m]
+            if partial > 0.42 * rate {
+                break
+            }
+            let angle = tau * partial / fs
+            var t60 = decay / (1.0 + 0.34 * ((m * m) as f64))
+            if !patch.Reed && m == 1 {
+                t60 = t60 * 0.82
+            } else if m >= 1 {
+                var h = (m as f64) - 2.0
+                var time = 0.6
+                if patch.Reed {
+                    h = h + 1.0
+                    time = 0.5
+                }
+                t60 = math.min(t60, time * upper / (1.0 + 0.7 * h * h))
+            }
+            k.Modes[m] = voicesdsp.EpRotation.{
+                C: math.CosRadiansF64(angle) as f32,
+                S: math.SinRadiansF64(angle) as f32,
+                R: math.ExpF64(-6.907755 / (t60 * fs)) as f32,
+                Weight: weights[m] as f32,
+            }
+        }
+    }
+}
+
+func prepare_ep(b: &mut ep_bank, p: &ElectricPatch, rate: u32) {
+    let sr = rate as f64
+    let fs = sr * (p.Oversample as f64)
+    let tau = 6.283185307179586
+    let lfo = tau * p.TremoloRate / sr
+    let thump = tau * 54.0 / fs
+    b.Initial = voicesdsp.EpState.{
+        Drive: (1.0 + 5.0 * p.Drive) as f32,
+        Amp: (p.Gain * 0.34) as f32,
+        LfoP: 1.0,
+        LfoC: math.CosRadiansF64(lfo) as f32,
+        LfoS: math.SinRadiansF64(lfo) as f32,
+        Trem: p.Tremolo as f32,
+        Pan: p.Pan as f32,
+        Rate: p.TremoloRate as f32,
+    }
+    b.Params = voicesdsp.EpParams.{
+        Rate: rate,
+        Oversample: p.Oversample,
+        Measured: p.Measured,
+        Pedal: p.Pedal,
+        Reed: p.Reed,
+        Flush: true,
+        HammerFelt: p.Felt,
+        Gap: p.Distance as f32,
+        Offset: ((p.Position - 0.5) * 0.75) as f32,
+        TremTarget: b.Initial.Trem,
+        PanTarget: b.Initial.Pan,
+        RateTarget: b.Initial.Rate,
+        DriveTarget: b.Initial.Drive,
+        AmpTarget: b.Initial.Amp,
+        LowAlpha: (1.0 - math.ExpF64(-tau * math.min(8500.0, sr * 0.2) / sr)) as f32,
+        DcPole: math.ExpF64(-tau * 18.0 / sr) as f32,
+        ThumpC: math.CosRadiansF64(thump) as f32,
+        ThumpS: math.SinRadiansF64(thump) as f32,
+        ThumpR: math.ExpF64(-1.0 / (0.022 * fs)) as f32,
+        ClickR: math.ExpF64(-1.0 / (0.0015 * fs)) as f32,
+        StealDecay: math.ExpF64(-1.0 / (0.003 * sr)) as f32,
+    }
+    b.Trim = trim(p.TrimDB)
+    if p.Reed {
+        let ratios: [6]f64 = [1.0, 6.267, 17.55, 34.39, 56.84, 84.9]
+        let weights: [6]f64 = [1.0, 0.02, 0.0038, 0.001, 0.001, 0.0003]
+        ep_tune(b, p, sr, ratios[..], weights[..])
+    } else {
+        let ratios: [6]f64 = [1.0, 1.0015, 6.267, 17.55, 34.39, 56.84]
+        let weights: [6]f64 = [0.88, 0.12, 0.04, 0.004, 0.0005, 0.0001]
+        ep_tune(b, p, sr, ratios[..], weights[..])
+    }
+}
+
+func reset_ep(rate: u32, p: &ElectricPatch) {
+    ep = ep_track.{  }
+    prepare_ep(&mut ep.Bank, p, rate)
+    ep.State = ep.Bank.Initial
+}
+
+func trigger_ep(i: usize, note: u8, velocity: u8) {
+    let b = &ep.Bank
+    voicesdsp.EpTrigger(ep.Voices[..slots], &mut ep.State, &b.Params, &b.Keys[i], note, velocity)
+}
+
+func render_ep(left: []mut f32, right: []mut f32) {
+    let b = &ep.Bank
+    voicesdsp.EpBlock(ep.Voices[..slots], &mut ep.State, &b.Params, b.Trim, left, right)
+}

@@ -1,0 +1,116 @@
+// Build band-limited saws only for bins reached by this score. Adjacent
+// semitones share a table when they admit the same number of harmonics.
+pkg cicada.acid
+
+import (
+    graphdsp
+    lib.math
+    lib.sci
+)
+
+const N: usize = 4096
+
+var tables: [589824]f32
+
+var bins: [144]usize
+
+var prepared: [144]bool
+
+var real: [4096]f64
+
+var imag: [4096]f64
+
+var bank_rate: u32
+
+func bank(rate: u32) {
+    if bank_rate == rate {
+        return
+    }
+    bank_rate = rate
+    for i in 0..bins.len {
+        prepared[i] = false
+        bins[i] = i
+        if i > 0 && harmonics(i) == harmonics(i - 1) {
+            bins[i] = bins[i - 1]
+        }
+    }
+}
+
+func harmonics(bin: usize) -> usize {
+    let upper = math.Exp2F64(3.0 + ((bin + 1) as f64) / 12.0)
+    let count = (((bank_rate as f64) / 2.0 - 100.0) / upper) as usize
+    if count > N / 4 {
+        return N / 4
+    }
+    return count
+}
+
+func prepare(bin: usize) -> usize {
+    let which = bins[bin]
+    let start = which * N
+    if prepared[which] {
+        return start
+    }
+    for i in 0..N {
+        real[i] = 0.0
+        imag[i] = 0.0
+    }
+    let count = harmonics(which)
+    for h in 1..count + 1 {
+        let coeff = (N as f64) / (3.141592653589793 * (h as f64))
+        imag[h] = coeff
+        imag[N - h] = -coeff
+    }
+    var roots_r: [12]f64
+    var roots_i: [12]f64
+    var width = 2.0
+    for i in 0..roots_r.len {
+        let angle = 6.283185307179586 / width
+        roots_r[i] = math.CosRadiansF64(angle)
+        roots_i[i] = math.SinRadiansF64(angle)
+        width *= 2.0
+    }
+    sci.IFFTWithStageRoots(real[..], imag[..], roots_r[..], roots_i[..])
+    for i in 0..N {
+        tables[start + i] = real[i] as f32
+    }
+    prepared[which] = true
+    return start
+}
+
+// Table selections borrow the bank for the current render rate.
+struct TablePair {
+    Low: []f32,
+    High: []f32,
+    Blend: f64,
+}
+
+func SelectTables(rate: u32, hz: f64) -> TablePair {
+    if (rate != 44100 && rate != 48000 && rate != 96000) || hz <= 0.0 || !math.IsFiniteF64(hz) {
+        return TablePair.{  }
+    }
+    bank(rate)
+    return select_tables(math.Log2F64(hz))
+}
+
+func select_tables(pitch: f64) -> TablePair {
+    var position = (pitch - 3.0) * 12.0
+    if position < 0.0 {
+        position = 0.0
+    }
+    if position > 143.0 {
+        position = 143.0
+    }
+    var bin = position as usize
+    if bin > 142 {
+        bin = 142
+    }
+    let lo = prepare(bin)
+    let hi = prepare(bin + 1)
+    return TablePair.{ Low: tables[lo..lo + N], High: tables[hi..hi + N], Blend: position - (bin as f64) }
+}
+
+func oscillator(dst: []mut f64, pitch: f64, phase: f64, step: f64, width: f64, wave: f64, add: f64) -> f64 {
+    let pair = select_tables(pitch)
+    return graphdsp.AcidWave(pair.Low, pair.High, pair.Blend, phase, step, width, wave, add, dst)
+}

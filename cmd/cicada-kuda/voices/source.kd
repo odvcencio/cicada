@@ -1,0 +1,221 @@
+// Each source has 179 cycles in a 32768-sample period at the 48 kHz
+// reference rate. Build only the sources reached by the requested patches.
+pkg cicada.voices
+
+import (
+    grainsdsp
+    lib.math
+)
+
+var grain_bank: grainsdsp.GrainBank
+
+var grain_ready: [12]bool
+
+var grain_window: bool
+
+var period: [32768]f64
+
+func grain_seed(value: u64) -> u64 {
+    var x = value
+    if x == 0 {
+        x = 0x9e3779b97f4a7c15u64
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    return x ^ (x << 17)
+}
+
+func grain_uniform(bits: u64) -> f64 {
+    return (((bits >> 40) as i64) - 8388608) as f64 / 8388608.0
+}
+
+func basic_source(id: usize, t: f64, noise: f64) -> f64 {
+    let angle = 1124.690169985146 * t
+    let twice = angle + angle
+    if id == 0 {
+        let w = 0.45 + 0.55 * math.SinF64(3.141592653589793 * t)
+        return 0.55 * math.SinF64(angle) + 0.42 * math.CosF64(twice) + 0.28 * w * math.SinF64(3.0 * angle + 1.1) + 0.24 * w * math.SinF64(4.0 * angle + 0.7) + 0.14 * w * math.SinF64(6.0 * angle + 2.1)
+    }
+    if id == 1 {
+        let a = math.SinF64(angle) + 0.65 * math.CosF64(twice)
+        let b = math.SinF64(3.0 * angle + 0.8) + 0.45 * math.SinF64(4.0 * angle + 1.5)
+        let c = math.SinF64(5.0 * angle + 1.9) + 0.35 * math.SinF64(7.0 * angle + 0.2)
+        let morph = 0.5 + 0.5 * math.CosF64(6.283185307179586 * t)
+        return 0.55 * a + 0.32 * (1.0 - 0.4 * morph) * b + 0.18 * morph * c + 0.08 * noise
+    }
+    if id == 2 {
+        var phase = 2.0 * t
+        if phase >= 1.0 {
+            phase -= 1.0
+        }
+        let env = 0.35 + 0.65 * math.ExpF64(-3.0 * phase)
+        return 0.45 * math.SinF64(angle) + 0.38 * env * math.CosF64(twice) + 0.30 * env * math.SinF64(5.0 * angle + 1.2) + 0.22 * env * math.SinF64(7.0 * angle + 2.4) + 0.15 * env * math.SinF64(11.0 * angle + 0.9)
+    }
+    if id == 3 {
+        let bright = 0.3 + 0.7 * t
+        var sum = 0.0
+        for h in 1..11 {
+            let f = h as f64
+            let weight = math.ExpF64(-(0.28 * f) * (1.3 - 0.7 * bright)) / f
+            sum += weight * math.SinF64(f * angle + f * 0.21)
+        }
+        return sum
+    }
+    return 0.38 * math.SinF64(angle) + 0.22 * math.CosF64(twice) + 0.14 * math.SinF64(3.0 * angle + 1.4) + 0.65 * noise
+}
+
+func studio_source(id: usize, t: f64, noise: f64) -> f64 {
+    let twoPiT = 6.283185307179586 * t
+    let twoPiT2 = twoPiT + twoPiT
+    let twoPiT3 = twoPiT2 + twoPiT
+    let twoPiT4 = twoPiT2 + twoPiT2
+    let ang = twoPiT * 179.0
+    let ang2 = ang + ang
+    let ang3 = ang2 + ang
+    let ang4 = ang2 + ang2
+    let ang5 = ang4 + ang
+    let ang6 = ang3 + ang3
+    let ang7 = ang6 + ang
+    let ang8 = ang4 + ang4
+    let ang9 = ang8 + ang
+    let ang10 = ang5 + ang5
+    if id == 5 {
+        // Cloud
+        let w1 = 0.90 + (0.10 * math.CosF64(twoPiT))
+        let w2 = 0.72 + (0.28 * math.SinF64(twoPiT + 0.4))
+        let w3 = 0.68 + (0.32 * math.CosF64(twoPiT + 1.1))
+        let w4 = 0.62 + (0.38 * math.SinF64(twoPiT2 + 0.7))
+        let w5 = 0.60 + (0.40 * math.CosF64(twoPiT2 + 2.0))
+        let w6 = 0.58 + (0.42 * math.SinF64(twoPiT + 2.6))
+        let w7 = 0.55 + (0.45 * math.CosF64(twoPiT3 + 1.4))
+        let w8 = 0.55 + (0.45 * math.SinF64(twoPiT2 + 3.1))
+        return ((0.58 * w1) * math.SinF64(ang)) + ((0.38 * w2) * math.SinF64(ang2 + 0.35)) + ((0.33 * w3) * math.SinF64(ang3 + 0.90)) + ((0.26 * w4) * math.SinF64(ang4 + 1.55)) + ((0.20 * w5) * math.SinF64(ang5 + 2.15)) + ((0.15 * w6) * math.SinF64(ang6 + 0.65)) + ((0.10 * w7) * math.SinF64(ang7 + 1.80)) + ((0.065 * w8) * math.SinF64(ang8 + 2.50)) + (0.020 * noise)
+    }
+    if id == 6 {
+        // TapePad
+        let wow = (0.024 * math.SinF64(twoPiT2))
+        let angW = ang + wow
+        let angW2 = angW + angW
+        let angW3 = angW2 + angW
+        let angW4 = angW2 + angW2
+        let angW5 = angW4 + angW
+        let w1 = 0.92 + (0.08 * math.SinF64(twoPiT))
+        let w2 = 0.84 + (0.16 * math.CosF64(twoPiT + 0.5))
+        let w3 = 0.78 + (0.22 * math.SinF64(twoPiT2 + 0.9))
+        let w4 = 0.72 + (0.28 * math.CosF64(twoPiT2 + 1.7))
+        let w5 = 0.68 + (0.32 * math.SinF64(twoPiT + 2.3))
+        let stack = ((0.64 * w1) * math.SinF64(angW)) + ((0.39 * w2) * math.SinF64(angW2 + 0.55)) + ((0.26 * w3) * math.SinF64(angW3 + 1.25)) + ((0.13 * w4) * math.SinF64(angW4 + 2.05)) + ((0.055 * w5) * math.SinF64(angW5 + 0.80))
+        return math.TanhPadeF64((stack * 0.90)) + (0.018 * noise)
+    }
+    if id == 7 {
+        // Crystal
+        let w2 = 0.70 + (0.30 * math.CosF64(twoPiT + 0.2))
+        let w3 = 0.65 + (0.35 * math.SinF64(twoPiT2 + 0.6))
+        let w4 = 0.62 + (0.38 * math.CosF64(twoPiT2 + 1.3))
+        let w6 = 0.58 + (0.42 * math.SinF64(twoPiT3 + 0.4))
+        let w8 = 0.56 + (0.44 * math.CosF64(twoPiT3 + 1.9))
+        let w9 = 0.54 + (0.46 * math.SinF64(twoPiT4 + 1.1))
+        let w10 = 0.52 + (0.48 * math.CosF64(twoPiT4 + 2.6))
+        return (0.48 * math.SinF64(ang)) + ((0.22 * w2) * math.CosF64(ang2)) + ((0.28 * w3) * math.SinF64(ang3 + 0.85)) + ((0.30 * w4) * math.SinF64(ang4 + 1.70)) + ((0.35 * w6) * math.SinF64(ang6 + 2.25)) + ((0.36 * w8) * math.SinF64(ang8 + 0.50)) + ((0.33 * w9) * math.SinF64(ang9 + 1.40)) + ((0.30 * w10) * math.SinF64(ang10 + 2.80))
+    }
+    if id == 8 {
+        // SubDrone
+        let w1 = 0.90 + (0.10 * math.CosF64(twoPiT))
+        let w2 = 0.78 + (0.22 * math.SinF64(twoPiT + 0.6))
+        let w3 = 0.70 + (0.30 * math.CosF64(twoPiT2 + 1.2))
+        let w4 = 0.50 + (0.50 * math.SinF64(twoPiT + 2.0))
+        return ((0.86 * w1) * math.SinF64(ang)) + ((0.19 * w2) * math.SinF64(ang2 + 0.45)) + ((0.08 * w3) * math.SinF64(ang3 + 1.15)) + ((0.02 * w4) * math.SinF64(ang4 + 1.90))
+    }
+    if id == 9 {
+        // VocalHalo
+        let m1 = 0.50 + (0.50 * math.CosF64(twoPiT))
+        let m2 = 0.50 + (0.50 * math.SinF64(twoPiT))
+        let f2 = (((0.85 + (0.15 * m1)) * 0.24) * math.CosF64(ang2 + 0.25))
+        let f3 = ((0.24 - (0.08 * m1)) * math.SinF64(ang3 + 0.75))
+        let f4 = ((0.22 - (0.06 * m2)) * math.SinF64(ang4 + 1.45))
+        let f5 = ((0.20 + (0.14 * m1)) * math.SinF64(ang5 + 2.05))
+        let f6 = ((0.19 + (0.14 * m2)) * math.SinF64(ang6 + 0.40))
+        let f7 = ((0.16 + (0.12 * m1)) * math.SinF64(ang7 + 1.65))
+        let f8 = ((0.13 + (0.08 * m2)) * math.SinF64(ang8 + 2.30))
+        let f9 = ((0.09 + (0.07 * m1)) * math.SinF64(ang9 + 0.95))
+        return (0.52 * math.SinF64(ang)) + f2 + f3 + f4 + f5 + f6 + f7 + f8 + f9 + (0.048 * noise)
+    }
+    if id == 10 {
+        return 0.82 * math.SinF64(ang) + 0.24 * math.SinF64(ang2 + 0.40) + 0.08 * math.SinF64(ang3 + 1.10)
+    }
+    return 0.8 * math.SinF64(ang)
+}
+
+struct air_filter {
+    Low1: f64,
+    Low2: f64,
+    High1: f64,
+    High2: f64,
+}
+
+func grain_air(f: &mut air_filter, x: f64) -> f64 {
+    f.Low1 += 0.1 * (x - f.Low1)
+    f.Low2 += 0.1 * (f.Low1 - f.Low2)
+    f.High1 += 0.05 * (f.Low2 - f.High1)
+    f.High2 += 0.05 * ((f.Low2 - f.High1) - f.High2)
+    return (f.Low2 - f.High1) - f.High2
+}
+
+func prepare_source(id: usize) {
+    if grain_ready[id] {
+        return
+    }
+    if !grain_window {
+        for i in 0..1025 {
+            let u = (i as f64) / 1024.0
+            grain_bank.Hann[i] = (0.5 * (1.0 - math.CosF64(6.283185307179586 * u))) as f32
+        }
+        grain_bank.Hann[0] = 0.0
+        grain_bank.Hann[1024] = 0.0
+        grain_window = true
+    }
+    var rng = 0x517cc1b727220a95u64 ^ (((id + 1) as u64) * 0x9e3779b97f4a7c15u64)
+    var filter: air_filter
+    // Pre-roll the final 512 noise samples at the wrap of a studio source.
+    if id >= 5 && id < 10 {
+        var warm = rng
+        for i in 0..period.len {
+            warm = grain_seed(warm)
+            if i >= period.len - 512 {
+                grain_air(&mut filter, grain_uniform(warm))
+            }
+        }
+    }
+    var sum = 0.0
+    for i in 0..period.len {
+        let t = (i as f64) / (period.len as f64)
+        rng = grain_seed(rng)
+        let x = grain_uniform(rng)
+        if id < 5 {
+            filter.Low1 += 0.18 * (x - filter.Low1)
+            filter.Low2 += 0.08 * (filter.Low1 - filter.Low2)
+            period[i] = basic_source(id, t, filter.Low1 - filter.Low2)
+        } else {
+            period[i] = studio_source(id, t, grain_air(&mut filter, x))
+            sum += period[i]
+        }
+    }
+    let avg = sum / (period.len as f64)
+    var peak = 0.0
+    let dst = &mut grain_bank.Sources[id]
+    for i in 0..period.len {
+        var x = period[i]
+        if id >= 5 && id < 10 {
+            x -= avg
+        }
+        peak = math.max(peak, math.abs(x))
+        dst.Samples[i] = x as f32
+    }
+    if peak > 0.000001 && id != 11 {
+        let scale = (0.8 / peak) as f32
+        for i in 0..period.len {
+            dst.Samples[i] *= scale
+        }
+    }
+    grain_ready[id] = true
+}

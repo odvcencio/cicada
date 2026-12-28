@@ -1,0 +1,151 @@
+// Both instruments share an envelope and keep their source tables immutable.
+// Only active track state is copied when rendering resumes on another page.
+pkg cicada.voices
+
+import (
+    lib.math
+    wavesdsp
+    grainsdsp
+)
+
+struct Texture {
+    Attack: f64,
+    Decay: f64,
+    Sustain: f64,
+    Release: f64,
+    Wave: wavesdsp.WaveControls,
+    Table: usize,
+    FilterAttack: f64,
+    FilterDecay: f64,
+    FilterSustain: f64,
+    Glide: f64,
+    Grain: grainsdsp.GrainControls,
+    Shimmer: f64,
+    Warmth: f64,
+    Width: f64,
+    Kind: u32,
+    Unison: u32,
+    Filter: u8,
+    Source: u8,
+}
+
+func TextureDefaults(kind: u32) -> Texture {
+    if kind == 34 {
+        return Texture.{
+            Kind: kind,
+            Attack: 0.01,
+            Decay: 0.35,
+            Sustain: 0.7,
+            Release: 0.25,
+            Unison: 1,
+            Wave: wavesdsp.WaveControls.{
+                Morph: 0.25,
+                Detune: 0.15,
+                Cutoff: 2400.0,
+                Res: 0.2,
+                EnvAmt: 0.35,
+                Gain: 0.8,
+                LFORate: 1.5,
+            },
+        }
+    }
+    if kind == 35 {
+        return Texture.{
+            Kind: kind,
+            Attack: 0.04,
+            Decay: 0.4,
+            Sustain: 0.85,
+            Release: 0.45,
+            Grain: grainsdsp.GrainControls.{ Density: 16.0, GrainMS: 80.0, Position: 0.35, Spray: 0.25, Spread: 0.65, Gain: 0.8 },
+        }
+    }
+    return Texture.{  }
+}
+
+func unit(x: f64) -> bool {
+    return x >= 0.0 && x <= 1.0
+}
+
+func ValidTexture(p: &Texture) -> bool {
+    if !(p.Attack >= 0.001 && p.Attack <= 10.0 && p.Decay >= 0.005 && p.Decay <= 10.0 && p.Release >= 0.005 && p.Release <= 10.0 && unit(p.Sustain)) {
+        return false
+    }
+    if p.Kind == 34 {
+        let c = &p.Wave
+        return p.Table < 12 && p.Filter < 4 && p.Unison > 0 && p.Unison <= 7 && unit(c.Morph) && unit(c.Detune) && c.Cutoff >= 20.0 && c.Cutoff <= 18000.0 && c.Res >= 0.0 && c.Res <= 0.98 && c.EnvAmt >= -1.0 && c.EnvAmt <= 1.0 && c.Gain >= 0.0 && c.Gain <= 2.0 && unit(c.Drive) && unit(c.Sub) && p.FilterAttack >= 0.0 && p.FilterAttack <= 10.0 && p.FilterDecay >= 0.0 && p.FilterDecay <= 10.0 && unit(p.FilterSustain) && unit(c.VelCutoff) && unit(c.Keytrack) && p.Glide >= 0.0 && p.Glide <= 2.0 && c.MorphEnv >= -1.0 && c.MorphEnv <= 1.0 && c.LFORate >= 0.05 && c.LFORate <= 20.0 && unit(c.LFOMorph) && unit(c.LFOCutoff) && unit(c.LFOPitch)
+    }
+    let g = &p.Grain
+    return p.Kind == 35 && p.Source < 10 && g.Density >= 1.0 && g.Density <= 60.0 && g.GrainMS >= 10.0 && g.GrainMS <= 400.0 && unit(g.Position) && unit(g.Spray) && g.Pitch >= -24.0 && g.Pitch <= 24.0 && unit(g.Spread) && g.Gain >= 0.0 && g.Gain <= 2.0 && unit(p.Shimmer) && unit(p.Warmth) && unit(p.Width)
+}
+
+func decay_coeff(seconds: f64, rate: f64) -> f64 {
+    return math.ExpF64(-4.605170186 / math.max(1.0, seconds * rate))
+}
+
+@assert_fact(allocates == none)
+func ResetTexture(rate: u32, p: &Texture) -> bool {
+    instrument = 0
+    if (rate != 44100 && rate != 48000 && rate != 96000) || !ValidTexture(p) {
+        return false
+    }
+    if p.Kind == 34 {
+        reset_wave(rate as f64, p)
+    } else {
+        reset_grains(rate as f64, p)
+    }
+    instrument = p.Kind
+    return true
+}
+
+@assert_fact(allocates == none)
+func TextureOn(note: u8, velocity: u8, slide: bool) {
+    if note > 127 || velocity > 127 {
+        return
+    }
+    if velocity == 0 {
+        NoteOff(note)
+    } else if instrument == 34 {
+        wavesdsp.WaveTrigger(wave.Voices[..], &mut wave.State, &wave.Params, note, velocity, slide)
+    } else if instrument == 35 {
+        trigger_grain(note, velocity, slide)
+    }
+}
+
+func texture_off(note: u8) {
+    if instrument == 34 {
+        wavesdsp.WaveRelease(wave.Voices[..], note, false)
+    } else if instrument == 35 {
+        for i in 0..cloud.State.Voices.len {
+            let v = &mut cloud.State.Voices[i]
+            if v.Active && v.Note == note && v.Held {
+                v.Held = false
+                v.Stage = 4
+            }
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+func TextureBlock(left: []mut f32, right: []mut f32) -> bool {
+    if left.len != right.len {
+        return false
+    }
+    if instrument == 34 {
+        let at = wave.Table * 8
+        return wavesdsp.WaveFrames(wave_frames[at..at + 8], wave.Voices[..], &mut wave.State, &wave.Params, left, right) == left.len && !wave.State.Fault
+    }
+    if instrument == 35 {
+        var empty: []f32
+        return grainsdsp.GranularBlock(
+            &mut cloud.State,
+            &cloud.Params,
+            &mut cloud.Studio,
+            &grain_bank,
+            empty,
+            empty,
+            left,
+            right,
+        ) == left.len && !cloud.State.Fault
+    }
+    return false
+}

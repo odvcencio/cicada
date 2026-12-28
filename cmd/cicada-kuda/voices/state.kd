@@ -1,0 +1,131 @@
+// One render has a common sample rate. Each preset shares tuning
+// tables and keeps the evolving state private to each track. Every FM
+// patch has its own prepared notes and operator settings.
+pkg cicada.voices
+
+import voicesdsp
+
+struct keyboard_page {
+    Kind: u32,
+    Slots: usize,
+    Age: u64,
+    FmVoices: [8]voicesdsp.FmVoice,
+    FmKeys: [88]voicesdsp.FmKey,
+    Fm: voicesdsp.FmState,
+    FmParams: voicesdsp.FmParams,
+    HistoryL: [128]f32,
+    HistoryR: [128]f32,
+    Steal: u32,
+    Trim: f32,
+    Sustain: bool,
+    PolyVoices: [8]voicesdsp.PolyVoice,
+    Poly: voicesdsp.PolyState,
+    Delay: [8192]f32,
+}
+
+var pages: [16]keyboard_page
+
+@assert_fact(allocates == none)
+func Save(slot: usize) {
+    if slot >= pages.len {
+        return
+    }
+    let p = &mut pages[slot]
+    p.Kind = instrument
+    p.Slots = slots
+    p.Age = age
+    if IsFm(instrument) {
+        p.Fm = fm
+        p.FmParams = fm_params
+        p.Steal = fm_steal
+        p.Trim = fm_trim
+        p.Sustain = fm_sustain
+        for i in 0..fm_voices.len {
+            p.FmVoices[i] = fm_voices[i]
+        }
+        for i in 0..fm_keys.len {
+            p.FmKeys[i] = fm_keys[i]
+        }
+        for i in 0..fm_history_l.len {
+            p.HistoryL[i] = fm_history_l[i]
+            p.HistoryR[i] = fm_history_r[i]
+        }
+    } else if is_ep(instrument) {
+        ep_saved[slot] = ep
+    } else if is_clav(instrument) {
+        clav_saved[slot] = clav
+    } else if is_organ(instrument) {
+        organ_saved[slot] = organ
+    } else if instrument == 23 {
+        strings_saved[slot] = divider
+    } else if instrument == 24 {
+        piano_saved[slot] = grand
+    } else if is_modal(instrument) {
+        modal_saved[slot] = modal
+    } else if instrument == 34 {
+        wave_saved[slot] = wave
+    } else if instrument == 35 {
+        cloud_saved[slot] = cloud
+    } else if is_poly(instrument) {
+        p.Poly = poly
+        for i in 0..poly_voices.len {
+            p.PolyVoices[i] = poly_voices[i]
+        }
+        for i in 0..poly_delay.len {
+            p.Delay[i] = poly_delay[i]
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+func Load(slot: usize) {
+    instrument = 0
+    if slot >= pages.len {
+        return
+    }
+    let p = &pages[slot]
+    instrument = p.Kind
+    slots = p.Slots
+    age = p.Age
+    if IsFm(instrument) {
+        fm = p.Fm
+        fm_params = p.FmParams
+        fm_steal = p.Steal
+        fm_trim = p.Trim
+        fm_sustain = p.Sustain
+        for i in 0..fm_voices.len {
+            fm_voices[i] = p.FmVoices[i]
+        }
+        for i in 0..fm_keys.len {
+            fm_keys[i] = p.FmKeys[i]
+        }
+        for i in 0..fm_history_l.len {
+            fm_history_l[i] = p.HistoryL[i]
+            fm_history_r[i] = p.HistoryR[i]
+        }
+    } else if is_ep(instrument) {
+        ep = ep_saved[slot]
+    } else if is_clav(instrument) {
+        clav = clav_saved[slot]
+    } else if is_organ(instrument) {
+        organ = organ_saved[slot]
+    } else if instrument == 23 {
+        divider = strings_saved[slot]
+    } else if instrument == 24 {
+        grand = piano_saved[slot]
+    } else if is_modal(instrument) {
+        modal = modal_saved[slot]
+    } else if instrument == 34 {
+        wave = wave_saved[slot]
+    } else if instrument == 35 {
+        cloud = cloud_saved[slot]
+    } else if is_poly(instrument) {
+        poly = p.Poly
+        for i in 0..poly_voices.len {
+            poly_voices[i] = p.PolyVoices[i]
+        }
+        for i in 0..poly_delay.len {
+            poly_delay[i] = p.Delay[i]
+        }
+    }
+}

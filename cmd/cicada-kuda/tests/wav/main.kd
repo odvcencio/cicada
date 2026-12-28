@@ -1,0 +1,304 @@
+pkg wavtest
+
+import cicada.audio
+
+func put(dst: []mut u8, at: usize, bytes: []u8) {
+    for i in 0..bytes.len {
+        dst[at + i] = bytes[i]
+    }
+}
+
+func word(dst: []mut u8, at: usize, value: u32) {
+    for i in 0..4 {
+        dst[at + i] = (value >> ((i as u32) * 8)) as u8
+    }
+}
+
+func riff(dst: []mut u8) {
+    put(dst, 0, b"RIFF")
+    word(dst, 4, (dst.len - 8) as u32)
+    put(dst, 8, b"WAVE")
+}
+
+func format(dst: []mut u8, at: usize, code: u32, channels: u32, bits: u32) {
+    let stride = channels * (bits / 8)
+    put(dst, at, b"fmt ")
+    word(dst, at + 4, 16)
+    word(dst, at + 8, code | (channels << 16))
+    word(dst, at + 12, 48000)
+    word(dst, at + 16, 48000 * stride)
+    word(dst, at + 20, stride | (bits << 16))
+}
+
+func pcm() -> i32 {
+    var bytes: [56]u8
+    var b = bytes[..]
+    riff(b)
+    format(b, 12, 1, 2, 24)
+    put(b, 36, b"data\x0c\x00\x00\x00\x00\x00\x80\xff\xff\x7f\xff\xff\xff\x01\x00\x00")
+    let w = audio.Parse(b)
+    if w.Frames != 2 || w.Channels != 2 || w.Rate != 48000 || w.Bits != 24 || w.Encoding != 1 {
+        return 1
+    }
+    if audio.Sample(b, &w, 0, 0) != -1.0 || audio.Sample(b, &w, 0, 1) != 0.99999988079071044921875 {
+        return 2
+    }
+    if audio.Sample(b, &w, 1, 0) != -0.00000011920928955078125 || audio.Sample(b, &w, 1, 1) != 0.00000011920928955078125 {
+        return 3
+    }
+    if audio.Sample(b, &w, 0, 2) != 0.0 || audio.Sample(b, &w, 2, 0) != 0.0 {
+        return 4
+    }
+    if audio.Valid(b[..55], &w) || audio.Sample(b[..55], &w, 1, 1) != 0.0 {
+        return 5
+    }
+    format(b, 12, 1, 1, 16)
+    put(b, 44, b"\x00\x80\xff\x7f\xff\xff")
+    let mono = audio.Parse(b)
+    if mono.Frames != 6 || audio.Sample(b, &mono, 0, 1) != -1.0 {
+        return 6
+    }
+    if audio.Sample(b, &mono, 1, 0) != 0.999969482421875 || audio.Sample(b, &mono, 2, 1) != -0.000030517578125 {
+        return 7
+    }
+    format(b, 12, 1, 1, 32)
+    word(b, 44, 0x80000000)
+    word(b, 48, 0x40000000)
+    word(b, 52, 0xffffffff)
+    let wide = audio.Parse(b)
+    if wide.Frames != 3 || audio.Sample(b, &wide, 0, 0) != -1.0 || audio.Sample(b, &wide, 1, 0) != 0.5 {
+        return 8
+    }
+    if audio.Sample(b, &wide, 2, 1) != -0.0000000004656612873077392578125 {
+        return 9
+    }
+    return 0
+}
+
+func floating() -> i32 {
+    var bytes: [60]u8
+    var b = bytes[..]
+    riff(b)
+    format(b, 12, 3, 2, 32)
+    put(b, 36, b"data\x10\x00\x00\x00")
+    word(b, 44, 0x80000000)
+    word(b, 48, 1)
+    word(b, 52, 0xbfc00000)
+    word(b, 56, 0x40200000)
+    let w = audio.Parse(b)
+    if w.Frames != 2 || w.Encoding != 3 {
+        return 10
+    }
+    if math.f32_bits(audio.Sample(b, &w, 0, 0)) != 0x80000000 || math.f32_bits(audio.Sample(b, &w, 0, 1)) != 1 {
+        return 11
+    }
+    if audio.Sample(b, &w, 1, 0) != -1.5 || audio.Sample(b, &w, 1, 1) != 2.5 {
+        return 12
+    }
+    let nonfinite: [4]u32 = [0x7f800000, 0xff800000, 0x7fc00001, 0xff800001]
+    for i in 0..4 {
+        word(b, 56, nonfinite[i])
+        if audio.Parse(b).Frames != 0 || audio.Sample(b, &w, 1, 1) != 0.0 {
+            return 13
+        }
+    }
+    return 0
+}
+
+func chunks() -> i32 {
+    var bytes: [72]u8
+    var b = bytes[..]
+    riff(b)
+    // Two odd payloads with pads. The format follows data, LIST follows both.
+    put(b, 12, b"JUNK\x03\x00\x00\x00xyz\x00data\x03\x00\x00\x00\x00\x00\x40\x00")
+    format(b, 36, 1, 1, 24)
+    put(b, 60, b"LIST\x04\x00\x00\x00INFO")
+    let w = audio.Parse(b)
+    if w.Frames != 1 || w.DataOffset != 32 || audio.Sample(b, &w, 0, 1) != 0.5 {
+        return 20
+    }
+    put(b, 60, b"data")
+    if audio.Parse(b).Frames != 0 {
+        return 21
+    }
+    put(b, 60, b"fmt ")
+    if audio.Parse(b).Frames != 0 {
+        return 22
+    }
+    put(b, 60, b"JUNK")
+    word(b, 64, 0xffffffff)
+    if audio.Parse(b).Frames != 0 {
+        return 23
+    }
+    word(b, 64, 3)
+    riff(b[..71])
+    if audio.Parse(b[..71]).Frames != 0 {
+        return 24
+    }
+    return 0
+}
+
+func extended() -> i32 {
+    var bytes: [76]u8
+    var b = bytes[..]
+    riff(b)
+    format(b, 12, 0xfffe, 2, 32)
+    word(b, 16, 40)
+    put(
+        b,
+        36,
+        b"\x16\x00\x18\x00\x03\x00\x00\x00\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71data\x08\x00\x00\x00",
+    )
+    word(b, 68, 0xe0000000)
+    let w = audio.Parse(b)
+    if w.Frames != 1 || w.Encoding != 1 || audio.Sample(b, &w, 0, 0) != -0.25 {
+        return 30
+    }
+    b[44] = 3
+    if audio.Parse(b).Frames != 0 {
+        return 31
+    }
+    b[38] = 32
+    word(b, 68, 0x3f000000)
+    let f = audio.Parse(b)
+    if f.Encoding != 3 || audio.Sample(b, &f, 0, 0) != 0.5 {
+        return 32
+    }
+    let offsets: [5]usize = [36, 38, 40, 45, 59]
+    for i in 0..5 {
+        let at = offsets[i]
+        let before = b[at]
+        b[at] = 255
+        if audio.Parse(b).Frames != 0 {
+            return 33
+        }
+        b[at] = before
+    }
+    return 0
+}
+
+func rf64() -> i32 {
+    var bytes: [84]u8
+    var b = bytes[..]
+    put(b, 0, b"RF64\xff\xff\xff\xffWAVEds64\x1c\x00\x00\x00")
+    word(b, 20, 76)
+    word(b, 28, 4)
+    word(b, 36, 1)
+    format(b, 48, 3, 1, 32)
+    put(b, 72, b"data\xff\xff\xff\xff\x00\x00\x80\xbf")
+    let w = audio.Parse(b)
+    if w.Frames != 1 || w.DataOffset != 80 || audio.Sample(b, &w, 0, 1) != -1.0 {
+        return 40
+    }
+    let offsets: [10]usize = [4, 12, 16, 20, 24, 28, 32, 36, 44, 76]
+    for i in 0..10 {
+        let at = offsets[i]
+        b[at] = b[at] ^ 1
+        if audio.Parse(b).Frames != 0 {
+            return 41
+        }
+        b[at] = b[at] ^ 1
+    }
+    return 0
+}
+
+func malformed() -> i32 {
+    var bytes: [48]u8
+    var b = bytes[..]
+    riff(b)
+    format(b, 12, 1, 2, 16)
+    put(b, 36, b"data\x04\x00\x00\x00")
+    if audio.Parse(b).Frames != 1 {
+        return 50
+    }
+    for n in 0..48 {
+        if audio.Parse(b[..n]).Frames != 0 {
+            return 51
+        }
+        if n >= 12 {
+            riff(b[..n])
+            if audio.Parse(b[..n]).Frames != 0 {
+                return 52
+            }
+            riff(b)
+        }
+    }
+    let offsets: [12]usize = [0, 4, 8, 12, 16, 20, 22, 24, 28, 32, 34, 36]
+    for i in 0..12 {
+        let at = offsets[i]
+        let before = b[at]
+        b[at] = 255
+        if audio.Parse(b).Frames != 0 {
+            return 53
+        }
+        b[at] = before
+    }
+    word(b, 40, 3)
+    if audio.Parse(b).Frames != 0 {
+        return 54
+    }
+    word(b, 40, 0)
+    riff(b[..44])
+    if audio.Parse(b[..44]).Frames != 0 {
+        return 55
+    }
+    return 0
+}
+
+func bounds() -> i32 {
+    var bytes: [48]u8
+    var b = bytes[..]
+    riff(b)
+    format(b, 12, 1, 2, 16)
+    put(b, 36, b"data\x04\x00\x00\x00\x00\x40\x00\x80")
+    let rates: [4]u32 = [7999, 8000, 384000, 384001]
+    for i in 0..4 {
+        word(b, 24, rates[i])
+        word(b, 28, rates[i] * 4)
+        let w = audio.Parse(b)
+        if (w.Frames == 1) != (i == 1 || i == 2) {
+            return 60
+        }
+    }
+    // A stale or corrupt view must not wrap the sample address.
+    format(b, 12, 1, 2, 16)
+    var changed = audio.Parse(b)
+    changed.Frames = 0xffffffff
+    if audio.Valid(b, &changed) || audio.Sample(b, &changed, 0xfffffffe, 1) != 0.0 {
+        return 61
+    }
+    changed.Frames = 1
+    changed.DataOffset = 0xffffffff
+    if audio.Valid(b, &changed) || audio.Sample(b, &changed, 0, 0) != 0.0 {
+        return 62
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let a = pcm()
+    if a != 0 {
+        return a
+    }
+    let b = floating()
+    if b != 0 {
+        return b
+    }
+    let c = chunks()
+    if c != 0 {
+        return c
+    }
+    let d = extended()
+    if d != 0 {
+        return d
+    }
+    let e = rf64()
+    if e != 0 {
+        return e
+    }
+    let f = malformed()
+    if f != 0 {
+        return f
+    }
+    return bounds()
+}

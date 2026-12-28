@@ -1,0 +1,509 @@
+// The renderer owns one keyboard track at a time. Setup prepares the
+// tables, and the shared voice kernels own every sample and voice slot.
+pkg cicada.voices
+
+import (
+    lib.math
+    voicesdsp
+)
+
+var instrument: u32
+
+var slots: usize
+
+var age: u64
+
+var fm_voices: [8]voicesdsp.FmVoice
+
+var fm_keys: [88]voicesdsp.FmKey
+
+var fm: voicesdsp.FmState
+
+var fm_params: voicesdsp.FmParams
+
+var sine: [2049]f32
+
+var fm_fir: [64]f32
+
+var fm_history_l: [128]f32
+
+var fm_history_r: [128]f32
+
+var fm_steal: u32
+
+var fm_trim: f32
+
+var fm_sustain: bool
+
+// Host calibration stores the dB control as f32 before converting it.
+func trim(db: f32) -> f32 {
+    return math.Exp10F64((db as f64) / 20.0) as f32
+}
+
+func frequency(note: f64) -> f64 {
+    return 440.0 * math.Exp2F64((note - 69.0) / 12.0)
+}
+
+// Route[j] is the amount fed by operator j into this operator.
+// Higher numbered operators modulate lower numbered ones.
+struct FmOperator {
+    Route: [6]f32,
+    Ratio: f32,
+    Level: f32,
+    Velocity: f32,
+    Attack: f32,
+    Decay: f32,
+    Sustain: f32,
+    Release: f32,
+    Feedback: f32,
+    Tracking: f32,
+    Detune: f32,
+    Pan: f32,
+    Output: f32,
+}
+
+func operator(
+    ratio: f32,
+    level: f32,
+    velocity: f32,
+    attack: f32,
+    decay: f32,
+    sustain: f32,
+    release: f32,
+    source: usize,
+) -> FmOperator {
+    var op = FmOperator.{
+        Ratio: ratio,
+        Tracking: 0.5,
+        Level: level,
+        Velocity: velocity,
+        Attack: attack,
+        Decay: decay,
+        Sustain: sustain,
+        Release: release,
+    }
+    if source < 6 {
+        op.Route[source] = 1.0
+    }
+    return op
+}
+
+struct FmPatch {
+    Kind: u32,
+    Gain: f32,
+    Spread: f32,
+    Sustain: f32,
+    Ops: [6]FmOperator,
+}
+
+func IsFm(kind: u32) -> bool {
+    return kind == 2 || kind == 4 || kind == 5
+}
+
+// Keep controls in f32 as in the keyboard preset table. Pitch and
+// timing widen to f64 only after the controls have been rounded.
+func FmDefaults(kind: u32) -> FmPatch {
+    var patch = FmPatch.{ Kind: kind }
+    if !IsFm(kind) {
+        return patch
+    }
+    let ops: []mut FmOperator = patch.Ops[..]
+    if kind == 2 {
+        ops[0] = operator(1.0, 1.0, 0.65, 0.002, 1.4, 0.3, 0.12, 2)
+        ops[1] = operator(0.5, 0.6, 0.7, 0.003, 1.8, 0.25, 0.15, 4)
+        ops[2] = operator(1.0, 3.0, 1.0, 0.001, 1.3, 0.1, 0.1, 3)
+        ops[2].Feedback = 0.12
+        ops[3] = operator(8.0, 2.2, 1.0, 0.001, 0.45, 0.0, 0.06, 6)
+        ops[4] = operator(0.5, 0.6, 0.85, 0.002, 0.9, 0.07, 0.12, 5)
+        ops[5] = operator(1.5, 0.4, 1.0, 0.001, 0.2, 0.0, 0.08, 6)
+        ops[0].Output = 0.7
+        ops[1].Output = 0.7
+        patch.Gain = 0.35
+        patch.Spread = 0.15
+        return patch
+    }
+    if kind == 4 {
+        ops[0] = operator(1.0, 1.0, 0.7, 0.0025, 4.2, 0.16, 0.28, 1)
+        ops[1] = operator(1.0, 1.5, 0.95, 0.0012, 1.1, 0.12, 0.2, 6)
+        ops[2] = operator(1.0, 0.28, 0.85, 0.0015, 1.5, 0.04, 0.22, 3)
+        ops[3] = operator(14.0, 1.15, 1.0, 0.0007, 0.24, 0.0, 0.12, 6)
+        ops[4] = operator(1.0, 0.38, 0.65, 0.003, 3.3, 0.1, 0.3, 5)
+        ops[5] = operator(1.0, 0.8, 0.8, 0.002, 1.8, 0.09, 0.2, 6)
+        ops[2].Detune = 1.1
+        ops[4].Detune = -1.1
+        ops[2].Pan = -0.7
+        ops[4].Pan = 0.7
+        ops[5].Feedback = 0.12
+        ops[0].Output = 0.7
+        ops[2].Output = 0.7
+        ops[4].Output = 0.7
+        patch.Gain = 0.3
+        patch.Spread = 0.7
+        return patch
+    }
+    ops[0] = operator(1.0, 1.0, 0.65, 0.001, 2.4, 0.0, 1.1, 1)
+    ops[1] = operator(2.756, 3.4, 0.7, 0.0008, 3.1, 0.0, 0.7, 6)
+    ops[2] = operator(2.0, 0.34, 0.75, 0.0012, 2.8, 0.0, 0.8, 3)
+    ops[3] = operator(5.405, 1.6, 0.95, 0.0006, 1.25, 0.0, 0.3, 6)
+    ops[4] = operator(6.4, 0.4, 0.7, 0.0008, 2.2, 0.0, 0.65, 5)
+    ops[5] = operator(1.0, 0.7, 0.9, 0.001, 0.7, 0.0, 0.24, 6)
+    ops[1].Tracking = 0.1
+    ops[3].Tracking = 0.1
+    ops[5].Tracking = 0.1
+    ops[2].Pan = -0.65
+    ops[4].Pan = 0.65
+    ops[0].Output = 0.8
+    ops[2].Output = 0.8
+    ops[4].Output = 0.8
+    patch.Gain = 0.27
+    patch.Spread = 0.7
+    return patch
+}
+
+func bounded(x: f32, low: f32, high: f32) -> bool {
+    return x >= low && x <= high
+}
+
+func ValidFm(p: &FmPatch) -> bool {
+    if !IsFm(p.Kind) || !bounded(p.Gain, 0.001, 2.0) || !bounded(p.Spread, 0.0, 1.0) || !bounded(p.Sustain, 0.0, 1.0) {
+        return false
+    }
+    var output = 0.0f32
+    for i in 0..6 {
+        let op = &p.Ops[i]
+        if !bounded(op.Ratio, 0.125, 32.0) || !bounded(op.Detune, -50.0, 50.0) || !bounded(op.Level, 0.0, 8.0) || !bounded(op.Velocity, 0.0, 1.0) || !bounded(op.Tracking, 0.0, 1.0) || !bounded(op.Pan, -1.0, 1.0) || !bounded(op.Feedback, 0.0, 2.0) || !bounded(op.Attack, 0.0, 5.0) || !bounded(op.Decay, 0.0, 30.0) || !bounded(op.Sustain, 0.0, 1.0) || !bounded(op.Release, 0.005, 30.0) || !bounded(op.Output, 0.0, 1.0) {
+            return false
+        }
+        output = output + op.Output * op.Level
+        for j in 0..6 {
+            if !bounded(op.Route[j], 0.0, 4.0) || (j <= i && op.Route[j] != 0.0) {
+                return false
+            }
+        }
+    }
+    return output > 0.0
+}
+
+// Work from modulators to carriers to limit sidebands before decimation.
+func tune_fm(key: &mut voicesdsp.FmKey, ops: []FmOperator, spread: f32, note: f64, rate: f64) {
+    let hz = frequency(note)
+    let internal_rate = rate * 2.0
+    let limit = rate * 0.39
+    let position = (((note - 64.0) as f32) / 44.0f32) * 0.2f32
+    var bandwidth: [6]f64
+    for rev in 0..6 {
+        let i = 5usize - rev
+        let op = &ops[i]
+        let k = &mut key.Ops[i]
+        let pitch = hz * (op.Ratio as f64) * math.Exp2F64((op.Detune as f64) / 1200.0)
+        k.Level = op.Level
+        k.Guarded = pitch >= limit
+        if k.Guarded {
+            k.Level = 0.0
+        }
+        k.Step = (math.min(pitch, limit) / internal_rate * 4294967296.0) as u32
+        var deviation = 0.0
+        for j in i + 1..6 {
+            deviation = deviation + (op.Route[j] as f64) * (key.Ops[j].Level as f64) * bandwidth[j]
+        }
+        deviation = deviation + (op.Feedback as f64) * (k.Level as f64) * pitch
+        var scale = 1.0
+        if deviation > 0.0 {
+            scale = math.min(1.0, math.max(0.0, (limit - pitch) * 0.8 / deviation))
+        }
+        for j in i + 1..6 {
+            k.Route[j] = ((op.Route[j] as f64) * scale) as f32
+        }
+        k.Feedback = ((op.Feedback as f64) * scale) as f32
+        bandwidth[i] = math.min(limit, pitch + deviation * scale)
+        if k.Level == 0.0 {
+            bandwidth[i] = 0.0
+        }
+        let scale_time = math.Exp2F64((60.0 - note) * (op.Tracking as f64) / 24.0)
+        k.AttackFrames = math.CeilF64((op.Attack as f64) * internal_rate) as u32
+        if k.AttackFrames > 0 {
+            k.AttackStep = 1.0f32 / (k.AttackFrames as f32)
+        }
+        if op.Decay > 0.0 {
+            k.Decay = math.ExpF64(-6.907755278982137 / ((op.Decay as f64) * scale_time * internal_rate)) as f32
+        }
+        k.ReleaseFrames = math.CeilF64((op.Release as f64) * scale_time * internal_rate) as u32
+        k.Release = math.ExpF64(-6.907755278982137 / (k.ReleaseFrames as f64)) as f32
+        k.Sustain = op.Sustain
+        k.Velocity = op.Velocity
+        let pan = math.ClampF32(position + op.Pan, -1.0, 1.0) * spread
+        let output = op.Output * 0.5
+        k.Left = output * (1.0f32 - pan)
+        k.Right = output * (1.0f32 + pan)
+    }
+}
+
+// Organ and FM share a 2048 point sine with an exact zero at the wrap.
+func prepare_sine() {
+    if sine[512] != 0.0 {
+        return
+    }
+    let pi = 3.141592653589793
+    for i in 0..2048 {
+        sine[i] = math.SinRadiansF64(2.0 * pi * (i as f64) / 2048.0) as f32
+    }
+    sine[2048] = 0.0
+}
+
+// The 128-tap Blackman-windowed sinc is symmetric. Keep one half and
+// normalize the rounded taps by the double-precision sum of both halves.
+func fm_tables() {
+    prepare_sine()
+    let pi = 3.141592653589793
+    var sum = 0.0
+    for i in 0..fm_fir.len {
+        let x = (i as f64) - 63.5
+        let angle = 2.0 * pi * (i as f64) / 127.0
+        let window = 0.42 - 0.5 * math.CosRadiansF64(angle) + 0.08 * math.CosRadiansF64(2.0 * angle)
+        let tap = math.SinRadiansF64(0.4 * pi * x) / (pi * x) * window
+        fm_fir[i] = tap as f32
+        sum = sum + 2.0 * tap
+    }
+    for i in 0..fm_fir.len {
+        fm_fir[i] = ((fm_fir[i] as f64) / sum) as f32
+    }
+}
+
+func reset_fm(rate: u32, patch: &FmPatch) {
+    let ops = patch.Ops[..]
+    fm_trim = trim(2.75)
+    if patch.Kind == 2 {
+        fm_trim = trim(4.66)
+    }
+    if patch.Kind == 4 {
+        fm_trim = trim(1.32)
+    }
+    fm_sustain = patch.Sustain >= 0.5
+    fm_steal = rate / 100
+    fm = voicesdsp.FmState.{ Gain: patch.Gain }
+    fm_params = voicesdsp.FmParams.{ GainTarget: fm.Gain, TailDecay: math.ExpF64(-8.0 / (fm_steal as f64)) as f32 }
+    for i in 0..ops.len {
+        fm.Levels[i] = ops[i].Level
+        fm_params.LevelTargets[i] = ops[i].Level
+    }
+    for i in 0..fm_voices.len {
+        fm_voices[i] = voicesdsp.FmVoice.{  }
+    }
+    for i in 0..fm_history_l.len {
+        fm_history_l[i] = 0.0
+        fm_history_r[i] = 0.0
+    }
+    fm_tables()
+    for i in 0..fm_keys.len {
+        fm_keys[i] = voicesdsp.FmKey.{  }
+        tune_fm(&mut fm_keys[i], ops, patch.Spread, (i + 21) as f64, rate as f64)
+    }
+}
+
+// Reset selects the calibrated defaults of a keyboard patch.
+// An unsupported patch or rate disables the previous track.
+@assert_fact(allocates == none)
+func Reset(kind: u32, rate: u32) -> bool {
+    return ResetCount(kind, rate, 0)
+}
+
+// A count of zero uses the default eight slots. Smaller limits change
+// the kernel's stealing policy without changing the per-slot tuning.
+@assert_fact(allocates == none)
+func ResetCount(kind: u32, rate: u32, count: usize) -> bool {
+    if IsFm(kind) {
+        let patch = FmDefaults(kind)
+        return ResetFm(rate, count, &patch)
+    }
+    if (kind == 34 || kind == 35) && count == 0 {
+        let preset = TextureDefaults(kind)
+        return ResetTexture(rate, &preset)
+    }
+    if is_ep(kind) || kind == 23 {
+        let patch = KeyDefaults(kind)
+        return ResetPatch(rate, count, &patch)
+    }
+    if !begin_track(rate, count) {
+        return false
+    }
+    if is_poly(kind) {
+        reset_poly(kind, rate)
+    } else if is_clav(kind) {
+        reset_clav(kind, rate)
+    } else if is_organ(kind) {
+        reset_organ(kind, rate)
+    } else if kind == 24 && slots == 8 && rate != 192000 {
+        reset_grand(rate)
+    } else if is_modal(kind) && count == 0 && rate != 192000 {
+        reset_modal(kind, rate)
+    } else {
+        return false
+    }
+    instrument = kind
+    return true
+}
+
+@assert_fact(allocates == none)
+func ResetFm(rate: u32, count: usize, patch: &FmPatch) -> bool {
+    if !begin_track(rate, count) || !ValidFm(patch) {
+        return false
+    }
+    reset_fm(rate, patch)
+    instrument = patch.Kind
+    return true
+}
+
+func begin_track(rate: u32, count: usize) -> bool {
+    instrument = 0
+    age = 0
+    if count > 8 {
+        return false
+    }
+    slots = count
+    if slots == 0 {
+        slots = 8
+    }
+    return rate == 44100 || rate == 48000 || rate == 96000 || rate == 192000
+}
+
+@assert_fact(allocates == none)
+func NoteOff(note: u8) {
+    if IsFm(instrument) {
+        voicesdsp.FmNoteOff(fm_voices[..slots], note, false, fm_sustain)
+    } else if is_ep(instrument) {
+        voicesdsp.EpNoteOff(ep.Voices[..slots], note, false)
+    } else if is_clav(instrument) {
+        release_clav(note)
+    } else if is_organ(instrument) {
+        release_organ(note)
+    } else if instrument == 23 {
+        release_strings(note)
+    } else if instrument == 24 {
+        release_grand(note)
+    } else if instrument == 27 {
+        release_bars()
+    } else if instrument == 34 || instrument == 35 {
+        texture_off(note)
+    } else if is_poly(instrument) {
+        voicesdsp.PolyNoteOff(poly_voices[..slots], note, false)
+    }
+}
+
+@assert_fact(allocates == none)
+func NoteOn(note: u8, velocity: u8) {
+    if instrument == 34 || instrument == 35 {
+        TextureOn(note, velocity, false)
+        return
+    }
+    if is_modal(instrument) {
+        ModalOn(note, velocity, false)
+        return
+    }
+    if note < 21 || note > 108 || velocity > 127 {
+        return
+    }
+    if velocity == 0 {
+        NoteOff(note)
+        return
+    }
+    let i = (note as usize) - 21
+    if IsFm(instrument) {
+        voicesdsp.FmTrigger(fm_voices[..slots], &fm_keys[i], &mut fm, note, velocity, age, fm_steal)
+        age = age + 1
+    } else if is_ep(instrument) {
+        trigger_ep(i, note, velocity)
+    } else if is_clav(instrument) {
+        trigger_clav(i, note, velocity)
+    } else if is_organ(instrument) {
+        trigger_organ(note, velocity)
+    } else if instrument == 23 {
+        trigger_strings(note, velocity)
+    } else if instrument == 24 {
+        trigger_grand(i, note, velocity)
+    } else if is_poly(instrument) {
+        age = age + 1
+        let b = &poly_banks[poly_index(instrument)]
+        voicesdsp.PolyTrigger(
+            poly_voices[..slots],
+            b.Tuning[..],
+            note,
+            velocity,
+            age,
+            b.Delta[i],
+            b.Cutoff[i],
+            b.Velocity,
+        )
+    }
+}
+
+// Block overwrites an event-free span in two disjoint channels. A
+// mismatched pair is silenced without advancing either instrument.
+@assert_fact(allocates == none)
+func Block(left: []mut f32, right: []mut f32) {
+    if left.len == right.len {
+        if IsFm(instrument) {
+            voicesdsp.FmBlock(
+                fm_voices[..slots],
+                fm_keys[..],
+                &mut fm,
+                &fm_params,
+                fm_trim,
+                sine[..],
+                fm_fir[..],
+                fm_history_l[..],
+                fm_history_r[..],
+                left,
+                right,
+            )
+            return
+        }
+        if is_ep(instrument) {
+            render_ep(left, right)
+            return
+        }
+        if is_clav(instrument) {
+            render_clav(left, right)
+            return
+        }
+        if is_organ(instrument) {
+            render_organ(left, right)
+            return
+        }
+        if instrument == 23 {
+            render_strings(left, right)
+            return
+        }
+        if (instrument == 34 || instrument == 35) && TextureBlock(left, right) {
+            return
+        }
+        if is_modal(instrument) {
+            render_modal(left, right)
+            return
+        }
+        if instrument == 24 {
+            render_grand(left, right)
+            return
+        }
+        if is_poly(instrument) {
+            let b = &poly_banks[poly_index(instrument)]
+            voicesdsp.PolyBlock(
+                poly_voices[..slots],
+                &mut poly,
+                &b.Params,
+                b.Table[..],
+                b.G[..],
+                poly_sine[..],
+                poly_delay[..],
+                left,
+                right,
+            )
+            return
+        }
+    }
+    for i in 0..left.len {
+        left[i] = 0.0
+    }
+    for i in 0..right.len {
+        right[i] = 0.0
+    }
+}

@@ -1,0 +1,126 @@
+// Render a source-rate clip into a caller-owned stereo PCM16 WAV.
+pkg cicada.clip
+
+import (
+    cicada.audio
+    shimu.audio.wav
+)
+
+// Start and End select a half-open source range. Fades follow playback
+// order even when reversed. Gain is a percentage, with 100 at unity.
+struct Edit {
+    Start: usize,
+    End: usize,
+    FadeIn: usize,
+    FadeOut: usize,
+    Reverse: bool,
+    Gain: u32,
+}
+
+struct Meter {
+    Peak: f32,
+}
+
+// RIFF stores 36 bytes of metadata plus four bytes per stereo frame.
+func Valid(wave: &audio.Wave, edit: &Edit) -> bool {
+    if !audio.Supported(wave) || edit.Start >= edit.End || edit.End > wave.Frames || edit.Gain > 200 {
+        return false
+    }
+    let frames = edit.End - edit.Start
+    return frames <= (4294967295usize - 36) / 4 && edit.FadeIn <= frames && edit.FadeOut <= frames
+}
+
+func source_frame(edit: &Edit, frame: usize) -> usize {
+    if edit.Reverse {
+        return edit.End - 1 - frame
+    }
+    return edit.Start + frame
+}
+
+// Match ClipMix. Overlapping fades take the smaller gain. The fade-out
+// reaches zero at the exclusive end, one frame beyond the last sample.
+func envelope(edit: &Edit, frame: usize) -> f64 {
+    var level = 1.0
+    if frame < edit.FadeIn {
+        level = (frame as f64) / (edit.FadeIn as f64)
+    }
+    let remaining = edit.End - edit.Start - frame
+    if remaining < edit.FadeOut {
+        let tail = (remaining as f64) / (edit.FadeOut as f64)
+        if tail < level {
+            level = tail
+        }
+    }
+    return level
+}
+
+// SamplePcm rounds the voice to f32 before ClipMix applies its envelope.
+func scaled(value: f32, gain: f64, level: f64) -> f32 {
+    if level == 0.0 {
+        return 0.0
+    }
+    let voice = ((value as f64) * gain) as f32
+    return ((voice as f64) * level) as f32
+}
+
+// Sample addresses an output frame and channel before PCM saturation.
+@assert_fact(allocates == none)
+func Sample(src: []u8, wave: &audio.Wave, edit: &Edit, frame: usize, channel: usize) -> f32 {
+    if !Valid(wave, edit) || frame >= edit.End - edit.Start || channel > 1 || !audio.Valid(src, wave) {
+        return 0.0
+    }
+    let value = audio.Sample(src, wave, source_frame(edit, frame), channel)
+    return scaled(value, (edit.Gain as f64) / 100.0, envelope(edit, frame))
+}
+
+// Undithered PCM16 follows Cicada's EncodePCM scale and ties-to-even rule.
+func pcm16(value: f32) -> i16 {
+    let x = (value as f64) * 32767.0
+    if x >= 32767.0 {
+        return 32767
+    }
+    if x <= -32768.0 {
+        return -32768
+    }
+    return math.round_even(x) as i16
+}
+
+// Supply disjoint source and destination buffers. A rejected edit or a
+// short buffer leaves both the destination and meter untouched.
+@assert_fact(allocates == none)
+func RenderMeasured(src: []u8, wave: &audio.Wave, edit: &Edit, dst: []mut u8, meter: &mut Meter) -> usize {
+    if !Valid(wave, edit) || !audio.Valid(src, wave) {
+        return 0
+    }
+    let n = edit.End - edit.Start
+    if dst.len < wav.HeaderBytes || n > (dst.len - wav.HeaderBytes) / 4 {
+        return 0
+    }
+    let size = wav.HeaderBytes + n * 4
+    if !wav.Header(dst[..size], 2, wave.Rate) {
+        return 0
+    }
+    let payload = dst[wav.HeaderBytes..size]
+    let gain = (edit.Gain as f64) / 100.0
+    var peak: f32 = 0.0
+    for i in 0..n {
+        let at = source_frame(edit, i)
+        let level = envelope(edit, i)
+        for channel in 0..2 {
+            let sample = scaled(audio.Sample(src, wave, at, channel), gain, level)
+            let magnitude = math.abs(sample)
+            if magnitude > peak {
+                peak = magnitude
+            }
+            wav.Sample(payload, 2 * i + channel, pcm16(sample))
+        }
+    }
+    meter.Peak = peak
+    return size
+}
+
+@assert_fact(allocates == none)
+func Render(src: []u8, wave: &audio.Wave, edit: &Edit, dst: []mut u8) -> usize {
+    var meter: Meter
+    return RenderMeasured(src, wave, edit, dst, &mut meter)
+}

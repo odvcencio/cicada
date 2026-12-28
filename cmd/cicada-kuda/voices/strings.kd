@@ -1,0 +1,191 @@
+// Divide-down keys share a clock across octaves and borrow the harmonic
+// tables prepared for the same render rate as the graph and acid voices.
+pkg cicada.voices
+
+import (
+    cicada.acid
+    lib.math
+    voicesdsp
+)
+
+struct string_track {
+    Voices: [8]voicesdsp.StringVoice,
+    Notes: [8]u8,
+    Ages: [8]u64,
+    Clocks: [12]u64,
+    Delay: [8192]f32,
+    State: voicesdsp.StringState,
+    Params: voicesdsp.StringParams,
+    Tone: voicesdsp.StringTone,
+    Velocity: f32,
+    Pedal: bool,
+}
+
+var divider: string_track
+
+var strings_saved: [16]string_track
+
+var string_steps: [12]u64
+
+var string_rate: u32
+
+struct StringPatch {
+    Octave16: f64,
+    Octave8: f64,
+    Octave4: f64,
+    Attack: f64,
+    Release: f64,
+    Cutoff: f64,
+    Velocity: f64,
+    Ensemble: f64,
+    EnsembleRate: f64,
+    LevelDB: f64,
+    Pedal: bool,
+}
+
+func string_patch() -> StringPatch {
+    return StringPatch.{
+        Octave16: 0.18,
+        Octave8: 0.7,
+        Octave4: 0.3,
+        Attack: 0.12,
+        Release: 0.85,
+        Cutoff: 4700.0,
+        Velocity: 0.35,
+        Ensemble: 0.78,
+        EnsembleRate: 1.0,
+        LevelDB: -10.0,
+    }
+}
+
+func reset_strings(rate: u32, p: &StringPatch) {
+    divider = string_track.{  }
+    divider.Velocity = p.Velocity as f32
+    divider.Pedal = p.Pedal
+    string_rate = rate
+    let sr = rate as f64
+    for c in 0..string_steps.len {
+        let top = 108 - ((108 - c) % 12)
+        let q = frequency(top as f64) / sr * 4294967296.0
+        string_steps[c] = (q + 0.5) as u64
+    }
+    prepare_chorus_sine()
+    let norm = 1.0 / (p.Octave16 + p.Octave8 + p.Octave4)
+    divider.Tone = voicesdsp.StringTone.{
+        Register16: (p.Octave16 * norm) as f32,
+        Register8: (p.Octave8 * norm) as f32,
+        Register4: (p.Octave4 * norm) as f32,
+        Attack: (1.0 / (p.Attack * sr)) as f32,
+        Release: math.ExpF64(-4.605170186 / (p.Release * sr)) as f32,
+    }
+    let tau = 6.283185307179586
+    let gain = (0.42 * math.Exp10F64(p.LevelDB / 20.0)) as f32
+    let lp = (1.0 - math.ExpF64(-tau * p.Cutoff / sr)) as f32
+    divider.State.Gain = gain
+    divider.State.Lowpass = lp
+    divider.Params = voicesdsp.StringParams.{
+        FastDepth: (sr * 0.00065) as f32,
+        Ensemble: p.Ensemble as f32,
+        BbdAlpha: (1.0 - math.ExpF64(-tau * 6500.0 / sr)) as f32,
+        Highpass: math.ExpF64(-tau * 65.0 / sr) as f32,
+        GainTarget: gain,
+        LowpassTarget: lp,
+        Trim: trim(2.5),
+        Flush: true,
+    }
+    for c in 0..3 {
+        let i = c as f64
+        divider.State.Slow[c] = (c as f32) * 0.317
+        divider.State.Fast[c] = (c as f32) * 0.271
+        divider.Params.SlowRate[c] = ((0.59 + i * 0.123) * p.EnsembleRate / sr) as f32
+        divider.Params.FastRate[c] = ((5.73 + i * 0.617) * p.EnsembleRate / sr) as f32
+        divider.Params.BaseDelay[c] = ((0.016 + i * 0.0013) * sr) as f32
+        divider.Params.SlowDepth[c] = ((0.003 + i * 0.0002) * sr) as f32
+    }
+}
+
+func string_slot(note: u8) -> usize {
+    var free = slots
+    var oldest = 0usize
+    for i in 0..slots {
+        let stage = divider.Voices[i].Stage
+        if stage == 0 {
+            if free == slots {
+                free = i
+            }
+        } else if divider.Notes[i] == note {
+            return i
+        }
+        let released = stage == 3
+        let previous = divider.Voices[oldest].Stage == 3
+        if (released && !previous) || (released == previous && divider.Ages[i] < divider.Ages[oldest]) {
+            oldest = i
+        }
+    }
+    if free < slots {
+        return free
+    }
+    return oldest
+}
+
+func trigger_strings(note: u8, velocity: u8) {
+    let i = string_slot(note)
+    age += 1
+    divider.Ages[i] = age
+    divider.Notes[i] = note
+    let v = (velocity as f32) / 127.0
+    divider.Voices[i] = voicesdsp.StringVoice.{
+        Stage: 1,
+        Tail: divider.Voices[i].Last,
+        Velocity: 1.0f32 - divider.Velocity + divider.Velocity * v,
+    }
+}
+
+func release_strings(note: u8) {
+    if divider.Pedal {
+        return
+    }
+    for i in 0..slots {
+        if divider.Voices[i].Stage != 0 && divider.Notes[i] == note {
+            divider.Voices[i].Stage = 3
+        }
+    }
+}
+
+func render_strings(left: []mut f32, right: []mut f32) {
+    for i in 0..left.len {
+        left[i] = 0.0
+    }
+    for i in 0..slots {
+        if divider.Voices[i].Stage == 0 {
+            continue
+        }
+        let note = divider.Notes[i] as usize
+        let c = note % 12
+        let top = 108 - ((108 - c) % 12)
+        var p = divider.Tone
+        p.Shift = ((top - note) / 12) as u32
+        p.Phase = divider.Clocks[c]
+        p.Step = string_steps[c]
+        p.Delta = ((p.Step as f64) / (4294967296.0 * ((1u64 << p.Shift) as f64))) as f32
+        let hz = (p.Delta as f64) * (string_rate as f64)
+        // At 192 kHz the empty selections invoke the kernel's edge correction.
+        let a = acid.SelectTables(string_rate, hz)
+        let b = acid.SelectTables(string_rate, hz * 0.5)
+        let d = acid.SelectTables(string_rate, hz * 2.0)
+        p.Blend8 = a.Blend
+        p.Blend16 = b.Blend
+        p.Blend4 = d.Blend
+        voicesdsp.StringToneBlock(&mut divider.Voices[i], &p, a.Low, a.High, b.Low, b.High, d.Low, d.High, left)
+    }
+    voicesdsp.StringEnsembleBuffers(
+        &mut divider.State,
+        &divider.Params,
+        divider.Clocks[..],
+        string_steps[..],
+        poly_sine[..],
+        divider.Delay[..],
+        left,
+        right,
+    )
+}

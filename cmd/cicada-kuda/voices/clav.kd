@@ -1,0 +1,116 @@
+pkg cicada.voices
+
+import (
+    lib.math
+    voicesdsp
+)
+
+struct clav_bank {
+    Keys: [88]voicesdsp.ClavKey,
+    Params: voicesdsp.ClavParams,
+    Trim: f32,
+    Rate: u32,
+}
+
+struct clav_track {
+    Voices: [8]voicesdsp.ClavVoice,
+    State: voicesdsp.ClavState,
+}
+
+var clav_banks: [3]clav_bank
+
+var clav: clav_track
+
+var clav_saved: [16]clav_track
+
+func is_clav(kind: u32) -> bool {
+    return kind >= 13 && kind <= 15
+}
+
+func prepare_clav(bank: &mut clav_bank, kind: u32, rate: u32) {
+    let sr = rate as f64
+    let pi = 3.141592653589793
+    let tau = 2.0 * pi
+    bank.Rate = rate
+    bank.Trim = trim(-5.68)
+    bank.Params = voicesdsp.ClavParams.{
+        Pickup: 2,
+        Click: 0.3,
+        GainTarget: 0.385,
+        DriveTarget: 1.0,
+        DcPole: math.ExpF64(-tau * 25.0 / sr) as f32,
+        LowAlpha: (1.0 - math.ExpF64(-tau * math.min(11000.0, sr * 0.22) / sr)) as f32,
+        ClickDecay: math.ExpF64(-1.0 / (0.0012 * sr)) as f32,
+        TailDecay: math.ExpF64(-1.0 / (0.003 * sr)) as f32,
+    }
+    var mute = 0.0
+    if kind == 14 {
+        mute = 0.8
+        bank.Params.Pickup = 0
+        bank.Trim = trim(-0.55)
+    } else if kind == 15 {
+        bank.Params.Pickup = 3
+        bank.Trim = trim(-5.62)
+    }
+    let release = math.ExpF64(-6.907755 / (0.035 * sr)) as f32
+    for i in 0..bank.Keys.len {
+        let note = (i + 21) as f64
+        let fundamental = frequency(note)
+        let t60 = (2.4 - 2.0 * mute) * math.Exp2F64((60.0 - note) / 48.0)
+        let key = &mut bank.Keys[i]
+        key.Lifetime = (math.min(12.0, t60 * 1.5) * sr) as u32
+        key.Count = 0
+        for m in 0..24 {
+            let h = (m + 1) as f64
+            let hz = fundamental * h * math.sqrt((1.0 + 0.000015 * h * h) / 1.000015)
+            if hz > 0.42 * sr {
+                break
+            }
+            let angle = tau * hz / sr
+            let decay = t60 / (1.0 + (0.014 + 0.09 * mute) * h * h)
+            key.Modes[m] = voicesdsp.ClavMode.{
+                C: math.CosRadiansF64(angle) as f32,
+                S: math.SinRadiansF64(angle) as f32,
+                R: math.ExpF64(-6.907755 / (decay * sr)) as f32,
+                Release: release,
+                Impulse: (math.SinRadiansF64(pi * h * 0.18) / h) as f32,
+                A: math.SinRadiansF64(pi * h * 0.12) as f32,
+                B: math.SinRadiansF64(pi * h * 0.72) as f32,
+            }
+            key.Count += 1
+        }
+    }
+}
+
+func reset_clav(kind: u32, rate: u32) {
+    let bank = &mut clav_banks[(kind - 13) as usize]
+    if bank.Rate != rate {
+        prepare_clav(bank, kind, rate)
+    }
+    clav = clav_track.{  }
+    clav.State.Gain = bank.Params.GainTarget
+    clav.State.Drive = bank.Params.DriveTarget
+}
+
+func trigger_clav(i: usize, note: u8, velocity: u8) {
+    let bank = &clav_banks[(instrument - 13) as usize]
+    voicesdsp.ClavTrigger(clav.Voices[..slots], &bank.Keys[i], &mut clav.State, &bank.Params, note, velocity)
+}
+
+func release_clav(note: u8) {
+    let bank = &clav_banks[(instrument - 13) as usize]
+    voicesdsp.ClavNoteOff(clav.Voices[..slots], &bank.Params, note, false)
+}
+
+func render_clav(left: []mut f32, right: []mut f32) {
+    let bank = &clav_banks[(instrument - 13) as usize]
+    voicesdsp.ClavBlock(
+        clav.Voices[..slots],
+        bank.Keys[..],
+        &mut clav.State,
+        &bank.Params,
+        bank.Trim,
+        left,
+        right,
+    )
+}

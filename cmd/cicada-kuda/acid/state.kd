@@ -1,0 +1,47 @@
+// One snapshot per sequenced track. Scratch buffers are overwritten on every block.
+pkg cicada.acid
+
+struct Snapshot {
+    patch: Params,
+    v: State,
+    up: [86]f64,
+    down: [86]f64,
+    diode: [5]f64,
+    ladder: [5]f64,
+}
+
+var saved: [16]Snapshot
+
+func Save(slot: usize) {
+    saved[slot].patch = patch
+    saved[slot].v = v
+    for i in 0..up.len {
+        saved[slot].up[i] = up[i]
+    }
+    for i in 0..down.len {
+        saved[slot].down[i] = down[i]
+    }
+    for i in 0..diode.len {
+        saved[slot].diode[i] = diode[i]
+    }
+    for i in 0..ladder.len {
+        saved[slot].ladder[i] = ladder[i]
+    }
+}
+
+func Load(slot: usize) {
+    patch = saved[slot].patch
+    v = saved[slot].v
+    for i in 0..up.len {
+        up[i] = saved[slot].up[i]
+    }
+    for i in 0..down.len {
+        down[i] = saved[slot].down[i]
+    }
+    for i in 0..diode.len {
+        diode[i] = saved[slot].diode[i]
+    }
+    for i in 0..ladder.len {
+        ladder[i] = saved[slot].ladder[i]
+    }
+}

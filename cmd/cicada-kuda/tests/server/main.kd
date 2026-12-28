@@ -1,0 +1,155 @@
+// Exercise the same parsed HTTP messages as the listener, without opening sockets.
+pkg servertest
+
+import (
+    cicada.audio
+    cicada.clip
+    cicada.studio
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+func route(req: []u8) -> studio.Route {
+    var sample: [60]u8
+    if !wav.Header(sample[..], 1, 48000) {
+        return studio.Route.{ Status: 500 }
+    }
+    let wave = audio.Parse(sample[..])
+    let initial = clip.Edit.{ Start: 1, End: 7, FadeIn: 2, FadeOut: 1, Gain: 90, Reverse: true }
+    if !clip.Valid(&wave, &initial) {
+        return studio.Route.{ Status: 500 }
+    }
+    let msg = web.Parse(req, false)
+    return studio.ParseRoute(req, &msg, b"http://127.0.0.1:12345", &wave, &initial)
+}
+
+func get(target: []u8, extra: []u8) -> studio.Route {
+    var req: [512]u8
+    var n = text.Put(req[..], 0, b"GET ")
+    n = text.Put(req[..], n, target)
+    n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: 127.0.0.1:12345\r\n")
+    n = text.Put(req[..], n, extra)
+    n = text.Put(req[..], n, b"\r\n")
+    return route(req[..n])
+}
+
+func edits() -> i32 {
+    let page = get(b"/", b"Sec-Fetch-Site: none\r\n")
+    if page.Status != 200 || !page.Page || !page.Edit.Reverse || page.Edit.Gain != 90 {
+        return 1
+    }
+    let sheet = get(b"/studio.css", b"Referer: http://127.0.0.1:12345/?end=5\r\n")
+    if sheet.Status != 200 || !sheet.Sheet {
+        return 2
+    }
+    // The unchecked checkbox disappears on submission. Other fields retain their defaults.
+    let preview = get(b"/preview.wav?%67ain=%32%30%30", b"Range: bytes=0-\r\n")
+    if preview.Status != 200 || preview.Page || preview.Download || preview.Sheet {
+        return 3
+    }
+    let edit = preview.Edit
+    if edit.Gain != 200 || edit.Reverse || edit.Start != 1 || edit.End != 7 || edit.FadeIn != 2 || edit.FadeOut != 1 {
+        return 4
+    }
+    let file = get(
+        b"/export.wav?end=5&start=0&reverse=1&gain=0&in=3&out=5",
+        b"Origin: http://127.0.0.1:12345\r\nSec-Fetch-Site: same-origin\r\n",
+    )
+    if file.Status != 200 || !file.Download || !file.Edit.Reverse || file.Edit.Gain != 0 {
+        return 5
+    }
+    if file.Edit.Start != 0 || file.Edit.End != 5 || file.Edit.FadeIn != 3 || file.Edit.FadeOut != 5 {
+        return 6
+    }
+    return 0
+}
+
+func invalid(target: []u8) -> bool {
+    let result = get(target, b"")
+    return result.Status == 400 && result.InvalidEdit
+}
+
+func rejected() -> i32 {
+    if !invalid(b"/?start=7") || !invalid(b"/?end=9") || !invalid(b"/preview.wav?start=6") {
+        return 10
+    }
+    if !invalid(b"/export.wav?in=7") || !invalid(b"/?out=7") || !invalid(b"/?gain=201") {
+        return 11
+    }
+    if !invalid(b"/?gain=-1") || !invalid(b"/?gain=20x") || !invalid(b"/?start=18446744073709551616") {
+        return 12
+    }
+    if !invalid(b"/?gain=1&%67ain=2") || !invalid(b"/?gain=%") || !invalid(b"/?gain=") {
+        return 13
+    }
+    if !invalid(b"/?unknown=0") || !invalid(b"/?reverse=0") || !invalid(b"/?start=0&") {
+        return 14
+    }
+    return 0
+}
+
+func routing() -> i32 {
+    if route(b"GET / HTTP/1.1\r\nHost: localhost:12345\r\n\r\n").Status != 403 {
+        return 20
+    }
+    if get(b"/export.wav", b"Origin: http://127.0.0.1:1234\r\n").Status != 403 {
+        return 21
+    }
+    if get(b"/preview.wav", b"Sec-Fetch-Site: cross-site\r\n").Status != 403 {
+        return 22
+    }
+    if get(b"/", b"Referer: http://127.0.0.1:123456/\r\n").Status != 403 {
+        return 23
+    }
+    if get(b"/", b"Host: 127.0.0.1:12345\r\n").Status != 400 {
+        return 24
+    }
+    if get(b"/preview.wav", b"Range: bytes=0-\r\nRange: bytes=1-\r\n").Status != 400 {
+        return 25
+    }
+    if get(b"/../kuda.toml", b"").Status != 404 {
+        return 26
+    }
+    if route(b"POST / HTTP/1.1\r\nHost: 127.0.0.1:12345\r\n\r\n").Status != 405 {
+        return 27
+    }
+    return 0
+}
+
+func spans(value: []u8, first: usize, end: usize) -> bool {
+    let span = studio.ByteRange(value, 68)
+    return span.first == first && span.end == end
+}
+
+func ranges() -> i32 {
+    if !spans(b"bytes=0-0", 0, 1) || !spans(b"bytes=44-47", 44, 48) || !spans(b"bytes=67-", 67, 68) {
+        return 30
+    }
+    if !spans(b"bytes=-8", 60, 68) || !spans(b"BYTES=-80", 0, 68) || !spans(b"bytes=4-99", 4, 68) {
+        return 31
+    }
+    if !spans(b"bytes=68-", 0, 0) || !spans(b"bytes=-0", 0, 0) || !spans(b"bytes=2-1", 0, 0) {
+        return 32
+    }
+    if !spans(b"bytes=2-3,5-8", 0, 0) || !spans(b"bytes=0-18446744073709551616", 0, 0) {
+        return 33
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let a = edits()
+    if a != 0 {
+        return a
+    }
+    let b = rejected()
+    if b != 0 {
+        return b
+    }
+    let c = routing()
+    if c != 0 {
+        return c
+    }
+    return ranges()
+}

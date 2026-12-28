@@ -1,0 +1,173 @@
+// The reference is Cicada's calibrated host renderer at 48 kHz, PCM24,
+// with dither and a three-second tail. Check the entire file in memory.
+pkg keysextra
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.voices
+    kudac
+    voicesdsp
+)
+
+var output: [3744068]u8
+
+func fixture(path: str, kind: u32, size: usize, golden: u64) -> !bool uses /fs:ro {
+    let source = fs.mmap_ro(path)?
+    defer fs.munmap(source)
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, source)
+    let opts = engine.Defaults()
+    if root == 0 || !schedule.Compile(source, tables, root, opts.Rate) {
+        return false
+    }
+    if schedule.Kind(0) != kind || engine.Render(output[..], &opts) != size {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..size {
+        h = (h ^ (output[i] as u64)) * 1099511628211u64
+    }
+    return h == golden
+}
+
+func continuation() -> u64 {
+    var left: [385]f32
+    var right: [385]f32
+    voices.NoteOff(54)
+    voices.NoteOn(73, 68)
+    voices.Block(left[..], right[..])
+    var h = 14695981039346656037u64
+    var active = false
+    for i in 0..left.len {
+        active = active || left[i] != 0.0 || right[i] != 0.0
+        h = (h ^ (math.f32_bits(left[i]) as u64)) * 1099511628211u64
+        h = (h ^ (math.f32_bits(right[i]) as u64)) * 1099511628211u64
+    }
+    if !active {
+        return 0
+    }
+    return h
+}
+
+// Interleave all sixteen tracks. Run long enough to reach the chorus taps.
+func pages(first: u32, n: usize) -> bool {
+    var expected: [16]u64
+    var left: [2049]f32
+    var right: [2049]f32
+    for i in 0..n {
+        let kind = first + (i as u32)
+        var count = i % 8 + 1
+        if kind == 24 {
+            count = 8
+        }
+        if !voices.ResetCount(kind, 48000, count) {
+            return false
+        }
+        voices.NoteOn(54, 93)
+        voices.Block(left[..], right[..])
+        voices.Save(i)
+        expected[i] = continuation()
+    }
+    for i in 0..n {
+        voices.Load(i)
+        if expected[i] == 0 || continuation() != expected[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func checked_buffers() -> bool {
+    var phases: [12]u64
+    var steps: [12]u64
+    var delay: [8192]f32
+    var sine: [1025]f32
+    var left: [1]f32
+    var right: [1]f32
+    var state: voicesdsp.StringState
+    let params = voicesdsp.StringParams.{ Ensemble: 1.0 }
+    delay[0] = 7.0
+    left[0] = 8.0
+    right[0] = 9.0
+    steps[0] = 1
+    voicesdsp.StringEnsembleBuffers(&mut state, &params, phases[..11], steps[..], sine[..], delay[..], left[..], right[..])
+    voicesdsp.StringEnsembleBuffers(&mut state, &params, phases[..], steps[..11], sine[..], delay[..], left[..], right[..])
+    voicesdsp.StringEnsembleBuffers(&mut state, &params, phases[..], steps[..], sine[..], delay[..8191], left[..], right[..])
+    voicesdsp.StringEnsembleBuffers(&mut state, &params, phases[..], steps[..], sine[..1024], delay[..], left[..], right[..])
+    voicesdsp.StringEnsembleBuffers(&mut state, &params, phases[..], steps[..], sine[..], delay[..], left[..], right[..0])
+    return phases[0] == 0 && state.Frames == 0 && delay[0] == 7.0 && left[0] == 8.0 && right[0] == 9.0
+}
+
+func main() -> !i32 uses /fs:ro {
+    if !checked_buffers() {
+        return 1
+    }
+    if !pages(7, 16) || !pages(23, 2) {
+        return 2
+    }
+    if voices.ResetCount(24, 48000, 7) || voices.Reset(24, 192000) {
+        return 3
+    }
+    if !voices.Reset(23, 192000) || continuation() == 0 {
+        return 4
+    }
+    if !fixture("examples/keys/tine_ep.cicada", 7, 3424070, 0xc482aab67a3be522u64)? {
+        return 7
+    }
+    if !fixture("examples/keys/tine_bell.cicada", 8, 3424070, 0xb4ad5dcbb802b094u64)? {
+        return 8
+    }
+    if !fixture("examples/keys/tine_bark.cicada", 9, 3424070, 0xffb1605d8403298fu64)? {
+        return 9
+    }
+    if !fixture("examples/keys/tine_tremolo.cicada", 10, 3424070, 0x28d7aa13e06d174du64)? {
+        return 10
+    }
+    if !fixture("examples/keys/reed_ep.cicada", 11, 3424070, 0x17e74c69161e560du64)? {
+        return 11
+    }
+    if !fixture("examples/keys/reed_tremolo.cicada", 12, 3424070, 0x2bba3ef0d7a518c2u64)? {
+        return 12
+    }
+    if !fixture("examples/keys/clav.cicada", 13, 3424070, 0xf18bd6624c10f417u64)? {
+        return 13
+    }
+    if !fixture("examples/keys/clav_muted.cicada", 14, 3424070, 0xb5899c9c6283fedau64)? {
+        return 14
+    }
+    if !fixture("examples/keys/clav_hollow.cicada", 15, 3424070, 0xfdefff0042bcd1c7u64)? {
+        return 15
+    }
+    if !fixture("examples/keys/tonewheel_organ.cicada", 16, 3424070, 0x9a7a5efc4425e42du64)? {
+        return 16
+    }
+    if !fixture("examples/keys/organ_jazz.cicada", 17, 3424070, 0x74d7d03ead6bcf9cu64)? {
+        return 17
+    }
+    if !fixture("examples/keys/organ_full.cicada", 18, 3424070, 0x28ead63becb48deeu64)? {
+        return 18
+    }
+    if !fixture("examples/keys/organ_soft.cicada", 19, 3424070, 0x4cbd6fef3610d6e8u64)? {
+        return 19
+    }
+    if !fixture("examples/keys/brass_stab.cicada", 20, 3424070, 0xdebd86e6ea17107u64)? {
+        return 20
+    }
+    if !fixture("examples/keys/soft_pad.cicada", 21, 3424070, 0x913db0f9f9ddbd5eu64)? {
+        return 21
+    }
+    if !fixture("examples/keys/sync_lead.cicada", 22, 3424070, 0x1743ccd488343242u64)? {
+        return 22
+    }
+    if !fixture("examples/keys/string_machine.cicada", 23, 3424070, 0xa88e081e128c9327u64)? {
+        return 23
+    }
+    if !fixture("examples/fx/channel-strip.cicada", 6, 3744068, 0xe491779c347dba4cu64)? {
+        return 24
+    }
+    if !fixture("examples/modeled-piano.cicada", 24, 3744068, 0x86c98235ce6d82d6u64)? {
+        return 25
+    }
+    return 0
+}

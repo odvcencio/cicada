@@ -1,0 +1,342 @@
+pkg keystest
+
+import (
+    cicada.schedule
+    cicada.voices
+    kudac
+)
+
+// Fold the channel words in frame order. An odd block size crosses both
+// the 32-frame FM tiles and the 64-frame PolyKeys tiles.
+func span(initial: u64, n: usize) -> u64 {
+    var left: [257]f32
+    var right: [257]f32
+    var h = initial
+    var i: usize = 0
+    while i < n {
+        var take = n - i
+        if take > left.len {
+            take = left.len
+        }
+        voices.Block(left[..take], right[..take])
+        for j in 0..take {
+            h = (h ^ (math.f32_bits(left[j]) as u64)) * 1099511628211u64
+            h = (h ^ (math.f32_bits(right[j]) as u64)) * 1099511628211u64
+        }
+        i = i + take
+    }
+    return h
+}
+
+// Exercise both pitch limits, ignored inputs, all eight slots, wrap of
+// the chorus line, stealing a released slot, retriggering and release.
+func exercise() -> u64 {
+    voices.NoteOn(20, 100)
+    voices.NoteOn(109, 100)
+    voices.NoteOn(60, 128)
+    var h = span(14695981039346656037u64, 17)
+    voices.NoteOn(21, 1)
+    var left: [2]f32
+    var right: [1]f32
+    left[1] = 1.0
+    right[0] = 1.0
+    voices.Block(left[..], right[..])
+    if left[1] != 0.0 || right[0] != 0.0 {
+        return 0
+    }
+    voices.Block(left[..0], right[..0])
+    h = span(h, 257)
+    for i in 0..7 {
+        voices.NoteOn((108usize - 11 * i) as u8, (127usize - 9 * i) as u8)
+    }
+    h = span(h, 8193)
+    voices.NoteOff(21)
+    voices.NoteOn(72, 95)
+    voices.NoteOn(108, 76)
+    h = span(h, 129)
+    voices.NoteOn(72, 0)
+    for i in 0..7 {
+        voices.NoteOff((108usize - 11 * i) as u8)
+    }
+    return span(h, 2051)
+}
+
+// Reference words come from host/keyboard.DefaultSpec, NewCalibrated
+// and scalar NextStereo with the cicada_go_dsp tag.
+func defaults() -> i32 {
+    let rates: [4]u32 = [44100, 48000, 96000, 192000]
+    let bass: [4]u64 = [
+        9010117247180227320u64,
+        4906445162472736291u64,
+        3522726500790341475u64,
+        10951803542486737182u64,
+    ]
+    let poly: [4]u64 = [
+        1504848204955544984u64,
+        4559077487466564559u64,
+        11766874373196078598u64,
+        2958702116684836119u64,
+    ]
+    let ep: [4]u64 = [
+        11011744334144584939u64,
+        7443711722130385964u64,
+        1624034524566075847u64,
+        2606523227628716661u64,
+    ]
+    let bell: [4]u64 = [
+        4382151016172739552u64,
+        16895290000091312388u64,
+        3655678925456480274u64,
+        9816165178841575653u64,
+    ]
+    for i in 0..rates.len {
+        if !voices.Reset(2, rates[i]) || exercise() != bass[i] {
+            return 10 + (i as i32)
+        }
+        if !voices.Reset(3, rates[i]) || exercise() != poly[i] {
+            return 20 + (i as i32)
+        }
+        if !voices.Reset(4, rates[i]) || exercise() != ep[i] {
+            return 50 + (i as i32)
+        }
+        if !voices.Reset(5, rates[i]) || exercise() != bell[i] {
+            return 60 + (i as i32)
+        }
+    }
+    return 0
+}
+
+// A zero count, explicit eight and an omitted count are equivalent.
+func limits() -> i32 {
+    let bass: [8]u64 = [
+        11051082822129373854u64,
+        12503019693264135308u64,
+        16167911125193390598u64,
+        12959976904930081543u64,
+        1837070872461292611u64,
+        7502062586773378972u64,
+        10915895276688431446u64,
+        4906445162472736291u64,
+    ]
+    let poly: [8]u64 = [
+        3496371668074105742u64,
+        15144676487076639371u64,
+        12797388737515842234u64,
+        8696112992239084953u64,
+        8796814009187278493u64,
+        11358239679750493295u64,
+        14970557483868941581u64,
+        4559077487466564559u64,
+    ]
+    let ep: [8]u64 = [
+        15516875935631840740u64,
+        11815792150411763558u64,
+        18309183513027934740u64,
+        2892409379335484973u64,
+        18358789683745843876u64,
+        14024046570923241198u64,
+        7198858102390323532u64,
+        7443711722130385964u64,
+    ]
+    let bell: [8]u64 = [
+        11992826372974495348u64,
+        448112441339179577u64,
+        2725701457413274891u64,
+        190904154124046612u64,
+        1850409910825781778u64,
+        5950930527047205157u64,
+        15881371703230947344u64,
+        16895290000091312388u64,
+    ]
+    for n in 0..9 {
+        var i: usize = 7
+        if n != 0 {
+            i = n - 1
+        }
+        if !voices.ResetCount(2, 48000, n) || exercise() != bass[i] {
+            return 30 + (n as i32)
+        }
+        if !voices.ResetCount(3, 48000, n) || exercise() != poly[i] {
+            return 40 + (n as i32)
+        }
+        if !voices.ResetCount(4, 48000, n) || exercise() != ep[i] {
+            return 70 + (n as i32)
+        }
+        if !voices.ResetCount(5, 48000, n) || exercise() != bell[i] {
+            return 80 + (n as i32)
+        }
+    }
+    return 0
+}
+
+func resume() -> u64 {
+    let h = span(1, 769)
+    voices.NoteOff(64)
+    voices.NoteOn(85, 95)
+    return span(h, 8195)
+}
+
+// Compare each uninterrupted continuation with one resumed after
+// the other keyboard tracks have reused the active instrument.
+func pages() -> i32 {
+    var expected: [16]u64
+    for i in 0..16 {
+        let kind = (i % 4) as u32 + 2
+        if voices.IsFm(kind) {
+            var patch = voices.FmDefaults(kind)
+            patch.Ops[0].Ratio = 1.0f32 + (i as f32) * 0.125f32
+            patch.Gain = 0.15f32 + (i as f32) * 0.05f32
+            if i < 8 {
+                patch.Sustain = 1.0
+            }
+            if !voices.ResetFm(48000, i % 8 + 1, &patch) {
+                return 91
+            }
+        } else if !voices.ResetCount(kind, 48000, i % 8 + 1) {
+            return 92
+        }
+        voices.NoteOn(64, (99 + i) as u8)
+        span(1, 513 + i)
+        voices.Save(i)
+        expected[i] = resume()
+    }
+    for i in 0..16 {
+        voices.Load(i)
+        if expected[i] != resume() {
+            return 100 + (i as i32)
+        }
+    }
+    return 0
+}
+
+func compile(src: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, 48000)
+}
+
+// Stopped tracks exercise the real grammar, unit conversion and route
+// selection separately from the synthetic events in exercise(). The
+// checksums use the same scalar reference as defaults().
+func custom() -> i32 {
+    if !compile(
+        b"track b fm_bass { gain = 41% sustain = 0.5 stereo_spread = 1 op1_ratio = 1.75 op1_attack = 0ms op1_decay = 0 op1_amp_sustain = 0.6 op1_detune = -13.7 op1_release = 5ms op1_key_tracking = 10% op1_level = 0.4 op1_velocity = 0.3 op1_pan = -0.9 op1_feedback = 0.25 op1_output = 0.8 route2_1 = 0.75 route6_1 = 1.5 op4_level = 0 route5_3 = 2 } scene a { b = off } song { a }",
+    ) {
+        return 120
+    }
+    let bass = schedule.FmPatch(0)
+    if !voices.ResetFm(48000, 0, &bass) || exercise() != 13565190869801062718u64 {
+        return 121
+    }
+    if !compile(
+        b"track ep fm_ep { gain = 0.41 sustain = on stereo_spread = 1 op1_ratio = 1.75 op1_attack = 0 op1_decay = 0s op1_amp_sustain = 0.6 op1_detune = -13.7 op1_release = 0.005s op1_key_tracking = 0.1 op1_level = 0.4 op1_velocity = 0.3 op1_pan = -0.9 op1_feedback = 0.25 op1_output = 0.8 route2_1 = 0.75 route6_1 = 1.5 op4_level = 0 route5_3 = 2 } track bell bell_keys { op2_ratio = 2 op3_pan = 0 op4_ratio = 4 op5_ratio = 3 op5_output = 0 } scene a { ep = off bell = off } song { a }",
+    ) {
+        return 122
+    }
+    let ep = schedule.FmPatch(0)
+    let bell = schedule.FmPatch(1)
+    if !voices.ResetFm(48000, 0, &ep) || exercise() != 3518360598251943907u64 {
+        return 123
+    }
+    if !voices.ResetFm(48000, 0, &bell) || exercise() != 9726845314341231139u64 {
+        return 124
+    }
+    return 0
+}
+
+func rejects(src: []u8, problem: str) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && !schedule.Compile(src, tables, root, 48000) && schedule.Error() == problem
+}
+
+func invalid() -> i32 {
+    if !rejects(
+        b"track t fm_bass { op1_release = 4ms } scene a { t = off } song { a }",
+        "FM parameter outside its range",
+    ) {
+        return 125
+    }
+    if !rejects(
+        b"track t fm_bass { op4_level = 2 op4_level = 3 } scene a { t = off } song { a }",
+        "repeated FM parameter",
+    ) {
+        return 126
+    }
+    if !rejects(
+        b"track t fm_bass { route3_3 = 1 } scene a { t = off } song { a }",
+        "FM routes must feed lower numbered operators",
+    ) {
+        return 127
+    }
+    if !rejects(
+        b"track t fm_bass { route3_4 = 0 } scene a { t = off } song { a }",
+        "FM routes must feed lower numbered operators",
+    ) {
+        return 128
+    }
+    if !rejects(
+        b"track t fm_bass { op1_output = 0 op2_level = 0 } scene a { t = off } song { a }",
+        "FM patch requires a carrier with positive level and output",
+    ) {
+        return 129
+    }
+    if !rejects(
+        b"track t fm_bass { op3_pan = 5ms } scene a { t = off } song { a }",
+        "invalid FM value or unit",
+    ) {
+        return 130
+    }
+    if !rejects(
+        b"track t fm_bass { op7_level = 0.25 } scene a { t = off } song { a }",
+        "unknown FM parameter",
+    ) {
+        return 131
+    }
+    if !rejects(
+        b"track t fm_bass { op1_ratio = 32.0000002 } scene a { t = off } song { a }",
+        "FM parameter outside its range",
+    ) {
+        return 132
+    }
+    var bad = voices.FmDefaults(2)
+    bad.Ops[0].Route[0] = 1.0
+    if voices.ResetFm(48000, 0, &bad) || voices.ValidFm(&bad) {
+        return 133
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let controls = custom()
+    if controls != 0 {
+        return controls
+    }
+    let malformed = invalid()
+    if malformed != 0 {
+        return malformed
+    }
+    let restore = pages()
+    if restore != 0 {
+        return restore
+    }
+    let result = defaults()
+    if result != 0 {
+        return result
+    }
+    let bounded = limits()
+    if bounded != 0 {
+        return bounded
+    }
+    if voices.Reset(999, 48000) || voices.Reset(3, 32000) || voices.Reset(1, 48000) || voices.ResetCount(2, 48000, 9) {
+        return 1
+    }
+    var left: [1]f32 = [1.0]
+    var right: [1]f32 = [1.0]
+    voices.NoteOn(64, 100)
+    voices.Block(left[..], right[..])
+    if left[0] != 0.0 || right[0] != 0.0 {
+        return 2
+    }
+    return 0
+}

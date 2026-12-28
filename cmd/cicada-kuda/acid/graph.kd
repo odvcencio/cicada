@@ -1,0 +1,31 @@
+// Graph and acid voices share the same lazily prepared band-limited tables.
+pkg cicada.acid
+
+import graphdsp
+
+func GraphWave(base: u32, hz: []f32, width: []f32, pulse: bool, start: f64, dst: []mut f32) -> f64 {
+    var curve: [256]graphdsp.WavePoint
+    if hz.len != dst.len || dst.len > curve.len || (width.len != 0 && width.len != dst.len) {
+        return start
+    }
+    bank(base)
+    graphdsp.WavePoints(hz, curve[..hz.len], (base as f64) * 2.0, (base as f64) * 0.49, 3.0, 144)
+    var at = 0usize
+    var phase = start
+    while at < dst.len {
+        let band = curve[at].Band
+        var end = at + 1
+        while end < dst.len && curve[end].Band == band { end += 1 }
+        if band < 0 {
+            for i in at..end { dst[i] = 0.0 }
+        } else {
+            let low = prepare(band as usize)
+            let high = prepare((band as usize) + 1)
+            var duty = width[..0]
+            if width.len != 0 { duty = width[at..end] }
+            phase = graphdsp.TableCurve(tables[low..low + N], tables[high..high + N], curve[at..end], phase, pulse, duty, dst[at..end])
+        }
+        at = end
+    }
+    return phase
+}

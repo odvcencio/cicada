@@ -1,0 +1,228 @@
+// The legacy grand models eight hammers acting on an 88-key harp. The
+// prepared modes and board coefficients are shared for a single rate.
+pkg cicada.voices
+
+import (
+    lib.math
+    pianodsp
+)
+
+struct piano_track {
+    Voices: [8]pianodsp.PianoVoice,
+    State: pianodsp.PianoState,
+}
+
+var grand: piano_track
+
+var piano_saved: [16]piano_track
+
+var piano_keys: [88]pianodsp.PianoKey
+
+var piano_velocities: [88]f32
+
+var piano_params: pianodsp.PianoParams
+
+var piano_initial: pianodsp.PianoState
+
+var piano_trim: f32
+
+func resonator(hz: f64, tau: f64, rate: f64, gain: f64) -> pianodsp.PianoResonator {
+    let angle = 6.283185307179586 * hz / rate
+    return pianodsp.PianoResonator.{
+        C: math.CosRadiansF64(angle) as f32,
+        S: math.SinRadiansF64(angle) as f32,
+        Decay: math.ExpF64(-1.0 / (tau * rate)) as f32,
+        Gain: (gain * 48000.0 / rate) as f32,
+    }
+}
+
+func piano_stiffness(note: f64) -> f64 {
+    if note < 48.0 {
+        return 0.00012 + 0.00018 * math.Exp2F64((36.0 - note) / 12.0)
+    }
+    return 0.00012 + 0.00016 * math.Exp2F64((note - 60.0) / 12.0)
+}
+
+func tune_grand(index: usize, rate: f64) {
+    let note = (index + 21) as f64
+    let hz = frequency(note)
+    let stiffness = piano_stiffness(note)
+    let height = math.Exp2F64((48.0 - note) / 24.0)
+    let position = 0.115 + 0.025 * height / (1.0 + height)
+    let mass = 0.0045 * math.Exp2F64((60.0 - note) / 18.0)
+    let hammer_mass = 0.012 - 0.007 * (index as f64) / 87.0
+    let t60 = 8.0 * math.Exp2F64((60.0 - note) / 28.0)
+    piano_velocities[index] = (0.7 + 0.6 * (index as f64) / 87.0) as f32
+    let k = &mut piano_keys[index]
+    k.Count = 0
+    k.InverseHammerMass = (1.0 / hammer_mass) as f32
+    k.Stiffness = (350000000000.0 * math.Exp2F64((note - 60.0) / 24.0)) as f32
+    k.Pan = (0.18 * (note - 64.0) / 44.0) as f32
+    k.Damper = math.ExpF64(-6.907755 / (0.14 * rate)) as f32
+    k.Lifetime = (math.min(28.0, t60 * 1.5) * rate) as u32
+    k.Compliance = piano_params.HammerStep * piano_params.HammerStep * k.InverseHammerMass
+    var strings = 3usize
+    if note < 33.0 {
+        strings = 1
+    } else if note < 48.0 {
+        strings = 2
+    }
+    for i in 0..(48usize / strings) {
+        let h = (i + 1) as f64
+        let base = hz * h * math.sqrt((1.0 + stiffness * h * h) / (1.0 + stiffness))
+        let strike = math.SinRadiansF64(3.141592653589793 * h * position)
+        var sign = 1.0
+        if i % 2 == 1 {
+            sign = -1.0
+        }
+        for j in 0..strings {
+            let detune = ((j as f64) - ((strings - 1) as f64) * 0.5) * 1.4
+            let partial = base * math.Exp2F64(detune / 1200.0)
+            if partial >= 0.42 * rate {
+                continue
+            }
+            let omega = 6.283185307179586 * partial
+            let tau = t60 / 6.907755 / (1.0 + 0.025 * (h * h) + partial / 16000.0)
+            let angle = omega / rate
+            let m = pianodsp.PianoMode.{
+                C: math.CosRadiansF64(angle) as f32,
+                S: math.SinRadiansF64(angle) as f32,
+                Decay: math.ExpF64(-1.0 / (tau * rate)) as f32,
+                SubC: math.CosRadiansF64(angle / 4.0) as f32,
+                SubS: math.SinRadiansF64(angle / 4.0) as f32,
+                SubDecay: math.ExpF64(-1.0 / (tau * rate * 4.0)) as f32,
+                Strike: strike as f32,
+                Impulse: (2.0 * strike / (mass * omega * rate * 4.0)) as f32,
+                Bridge: (sign * hz * h * 0.18 / (strings as f64) * partial * partial / (partial * partial + 12100.0)) as f32,
+            }
+            k.Modes[k.Count] = m
+            k.Count += 1
+            k.Compliance = k.Compliance + m.Strike * m.SubS * m.Impulse * m.SubDecay
+        }
+    }
+}
+
+func prepare_grand(rate: u32) {
+    let sr = rate as f64
+    let tau = 6.283185307179586
+    piano_trim = math.Exp10F64(12.97 / 20.0) as f32
+    piano_params = pianodsp.PianoParams.{
+        Rate: rate,
+        Flush: true,
+        HammerStep: (1.0 / (sr * 4.0)) as f32,
+        PedalAlpha: (1.0 - math.ExpF64(-1.0 / (0.004 * sr))) as f32,
+        DamperAlpha: (1.0 - math.ExpF64(-1.0 / (0.006 * sr))) as f32,
+        DcPole: math.ExpF64(-tau * 12.0 / sr) as f32,
+        LowAlpha: (1.0 - math.ExpF64(-tau * 9000.0 / sr)) as f32,
+        TailDecay: math.ExpF64(-8.0 / ((rate / 250) as f64)) as f32,
+    }
+    let damped = math.ExpF64(-1.0 / (0.025 * sr)) as f32
+    for i in 0..piano_keys.len {
+        tune_grand(i, sr)
+        let hz = frequency((i + 21) as f64)
+        piano_initial.Harp[i] = resonator(hz, 1.8 + 2.2 / (1.0 + hz / 400.0), sr, 0.000045)
+        piano_initial.Harp[i].Damped = damped
+    }
+    let board: [12]f64 = [73.0, 109.0, 164.0, 233.0, 349.0, 523.0, 784.0, 1174.0, 1760.0, 2640.0, 3960.0, 5940.0]
+    for i in 0..board.len {
+        let hz = board[i]
+        piano_initial.Board[i] = resonator(hz, 1.0 / (3.141592653589793 * (18.0 + 0.22 * hz)), sr, 0.012)
+    }
+}
+
+func reset_grand(rate: u32) {
+    if piano_params.Rate != rate {
+        prepare_grand(rate)
+    }
+    grand = piano_track.{ State: piano_initial }
+}
+
+func PianoSustain(pedal: f32) {
+    if instrument == 24 && pedal >= 0.0 && pedal <= 1.0 {
+        grand.State.PedalTarget = pedal
+    } else if instrument == 27 && pedal >= 0.0 && pedal <= 1.0 {
+        modal.Pedal = pedal >= 0.5
+    }
+}
+
+// A repeated note strikes the moving string again. For a new note choose
+// a free hammer, then the oldest released hammer, then the oldest held.
+func hammer_slot(note: u8) -> usize {
+    var best = 0usize
+    var free = grand.Voices.len
+    for i in 0..grand.Voices.len {
+        let v = &grand.Voices[i]
+        if v.Active && v.Note == note {
+            return i
+        }
+        if !v.Active && free == grand.Voices.len {
+            free = i
+        }
+        let prior = &grand.Voices[best]
+        if (!v.Held && prior.Held) || (v.Held == prior.Held && v.Age > prior.Age) {
+            best = i
+        }
+    }
+    if free < grand.Voices.len {
+        return free
+    }
+    return best
+}
+
+func trigger_grand(index: usize, note: u8, velocity: u8) {
+    grand.State.Excited = true
+    let n = hammer_slot(note)
+    if grand.Voices[n].Active && grand.Voices[n].Note != note {
+        let old = &grand.Voices[n]
+        let prev = (old.Note as usize) - 21
+        let pan = piano_keys[prev].Pan
+        grand.State.TailL += old.Last * (1.0f32 - pan)
+        grand.State.TailR += old.Last * (1.0f32 + pan)
+        grand.State.TailFrames = piano_params.Rate / 250
+        if old.Held {
+            grand.State.Held[prev] = 0
+        }
+        grand.Voices[n] = pianodsp.PianoVoice.{  }
+    }
+    let v = &mut grand.Voices[n]
+    v.Active = true
+    v.Note = note
+    v.Held = true
+    v.Contact = true
+    v.Touched = false
+    v.Age = 0
+    grand.State.Held[index] = 1
+    let key = &piano_keys[index]
+    var displacement = 0.0f32
+    for j in 0..(key.Count as usize) {
+        displacement += v.State[j].Q * key.Modes[j].Strike
+    }
+    let x = (velocity as f32) / 127.0f32
+    v.HammerPosition = displacement - 0.00015f32
+    v.HammerVelocity = piano_velocities[index] + 4.8f32 * (x * x)
+    v.Damping = 1.0
+}
+
+func release_grand(note: u8) {
+    if note < 21 || note > 108 {
+        return
+    }
+    grand.State.Held[(note as usize) - 21] = 0
+    for i in 0..grand.Voices.len {
+        if grand.Voices[i].Note == note {
+            grand.Voices[i].Held = false
+        }
+    }
+}
+
+func render_grand(left: []mut f32, right: []mut f32) {
+    pianodsp.PianoBlock(
+        grand.Voices[..],
+        piano_keys[..],
+        &mut grand.State,
+        &piano_params,
+        piano_trim,
+        left,
+        right,
+    )
+}

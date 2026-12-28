@@ -1,0 +1,278 @@
+// Each sample is a running sum in increasing harmonic order. Mip levels
+// take snapshots at powers of two, before normalizing by the full-band peak.
+pkg cicada.voices
+
+import (
+    lib.math
+    wavesdsp
+)
+
+struct wave_track {
+    Table: usize,
+    State: wavesdsp.WaveState,
+    Params: wavesdsp.WaveParams,
+    Voices: [12]wavesdsp.WaveVoice,
+}
+
+var wave: wave_track
+
+var wave_saved: [16]wave_track
+
+var wave_frames: [96]wavesdsp.WaveFrame
+
+var wave_ready: [12]bool
+
+func gaussian(f: f64, center: f64, width: f64) -> f64 {
+    let d = (f - center) / width
+    return math.ExpF64(-0.5 * (d * d))
+}
+
+func blend(a: f64, b: f64, x: f64) -> f64 {
+    return (1.0 - x) * a + x * b
+}
+
+func classic_partial(h: usize, t: f64, analog: bool) -> f64 {
+    let f = h as f64
+    var fundamental = 0.0
+    if h == 1 {
+        fundamental = 1.0
+    } else if analog && h == 2 {
+        fundamental = 0.22
+    }
+    var triangle = 0.0
+    var square = 0.0
+    if h % 2 == 1 {
+        triangle = 1.0 / (f * f)
+        if h % 4 == 3 {
+            triangle = -triangle
+        }
+        square = 1.0 / f
+    }
+    if t < 0.25 {
+        return blend(fundamental, triangle, t * 4.0)
+    }
+    var saw = 1.0 / f
+    if analog {
+        saw = 1.0 / math.PowF64(f, 0.96)
+    }
+    if h % 2 == 0 {
+        saw = -saw
+    }
+    if t < 0.5 {
+        return blend(triangle, saw, (t - 0.25) * 4.0)
+    }
+    var width = 0.18
+    if analog {
+        square = saw * (0.65 + 0.35 * math.CosRadiansF64(f * 0.27))
+        width = 0.32
+    }
+    if t < 0.75 {
+        return blend(saw, square, (t - 0.5) * 4.0)
+    }
+    return blend(square, math.SinRadiansF64(3.141592653589793 * f * width) / f, (t - 0.75) * 4.0)
+}
+
+func drawbar_partials(t: f64, c: []mut f64, phase: []mut f64) {
+    let h: [9]usize = [1, 2, 3, 4, 6, 8, 10, 12, 16]
+    let levels: [36]f64 = [
+        1.0,
+        0.9,
+        1.0,
+        0.9,
+        0.1,
+        0.7,
+        0.85,
+        0.95,
+        0.0,
+        0.6,
+        0.7,
+        0.85,
+        0.0,
+        0.25,
+        0.65,
+        0.8,
+        0.0,
+        0.1,
+        0.45,
+        0.75,
+        0.0,
+        0.0,
+        0.35,
+        0.7,
+        0.0,
+        0.0,
+        0.25,
+        0.55,
+        0.0,
+        0.0,
+        0.18,
+        0.45,
+        0.0,
+        0.0,
+        0.12,
+        0.38,
+    ]
+    var seg = (t * 3.0) as usize
+    if seg > 2 {
+        seg = 2
+    }
+    for i in 0..h.len {
+        let at = i * 4 + seg
+        c[h[i]] = blend(levels[at], levels[at + 1], t * 3.0 - (seg as f64))
+        phase[h[i]] = (i as f64) * 0.47
+    }
+}
+
+func harmonics(table: usize, t: f64, c: []mut f64, phase: []mut f64) {
+    if table == 10 {
+        drawbar_partials(t, c, phase)
+        return
+    }
+    let limit: [12]usize = [256, 256, 160, 192, 140, 256, 256, 256, 160, 192, 16, 192]
+    for h in 1..limit[table] + 1 {
+        let f = h as f64
+        if table == 0 || table == 5 {
+            c[h] = classic_partial(h, t, table == 5)
+        } else if table == 1 {
+            let comb = 0.55 + 0.45 * math.CosRadiansF64(f * (1.5 + 5.5 * t) * 0.35)
+            c[h] = (1.0 / f) * comb
+            if h <= 4 {
+                c[h] *= 1.35
+            }
+            phase[h] = ((h % 3) as f64) * t * 0.9
+        } else if table == 2 {
+            let form = 6.0 + 14.0 * math.SinRadiansF64(t * 3.141592653589793 * 0.85)
+            let env = gaussian(f, 2.2 + 6.5 * t, 1.8) + 0.75 * gaussian(f, form, 2.8) + 0.35 * gaussian(f, 18.0 + 10.0 * t, 4.0)
+            c[h] = env * (1.0 / math.PowF64(f, 0.35)) + 0.04 / f
+        } else if table == 3 {
+            let roll = math.ExpF64(-0.08 * f / (0.4 + 1.4 * t))
+            if h == 1 {
+                c[h] = 1.0
+            } else if h == 2 || h == 3 || h == 5 || h == 7 || h == 11 || h == 13 {
+                c[h] = 0.72 * roll
+            } else if h % 2 == 1 {
+                c[h] = 0.28 * t * roll
+            } else {
+                c[h] = 0.15 * (1.0 - t) * roll
+            }
+            phase[h] = f * 0.41 * t
+        } else if table == 4 {
+            var form = gaussian(f, 2.0 + 4.0 * t, 2.1) + 0.65 * gaussian(f, 5.5 + 8.5 * t, 3.4)
+            if h % 2 == 1 && h > 5 {
+                form *= 1.25
+            }
+            c[h] = form / (1.0 + 0.04 * f)
+        } else if table == 6 {
+            c[h] = math.SinRadiansF64(3.141592653589793 * f * (0.5 - 0.44 * t)) / f
+        } else if table == 7 {
+            let cutoff = 2.5 + 42.0 * t * t
+            var base = 1.0 / f
+            if h % 2 == 0 {
+                base = -base * (0.6 + 0.4 * t)
+            }
+            let q = f / cutoff
+            let lp = 1.0 / (1.0 + q * q)
+            c[h] = base * lp * (1.0 + 1.4 * t * gaussian(f, cutoff * 0.85, math.max(1.0, cutoff * 0.2)))
+        } else if table == 8 {
+            if h == 1 {
+                c[h] = 1.0
+                continue
+            }
+            let roll = math.ExpF64(-(f - 1.0) / (0.8 + 4.2 * t))
+            var odd = 1.0
+            if h % 2 == 0 {
+                odd = 1.15
+            }
+            c[h] = 0.55 * (0.25 + 3.4 * t) * roll * odd * (0.65 + 0.35 * math.CosRadiansF64(f * 0.8))
+            phase[h] = f * 0.31 * t
+        } else if table == 9 {
+            if h == 1 {
+                c[h] = 1.0
+                continue
+            }
+            let bright = 1.0 - 0.88 * t
+            let w = math.ExpF64(-0.14 * f * (1.4 - bright)) / math.PowF64(f, 0.72)
+            c[h] = w * (0.25 + 0.75 * bright)
+            phase[h] = f * 0.19
+        } else {
+            if h == 1 {
+                c[h] = 1.0
+            } else if h == 2 || h == 3 || h == 4 || h == 6 || h == 9 {
+                c[h] = (0.45 + 0.4 * t) / math.PowF64(f, 0.55)
+            } else {
+                c[h] = (0.18 + 0.45 * t) * math.ExpF64(-f / 26.0) / f
+            }
+            phase[h] = f * f * 0.13 + f * t * 1.7
+        }
+    }
+}
+
+func wave_frame(table: usize, index: usize, frame: &mut wavesdsp.WaveFrame) {
+    var c: [257]f64
+    var phase: [257]f64
+    harmonics(table, (index as f64) / 7.0, c[..], phase[..])
+    var peak = 0.0
+    for i in 0..1024 {
+        let angle = 6.283185307179586 * (i as f64) / 1024.0
+        var sum = 0.0
+        var h = 1usize
+        for j in 0..9 {
+            let limit = 1usize << j
+            while h <= limit {
+                if c[h] != 0.0 {
+                    sum += c[h] * math.SinRadiansF64((h as f64) * angle + phase[h])
+                }
+                h += 1
+            }
+            frame.Mips[9 - j][i] = sum as f32
+        }
+        // These presets have no partials above 256.
+        frame.Mips[0][i] = sum as f32
+        peak = math.max(peak, math.abs(sum))
+    }
+    for j in 0..10 {
+        frame.Mips[j][1024] = frame.Mips[j][0]
+        if peak > 0.000001 {
+            let scale = (0.85 / peak) as f32
+            for i in 0..1025 {
+                frame.Mips[j][i] *= scale
+            }
+        }
+    }
+}
+
+func reset_wave(rate: f64, p: &Texture) {
+    if !wave_ready[p.Table] {
+        for i in 0..8 {
+            wave_frame(p.Table, i, &mut wave_frames[p.Table * 8 + i])
+        }
+        wave_ready[p.Table] = true
+    }
+    let c = &p.Wave
+    let studio = p.Filter != 0 || c.Drive != 0.0 || c.Sub != 0.0 || p.FilterDecay != 0.0 || c.VelCutoff != 0.0 || c.Keytrack != 0.0 || p.Glide != 0.0 || c.MorphEnv != 0.0 || c.LFOMorph != 0.0 || c.LFOCutoff != 0.0 || c.LFOPitch != 0.0
+    wave = wave_track.{ Table: p.Table }
+    wave.State.Controls = p.Wave
+    wave.Params = wavesdsp.WaveParams.{
+        Goal: p.Wave,
+        Rate: rate,
+        InvRate: 1.0 / rate,
+        Flush: true,
+        Unison: p.Unison,
+        Filter: p.Filter,
+        Studio: studio,
+        Glide: p.Glide > 0.0,
+        GlideAlpha: 1.0,
+        AttackStep: 1.0 / math.max(1.0, p.Attack * rate),
+        DecayCoeff: decay_coeff(p.Decay, rate),
+        ReleaseCoeff: decay_coeff(p.Release, rate),
+        Sustain: p.Sustain,
+        FSustain: p.FilterSustain,
+        FAttackStep: 1.0 / math.max(1.0, math.max(0.001, p.FilterAttack) * rate),
+    }
+    if p.FilterDecay > 0.0 {
+        wave.Params.FDecayCoeff = decay_coeff(math.max(0.005, p.FilterDecay), rate)
+    }
+    if p.Glide > 0.0 {
+        wave.Params.GlideAlpha = 1.0 - math.ExpF64(-1.0 / (math.max(0.001, p.Glide) * rate))
+    }
+}
