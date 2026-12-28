@@ -1,0 +1,142 @@
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    lib.math
+)
+
+// With a close microphone and no spring, the two cabinets are independent.
+// The same impulse on either input must have the same response.
+func amp_isolated(rate: u32, model: u32) -> bool {
+    var s: engine.AmpState
+    var empty: [1]f64
+    var l: [1051]f32
+    var r: [1051]f32
+    var swap: [1051]f32
+    let p = schedule.Insert.{ Drive: 0.35, Tone: 0.5, Amp: schedule.AmpControls.{ Model: model, Presence: 0.7 } }
+    l[0] = 0.5
+    swap[0] = 0.5
+    if !engine.StudioAmpInit(&mut s, &p, rate, empty[..0]) || !engine.StudioAmpBlock(&mut s, empty[..0], l[..], r[..]) {
+        return false
+    }
+    var heard = false
+    for i in 0..l.len {
+        if r[i] != 0.0 || !(l[i] > -8.0 && l[i] < 8.0) {
+            return false
+        }
+        heard = heard || l[i] != 0.0
+    }
+    if !heard || !engine.StudioAmpInit(&mut s, &p, rate, empty[..0]) || !engine.StudioAmpBlock(&mut s, empty[..0], r[..], swap[..]) {
+        return false
+    }
+    for i in 0..l.len {
+        if r[i] != 0.0 || l[i] != swap[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func amp_reflections(rate: u32, spring: f64) -> bool {
+    var s: engine.AmpState
+    var mem: [8800]f64
+    var l: [4801]f32
+    var r: [4801]f32
+    var a: [4801]f32
+    var b: [4801]f32
+    var p = schedule.Insert.{
+        Drive: 0.6,
+        Tone: 0.7,
+        Amp: schedule.AmpControls.{ Model: 3, Presence: 0.4, Mic: 0.6, Spring: spring },
+    }
+    mem[0] = 1.0
+    if engine.StudioAmpInit(&mut s, &p, rate, mem[..1]) || mem[0] != 1.0 || !engine.StudioAmpInit(&mut s, &p, rate, mem[..]) {
+        return false
+    }
+    l[0] = 0.5
+    a[0] = 0.5
+    if engine.StudioAmpBlock(&mut s, mem[..], l[..1], r[..2]) || engine.StudioAmpBlock(&mut s, mem[..1], l[..], r[..]) || s.Frames != 0 || l[0] != 0.5 {
+        return false
+    }
+    if !engine.StudioAmpBlock(&mut s, mem[..], l[..], r[..]) || !engine.StudioAmpInit(&mut s, &p, rate, mem[..]) {
+        return false
+    }
+    // With just the room enabled, the first cross-channel path takes
+    // 6.7 ms. The spring also feeds a direct, dispersed signal into both
+    // channels. Check the early response independently of its tank echoes.
+    let far = (0.0067 * (rate as f64) + 0.5) as usize
+    var early = false
+    var heard = false
+    var pos: usize = 0
+    while pos < a.len {
+        var end = pos + 73
+        if end > a.len {
+            end = a.len
+        }
+        if !engine.StudioAmpBlock(&mut s, mem[..], a[pos..end], b[pos..end]) {
+            return false
+        }
+        pos = end
+    }
+    for i in 0..l.len {
+        if math.f32_bits(l[i]) != math.f32_bits(a[i]) || math.f32_bits(r[i]) != math.f32_bits(b[i]) {
+            return false
+        }
+        if !(r[i] > -8.0 && r[i] < 8.0) {
+            return false
+        }
+        if i < far && r[i] != 0.0 {
+            early = true
+        }
+        if i >= far && i < far + 100 && r[i] != 0.0 {
+            heard = true
+        }
+    }
+    if !heard || early != (spring > 0.0) {
+        return false
+    }
+    // The bypass path is the dry signal delayed by 31 frames, even
+    // when a render boundary falls before the delay has filled.
+    p.Bypass = true
+    if !engine.StudioAmpInit(&mut s, &p, rate, mem[..]) {
+        return false
+    }
+    var dry_l: [96]f32
+    var dry_r: [96]f32
+    dry_l[0] = 1.0
+    dry_r[29] = -0.5
+    if !engine.StudioAmpBlock(&mut s, mem[..], dry_l[..17], dry_r[..17]) || !engine.StudioAmpBlock(&mut s, mem[..], dry_l[17..], dry_r[17..]) {
+        return false
+    }
+    for i in 0..dry_l.len {
+        var x: f32 = 0.0
+        var y: f32 = 0.0
+        if i == 31 {
+            x = 1.0
+        }
+        if i == 60 {
+            y = -0.5
+        }
+        if dry_l[i] != x || dry_r[i] != y {
+            return false
+        }
+    }
+    return true
+}
+
+func ampcab() -> bool {
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        for model in 0..6 {
+            if !amp_isolated(rates[i], model as u32) {
+                return false
+            }
+        }
+        if !amp_reflections(rates[i], 0.0) || !amp_reflections(rates[i], 0.45) {
+            return false
+        }
+    }
+    let bad = "invalid or repeated insert parameter"
+    return refused(b"fx x ampcab { model = invalid }", bad) && refused(b"fx x ampcab { model = svt model = twin }", bad) && refused(b"fx x ampcab { presence = 0.35 presence = 0.5 }", bad) && refused(b"fx x ampcab { spring = 1.1 }", bad) && refused(b"fx x ampcab { mic = 1dB }", bad)
+}

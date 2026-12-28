@@ -1227,6 +1227,14 @@ func AsBytesTap(v *Tap) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(v)), 40)
 }
 
+type kdSliceIndex interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+func kdSliceFrom[T any, L kdSliceIndex](v []T, lo L) []T {
+	return v[lo:len(v):len(v)]
+}
+
 var lcGlob_0_std_math__exp2_parts = [128]uint64{uint64(0x3ff0000000000000), uint64(0x0), uint64(0x3ff02c9a3e778061), uint64(0xbc719083535b085d), uint64(0x3ff059b0d3158574), uint64(0x3c8d73e2a475b465), uint64(0x3ff0874518759bc8), uint64(0x3c6186be4bb284ff), uint64(0x3ff0b5586cf9890f), uint64(0x3c98a62e4adc610b), uint64(0x3ff0e3ec32d3d1a2), uint64(0x3c403a1727c57b53), uint64(0x3ff11301d0125b51), uint64(0xbc96c51039449b3a), uint64(0x3ff1429aaea92de0), uint64(0xbc932fbf9af1369e), uint64(0x3ff172b83c7d517b), uint64(0xbc819041b9d78a76), uint64(0x3ff1a35beb6fcb75), uint64(0x3c8e5b4c7b4968e4), uint64(0x3ff1d4873168b9aa), uint64(0x3c9e016e00a2643c), uint64(0x3ff2063b88628cd6), uint64(0x3c8dc775814a8495), uint64(0x3ff2387a6e756238), uint64(0x3c99b07eb6c70573), uint64(0x3ff26b4565e27cdd), uint64(0x3c82bd339940e9d9), uint64(0x3ff29e9df51fdee1), uint64(0x3c8612e8afad1255), uint64(0x3ff2d285a6e4030b), uint64(0x3c90024754db41d5), uint64(0x3ff306fe0a31b715), uint64(0x3c86f46ad23182e4), uint64(0x3ff33c08b26416ff), uint64(0x3c932721843659a6), uint64(0x3ff371a7373aa9cb), uint64(0xbc963aeabf42eae2), uint64(0x3ff3a7db34e59ff7), uint64(0xbc75e436d661f5e3), uint64(0x3ff3dea64c123422), uint64(0x3c8ada0911f09ebc), uint64(0x3ff4160a21f72e2a), uint64(0xbc5ef3691c309278), uint64(0x3ff44e086061892d), uint64(0x3c489b7a04ef80d0), uint64(0x3ff486a2b5c13cd0), uint64(0x3c73c1a3b69062f0), uint64(0x3ff4bfdad5362a27), uint64(0x3c7d4397afec42e2), uint64(0x3ff4f9b2769d2ca7), uint64(0xbc94b309d25957e3), uint64(0x3ff5342b569d4f82), uint64(0xbc807abe1db13cad), uint64(0x3ff56f4736b527da), uint64(0x3c99bb2c011d93ad), uint64(0x3ff5ab07dd485429), uint64(0x3c96324c054647ad), uint64(0x3ff5e76f15ad2148), uint64(0x3c9ba6f93080e65e), uint64(0x3ff6247eb03a5585), uint64(0xbc9383c17e40b497), uint64(0x3ff6623882552225), uint64(0xbc9bb60987591c34), uint64(0x3ff6a09e667f3bcd), uint64(0xbc9bdd3413b26456), uint64(0x3ff6dfb23c651a2f), uint64(0xbc6bbe3a683c88ab), uint64(0x3ff71f75e8ec5f74), uint64(0xbc816e4786887a99), uint64(0x3ff75feb564267c9), uint64(0xbc90245957316dd3), uint64(0x3ff7a11473eb0187), uint64(0xbc841577ee04992f), uint64(0x3ff7e2f336cf4e62), uint64(0x3c705d02ba15797e), uint64(0x3ff82589994cce13), uint64(0xbc9d4c1dd41532d8), uint64(0x3ff868d99b4492ed), uint64(0xbc9fc6f89bd4f6ba), uint64(0x3ff8ace5422aa0db), uint64(0x3c96e9f156864b27), uint64(0x3ff8f1ae99157736), uint64(0x3c85cc13a2e3976c), uint64(0x3ff93737b0cdc5e5), uint64(0xbc675fc781b57ebc), uint64(0x3ff97d829fde4e50), uint64(0xbc9d185b7c1b85d1), uint64(0x3ff9c49182a3f090), uint64(0x3c7c7c46b071f2be), uint64(0x3ffa0c667b5de565), uint64(0xbc9359495d1cd533), uint64(0x3ffa5503b23e255d), uint64(0xbc9d2f6edb8d41e1), uint64(0x3ffa9e6b5579fdbf), uint64(0x3c90fac90ef7fd31), uint64(0x3ffae89f995ad3ad), uint64(0x3c97a1cd345dcc81), uint64(0x3ffb33a2b84f15fb), uint64(0xbc62805e3084d708), uint64(0x3ffb7f76f2fb5e47), uint64(0xbc75584f7e54ac3b), uint64(0x3ffbcc1e904bc1d2), uint64(0x3c823dd07a2d9e84), uint64(0x3ffc199bdd85529c), uint64(0x3c811065895048dd), uint64(0x3ffc67f12e57d14b), uint64(0x3c92884dff483cad), uint64(0x3ffcb720dcef9069), uint64(0x3c7503cbd1e949db), uint64(0x3ffd072d4a07897c), uint64(0xbc9cbc3743797a9c), uint64(0x3ffd5818dcfba487), uint64(0x3c82ed02d75b3707), uint64(0x3ffda9e603db3285), uint64(0x3c9c2300696db532), uint64(0x3ffdfc97337b9b5f), uint64(0xbc91a5cd4f184b5c), uint64(0x3ffe502ee78b3ff6), uint64(0x3c839e8980a9cc8f), uint64(0x3ffea4afa2a490da), uint64(0xbc9e9c23179c2893), uint64(0x3ffefa1bee615a27), uint64(0x3c9dc7f486a4b6b0), uint64(0x3fff50765b6e4540), uint64(0x3c99d3e12dd8a18b), uint64(0x3fffa7c1819e90d8), uint64(0x3c874853f3a5931e)}
 var lcGlob_1_std_math__two_over_pi = [55]uint64{uint64(0xcfbc20), uint64(0x6babf0), uint64(0x46fc7b), uint64(0x560330), uint64(0x8d5d08), uint64(0x5fb11f), uint64(0xea6bfb), uint64(0x8a5292), uint64(0x739f7), uint64(0xf17b3d), uint64(0xc7ebe5), uint64(0x7527ba), uint64(0x5fea2d), uint64(0x3f669e), uint64(0xb74f46), uint64(0x27cb09), uint64(0x367ecf), uint64(0x6d1f6d), uint64(0x8b5a0a), uint64(0xef2f11), uint64(0x5980f), uint64(0x97ffde), uint64(0x3b1ff8), uint64(0xbdf928), uint64(0x845f8b), uint64(0x39f49c), uint64(0x398353), uint64(0x3991d6), uint64(0x5f7e41), uint64(0x7026b4), uint64(0x84e99c), uint64(0x2ebb44), uint64(0x8235f5), uint64(0xa73ee8), uint64(0x1cb129), uint64(0xfe1deb), uint64(0xd1921c), uint64(0x2eea09), uint64(0xe00649), uint64(0x424dd2), uint64(0x246e3a), uint64(0xc561b7), uint64(0xabdebb), uint64(0xfe5163), uint64(0x439041), uint64(0x95993c), uint64(0xc0db62), uint64(0xf534dd), uint64(0x2757d1), uint64(0x1529fc), uint64(0x6e4e44), uint64(0xa2f983), uint64(0x0), uint64(0x0), uint64(0x0)}
 
@@ -2112,12 +2120,12 @@ func lcHelper_noise(x uint32) float64 {
 	return float64(float64(int32(x)) * float64(4.656612873077393e-10))
 }
 
-func lcHelper_sine(table *[2049]float64, phase float64) float64 {
+func lcHelper_sine(table []float64, phase float64) float64 {
 	var pos_2 float64 = float64(phase * float64(2048))
 	var idx_3 uint32 = uint32(pos_2)
 	var i_4 uintptr = uintptr((idx_3 & uint32(0x7ff)))
-	var a_5 float64 = (*table)[i_4]
-	return float64(a_5 + float64(float64(pos_2-float64(idx_3))*float64((*table)[(i_4+uintptr(0x1))]-a_5)))
+	var a_5 float64 = table[i_4]
+	return float64(a_5 + float64(float64(pos_2-float64(idx_3))*float64(table[(i_4+uintptr(0x1))]-a_5)))
 }
 
 func lcHelper_vibrato(time float64, delay float64, ramp float64) float64 {
@@ -2223,7 +2231,8 @@ func lcHelper_spectrum(s *Spectrum, p *BowParams, freq float64, bright float64, 
 	}
 }
 
-func lcHelper_bow_tick(b *Bow, s *Spectrum, p *BowParams, note float64, f *Frame) {
+// PureGoBowTick is the pure-Go Typed MIR implementation of BowTick.
+func PureGoBowTick(b *Bow, s *Spectrum, p *BowParams, note float64, f *Frame) {
 	var pitch_5 float64 = float64(note + float64((f).Bend*float64(0.01)))
 	var freq_6 float64 = lcHelper_clamp(float64(float64(440)*lcHelper_std_math__Exp2ChebyshevF64(float64(float64(pitch_5-float64(69))/float64(12)))), float64(24), float64(float64(0.4)*(p).Rate))
 	var effort_7 float64
@@ -2245,7 +2254,7 @@ func lcHelper_bow_tick(b *Bow, s *Spectrum, p *BowParams, note float64, f *Frame
 	}
 }
 
-func lcHelper_bow_tone(b *Bow, p *BowParams, table *[2049]float64, freq float64, pressure float64) float64 {
+func lcHelper_bow_tone(b *Bow, p *BowParams, table []float64, freq float64, pressure float64) float64 {
 	var low_5 float64
 	var high_6 float64
 	var limit_7 float64
@@ -2292,6 +2301,11 @@ func lcHelper_bow_tone(b *Bow, p *BowParams, table *[2049]float64, freq float64,
 
 // PureGoSoloBow is the pure-Go Typed MIR implementation of SoloBow.
 func PureGoSoloBow(v *Voice, b *Bow, p *BowParams, table *[2049]float64, frames []Frame) {
+	PureGoBowBlock(v, b, p, kdSliceFrom((*table)[:], 0), frames)
+}
+
+// PureGoBowBlock is the pure-Go Typed MIR implementation of BowBlock.
+func PureGoBowBlock(v *Voice, b *Bow, p *BowParams, table []float64, frames []Frame) {
 	var cache_5 Spectrum
 	var dt_6 float64
 	var attack_7 float64
@@ -2345,7 +2359,7 @@ func PureGoSoloBow(v *Voice, b *Bow, p *BowParams, table *[2049]float64, frames 
 			break
 		}
 		if (v).Tick == uint32(0x0) {
-			lcHelper_bow_tick(b, (&cache_5), p, (v).Current, (&frames[i_8]))
+			PureGoBowTick(b, (&cache_5), p, (v).Current, (&frames[i_8]))
 			(v).Tick = uint32(0x10)
 		}
 		(v).Tick = ((v).Tick - uint32(0x1))
@@ -2416,6 +2430,11 @@ func lcHelper_ceiling(x float64, flush bool) float32 {
 
 // PureGoSoloMix is the pure-Go Typed MIR implementation of SoloMix.
 func PureGoSoloMix(s *Chamber, p *ChamberParams, room *[128]float64, frames []Frame, left []float32, right []float32) {
+	PureGoChamberBlock(s, p, kdSliceFrom((*room)[:], 0), frames, left, right)
+}
+
+// PureGoChamberBlock is the pure-Go Typed MIR implementation of ChamberBlock.
+func PureGoChamberBlock(s *Chamber, p *ChamberParams, room []float64, frames []Frame, left []float32, right []float32) {
 	var i_6 uintptr
 	var tilt_7 float64
 	var freq_8 float64
@@ -2489,16 +2508,16 @@ func PureGoSoloMix(s *Chamber, p *ChamberParams, room *[128]float64, frames []Fr
 			(s).SideOut = hp_23
 			pos_24 = uintptr((s).RoomIndex)
 			delay_25 = (((pos_24 + uintptr(0x80)) - uintptr((p).RoomDelay)) & uintptr(0x7f))
-			x_26 = (*room)[delay_25]
+			x_26 = room[delay_25]
 			input_27 = float64(hp_23 - float64(float64(0.42)*x_26))
-			(*room)[pos_24] = input_27
+			room[pos_24] = input_27
 			air_21 = float64(float64(0.26) * float64(x_26+float64(float64(0.42)*input_27)))
 			(s).RoomIndex = (((s).RoomIndex + uint32(0x1)) & uint32(0x7f))
 			(s).RoomActive = true
 		} else {
 			if (s).RoomActive {
 				for j_28 = 0; j_28 < uintptr(0x80); j_28++ {
-					(*room)[j_28] = float64(0)
+					room[j_28] = float64(0)
 				}
 				(s).SidePrev = float64(0)
 				(s).SideOut = float64(0)
@@ -2543,7 +2562,8 @@ func lcHelper_phase_delay(w float64, pole float64, stiffness float64, sn float64
 	return float64(lp_5 + ap_6)
 }
 
-func lcHelper_tune(w *World, p *WorldParams, t *Tuning, held bool) {
+// PureGoWorldTune is the pure-Go Typed MIR implementation of WorldTune.
+func PureGoWorldTune(w *World, p *WorldParams, t *Tuning, held bool) {
 	var rate_4 float64 = (p).Rate
 	var freq_5 float64 = lcHelper_clamp(float64(float64(440)*lcHelper_std_math__Exp2F64(float64(float64((t).Pitch-float64(69))/float64(12)))), float64(26), float64(float64(0.24)*rate_4))
 	var cutoff_6 float64
@@ -2625,16 +2645,16 @@ func lcHelper_position(t *Tap, delay float64) {
 	(t).Last = float64(float64(float64(fp1_7*f_4)*fm1_5) * float64(0.16666666666666666))
 }
 
-func lcHelper_delayed(ring *[4096]float32, pos uintptr, t *Tap) float64 {
+func lcHelper_delayed(ring []float32, pos uintptr, t *Tap) float64 {
 	var base_3 uintptr = (pos + uintptr((t).Offset))
-	var xm_4 float64 = float64((*ring)[((base_3 + uintptr(0x1)) & uintptr(0xfff))])
-	var x0_5 float64 = float64((*ring)[(base_3 & uintptr(0xfff))])
-	var x1_6 float64 = float64((*ring)[((base_3 - uintptr(0x1)) & uintptr(0xfff))])
-	var x2_7 float64 = float64((*ring)[((base_3 - uintptr(0x2)) & uintptr(0xfff))])
+	var xm_4 float64 = float64(ring[((base_3 + uintptr(0x1)) & uintptr(0xfff))])
+	var x0_5 float64 = float64(ring[(base_3 & uintptr(0xfff))])
+	var x1_6 float64 = float64(ring[((base_3 - uintptr(0x1)) & uintptr(0xfff))])
+	var x2_7 float64 = float64(ring[((base_3 - uintptr(0x2)) & uintptr(0xfff))])
 	return float64(float64(float64((t).Minus*xm_4)+float64((t).Center*x0_5)) + float64(float64((t).Plus*x1_6)+float64((t).Last*x2_7)))
 }
 
-func lcHelper_course(c *Course, ring *[4096]float32, pos uintptr, pole float64, k float64, gain float64, exc float64, tap *Tap, comb *Tap, depth float64) float64 {
+func lcHelper_course(c *Course, ring []float32, pos uintptr, pole float64, k float64, gain float64, exc float64, tap *Tap, comb *Tap, depth float64) float64 {
 	var x_10 float64
 	var loop_out_11 float64
 	var fb_12 float64
@@ -2651,7 +2671,7 @@ func lcHelper_course(c *Course, ring *[4096]float32, pos uintptr, pole float64, 
 		(c).APY = loop_out_11
 	}
 	fb_12 = float64(float64(gain*loop_out_11) + exc)
-	(*ring)[pos] = float32(fb_12)
+	ring[pos] = float32(fb_12)
 	return float64(float64(fb_12-float64(float64(0.62)*exc)) - float64(depth*lcHelper_delayed(ring, pos, comb)))
 }
 
@@ -2726,7 +2746,7 @@ func lcHelper_attack_cue(w *World, age uint64) float64 {
 	return x_2
 }
 
-func lcHelper_world_tick(v *Voice, w *World, p *WorldParams, f *Frame, table *[2049]float64, t *Tuning) {
+func lcHelper_world_tick(v *Voice, w *World, p *WorldParams, f *Frame, table []float64, t *Tuning) {
 	var cents_6 float64
 	var env_7 float64
 	var midi_8 float64
@@ -2740,7 +2760,7 @@ func lcHelper_world_tick(v *Voice, w *World, p *WorldParams, f *Frame, table *[2
 		(t).Pitch = midi_8
 		(t).Tone = (f).Tone
 		(t).Pressure = (f).Pressure
-		lcHelper_tune(w, p, t, (v).Held)
+		PureGoWorldTune(w, p, t, (v).Held)
 	}
 	((w).A).Step = float64(float64((t).TargetA-((w).A).Delay) * float64(0.0625))
 	if (w).Dual {
@@ -2750,6 +2770,11 @@ func lcHelper_world_tick(v *Voice, w *World, p *WorldParams, f *Frame, table *[2
 
 // PureGoSoloWorld is the pure-Go Typed MIR implementation of SoloWorld.
 func PureGoSoloWorld(v *Voice, w *World, p *WorldParams, table *[2049]float64, a *[4096]float32, b *[4096]float32, frames []Frame) {
+	PureGoWorldBlock(v, w, p, kdSliceFrom((*table)[:], 0), kdSliceFrom((*a)[:], 0), kdSliceFrom((*b)[:], 0), frames)
+}
+
+// PureGoWorldBlock is the pure-Go Typed MIR implementation of WorldBlock.
+func PureGoWorldBlock(v *Voice, w *World, p *WorldParams, table []float64, a []float32, b []float32, frames []Frame) {
 	var dt_7 float64
 	var tap_a_8 Tap
 	var tap_b_9 Tap
@@ -2861,4 +2886,4 @@ func lcHelper___kd_num_f64_trunc(x float64) float64 {
 	return math.Trunc(float64(x))
 }
 
-// Kuda source 452187a94ace7dd21b20d7972e62c5da4b03369c8778f9cc07071eb3991e7427, generated Go c5d105ba40a02b4a1000e15ef867eaba6a4ecea5ec130e9003194cb22920eae9
+// Kuda source f83be78aab250bd65c8eaa913d7f15167cb220f0e30630365bdcdbab628ffd79, generated Go 9faa1317ae71d349758dc3802f0b1955b1454c630ecb0094559b8206f98ad162

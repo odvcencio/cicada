@@ -26,6 +26,7 @@ struct AmpChannel {
 
 struct AmpState {
     Channels: [2]AmpChannel,
+    Rig: StudioAmp,
     Response: [96]f64,
     Alpha: f64,
     Gain: f64,

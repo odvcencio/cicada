@@ -1,0 +1,60 @@
+pkg cicada.schedule
+
+// Model zero retains the legacy impulse-response cabinet. Presence,
+// microphone placement and the spring can also color that signal.
+struct AmpControls {
+    Presence: f64,
+    Mic: f64,
+    Spring: f64,
+    Model: u32,
+}
+
+func amp_model(p: &mut Insert, value: str) -> u32 {
+    let names: [6]str = ["legacy", "twin", "tweed", "british", "modern", "svt"]
+    for i in 0..names.len {
+        if names[i] == value {
+            p.Amp.Model = i as u32
+            p.Studio.Active = p.Studio.Active || i != 0
+            return 32
+        }
+    }
+    return 0
+}
+
+func amp_setting(p: &mut Insert, key: str, v: f64, plain: bool, db: bool, integer: bool) -> u32 {
+    if key == "output" && db && v >= -24.0 && v <= 12.0 {
+        p.Output = v
+        return 4
+    }
+    if key == "cabinet" && integer && v >= 0.0 && v <= 2.0 && ((v as u32) as f64) == v {
+        p.Cabinet = v as u32
+        return 8
+    }
+    if !plain || !(v >= 0.0 && v <= 1.0) {
+        return 0
+    }
+    if key == "drive" {
+        p.Drive = v
+        return 1
+    }
+    if key == "tone" {
+        p.Tone = v
+        return 2
+    }
+    if key == "presence" {
+        p.Amp.Presence = v
+        p.Studio.Active = p.Studio.Active || v != 0.5
+        return 64
+    }
+    if key == "spring" {
+        p.Amp.Spring = v
+        p.Studio.Active = p.Studio.Active || v != 0.0
+        return 128
+    }
+    if key == "mic" {
+        p.Amp.Mic = v
+        p.Studio.Active = p.Studio.Active || v != 0.5
+        return 256
+    }
+    return 0
+}

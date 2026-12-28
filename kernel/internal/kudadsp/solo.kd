@@ -121,7 +121,7 @@ func noise(x: u32) -> f64 {
     return (x as i32 as f64)*4.656612873077393e-10
 }
 
-func sine(table: &[2049]f64, phase: f64) -> f64 {
+func sine(table: []f64, phase: f64) -> f64 {
     let pos = phase*2048.0
     // Scaling by 2^11 preserves the fractional phase. Masking the
     // table index also wraps harmonics spanning several whole cycles.
@@ -283,7 +283,7 @@ func spectrum(s: &mut Spectrum, p: &BowParams, freq: f64, bright: f64, cutoff: f
     for k in (count+1)..49 { s.Target[k] = 0.0 }
 }
 
-func bow_tick(b: &mut Bow, s: &mut Spectrum, p: &BowParams, note: f64, f: &Frame) {
+func BowTick(b: &mut Bow, s: &mut Spectrum, p: &BowParams, note: f64, f: &Frame) {
     let pitch = note+f.Bend*0.01
     let freq = clamp(440.0*math.Exp2ChebyshevF64((pitch-69.0)/12.0), 24.0, 0.40*p.Rate)
     var effort = clamp(0.24*p.Velocity+0.86*f.Pressure-0.08, 0.0, 1.0)
@@ -296,7 +296,7 @@ func bow_tick(b: &mut Bow, s: &mut Spectrum, p: &BowParams, note: f64, f: &Frame
     for k in 1..49 { b.Step[k] = (s.Target[k]-b.Gain[k])*0.0625 }
 }
 
-func bow_tone(b: &mut Bow, p: &BowParams, table: &[2049]f64, freq: f64, pressure: f64) -> f64 {
+func bow_tone(b: &mut Bow, p: &BowParams, table: []f64, freq: f64, pressure: f64) -> f64 {
     var low = 0.0
     var high = 0.0
     let limit = 0.036*p.Rate
@@ -328,6 +328,11 @@ func bow_tone(b: &mut Bow, p: &BowParams, table: &[2049]f64, freq: f64, pressure
 @assert_fact(allocates == none)
 @export("solo_bow")
 func SoloBow(v: &mut Voice, b: &mut Bow, p: &BowParams, table: &[2049]f64, frames: []mut Frame) {
+    BowBlock(v, b, p, (*table)[..], frames)
+}
+
+@assert_fact(allocates == none)
+func BowBlock(v: &mut Voice, b: &mut Bow, p: &BowParams, table: []f64, frames: []mut Frame) {
     if !v.Active { return }
     var cache: Spectrum
     let dt = 1.0/p.Rate
@@ -349,7 +354,7 @@ func SoloBow(v: &mut Voice, b: &mut Bow, p: &BowParams, table: &[2049]f64, frame
             break
         }
         if v.Tick == 0 {
-            bow_tick(b, &mut cache, p, v.Current, &frames[i])
+            BowTick(b, &mut cache, p, v.Current, &frames[i])
             v.Tick = 16
         }
         v.Tick = v.Tick-1
@@ -462,6 +467,12 @@ func ceiling(x: f64, flush: bool) -> f32 {
 @assert_fact(allocates == none)
 @export("solo_mix")
 func SoloMix(s: &mut Chamber, p: &ChamberParams, room: &mut [128]f64, frames: []Frame,
+             left: []mut f32, right: []mut f32) {
+    ChamberBlock(s, p, (*room)[..], frames, left, right)
+}
+
+@assert_fact(allocates == none)
+func ChamberBlock(s: &mut Chamber, p: &ChamberParams, room: []mut f64, frames: []Frame,
              left: []mut f32, right: []mut f32) {
     for i in 0..frames.len {
         if (s.Frames&15) == 0 {
@@ -641,7 +652,7 @@ func phase_delay(w: f64, pole: f64, stiffness: f64, sn: f64, cs: f64) -> f64 {
     return lp+ap
 }
 
-func tune(w: &mut World, p: &WorldParams, t: &mut Tuning, held: bool) {
+func WorldTune(w: &mut World, p: &WorldParams, t: &mut Tuning, held: bool) {
     let rate = p.Rate
     let freq = clamp(440.0*math.Exp2F64((t.Pitch-69.0)/12.0), 26.0, 0.24*rate)
     w.Frequency = freq
@@ -709,7 +720,7 @@ func position(t: &mut Tap, delay: f64) {
     t.Last = fp1*f*fm1*0.16666666666666666
 }
 
-func delayed(ring: &[4096]f32, pos: usize, t: &Tap) -> f64 {
+func delayed(ring: []f32, pos: usize, t: &Tap) -> f64 {
     let base = pos+(t.Offset as usize)
     let xm = ring[(base+1)&4095] as f64
     let x0 = ring[base&4095] as f64
@@ -718,7 +729,7 @@ func delayed(ring: &[4096]f32, pos: usize, t: &Tap) -> f64 {
     return (t.Minus*xm+t.Center*x0)+(t.Plus*x1+t.Last*x2)
 }
 
-func course(c: &mut Course, ring: &mut [4096]f32, pos: usize, pole: f64, k: f64, gain: f64, exc: f64, tap: &mut Tap, comb: &Tap, depth: f64) -> f64 {
+func course(c: &mut Course, ring: []mut f32, pos: usize, pole: f64, k: f64, gain: f64, exc: f64, tap: &mut Tap, comb: &Tap, depth: f64) -> f64 {
     if c.Step != 0.0 {
         c.Delay = c.Delay+c.Step
         position(tap, c.Delay)
@@ -793,7 +804,7 @@ func attack_cue(w: &mut World, age: u64) -> f64 {
     return x
 }
 
-func world_tick(v: &Voice, w: &mut World, p: &WorldParams, f: &Frame, table: &[2049]f64, t: &mut Tuning) {
+func world_tick(v: &Voice, w: &mut World, p: &WorldParams, f: &Frame, table: []f64, t: &mut Tuning) {
     var cents = 0.0
     if f.Vibrato > 1.0e-5 && v.VibTime > p.VibDelay {
         let env = vibrato(v.VibTime, p.VibDelay, 0.24)
@@ -804,7 +815,7 @@ func world_tick(v: &Voice, w: &mut World, p: &WorldParams, f: &Frame, table: &[2
         t.Pitch = midi
         t.Tone = f.Tone
         t.Pressure = f.Pressure
-        tune(w, p, t, v.Held)
+        WorldTune(w, p, t, v.Held)
     }
     w.A.Step = (t.TargetA-w.A.Delay)*0.0625
     if w.Dual { w.B.Step = (t.TargetB-w.B.Delay)*0.0625 }
@@ -813,6 +824,11 @@ func world_tick(v: &Voice, w: &mut World, p: &WorldParams, f: &Frame, table: &[2
 @assert_fact(allocates == none)
 @export("solo_world")
 func SoloWorld(v: &mut Voice, w: &mut World, p: &WorldParams, table: &[2049]f64, a: &mut [4096]f32, b: &mut [4096]f32, frames: []mut Frame) {
+    WorldBlock(v, w, p, (*table)[..], (*a)[..], (*b)[..], frames)
+}
+
+@assert_fact(allocates == none)
+func WorldBlock(v: &mut Voice, w: &mut World, p: &WorldParams, table: []f64, a: []mut f32, b: []mut f32, frames: []mut Frame) {
     if !v.Active { return }
     let dt = 1.0/p.Rate
     var tap_a: Tap

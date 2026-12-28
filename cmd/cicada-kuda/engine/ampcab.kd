@@ -1,0 +1,687 @@
+// Studio amplifier and cabinet. The two preamps and speaker filters are
+// independent. Only microphone reflections and the spring couple channels.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    kudadsp
+    lib.math
+    proeffectsdsp
+)
+
+const AMP_TAU: f64 = 6.283185307179586
+
+const AMP_Q: f64 = 0.7071067811865476
+
+struct AmpPeak {
+    Hz: f64,
+    Q: f64,
+    Gain: f64,
+}
+
+struct Voicing {
+    Highpass: f64,
+    Mid: AmpPeak,
+    Bright: f64,
+    First: f64,
+    FirstSpan: f64,
+    FirstBias: f64,
+    Blend: f64,
+    Miller: f64,
+    Blocker: f64,
+    Second: f64,
+    SecondSpan: f64,
+    SecondBias: f64,
+    Post: f64,
+    Makeup: f64,
+    CabHP: f64,
+    CabHQ: f64,
+    Resonance: AmpPeak,
+    Mid1: AmpPeak,
+    Mid2: AmpPeak,
+    CabLP: f64,
+    CabLQ: f64,
+    CabExtra: f64,
+    MicOff: f64,
+}
+
+func amp_voice(model: u32) -> Voicing {
+    // Twin
+    if model == 1 {
+        return Voicing.{
+            Highpass: 42.0,
+            Mid: AmpPeak.{ Hz: 1000.0, Q: 0.8, Gain: 0.0 },
+            Bright: 0.28,
+            First: 1.05,
+            FirstSpan: 2.95,
+            FirstBias: 0.12,
+            Blend: 0.45,
+            Miller: 11500.0,
+            Blocker: 24.0,
+            Second: 0.85,
+            SecondSpan: 0.75,
+            SecondBias: 0.0,
+            Post: 16000.0,
+            Makeup: 0.92,
+            CabHP: 82.0,
+            CabHQ: 0.72,
+            Resonance: AmpPeak.{ Hz: 120.0, Q: 1.2, Gain: 2.2 },
+            Mid1: AmpPeak.{ Hz: 450.0, Q: 0.95, Gain: -6.8 },
+            Mid2: AmpPeak.{ Hz: 3100.0, Q: 1.05, Gain: 3.2 },
+            CabLP: 5800.0,
+            CabLQ: 0.72,
+            CabExtra: 0.0,
+            MicOff: 2400.0,
+        }
+    }
+    // Tweed
+    if model == 2 {
+        return Voicing.{
+            Highpass: 55.0,
+            Mid: AmpPeak.{ Hz: 430.0, Q: 0.85, Gain: 2.4 },
+            Bright: 0.0,
+            First: 1.45,
+            FirstSpan: 5.15,
+            FirstBias: 0.48,
+            Blend: 0.2,
+            Miller: 7200.0,
+            Blocker: 26.0,
+            Second: 1.05,
+            SecondSpan: 1.45,
+            SecondBias: 0.18,
+            Post: 13000.0,
+            Makeup: 0.5,
+            CabHP: 92.0,
+            CabHQ: 0.74,
+            Resonance: AmpPeak.{ Hz: 140.0, Q: 1.25, Gain: 2.8 },
+            Mid1: AmpPeak.{ Hz: 560.0, Q: 0.9, Gain: 4.4 },
+            Mid2: AmpPeak.{ Hz: 2500.0, Q: 1.0, Gain: -1.6 },
+            CabLP: 4300.0,
+            CabLQ: 0.76,
+            CabExtra: 0.0,
+            MicOff: 2100.0,
+        }
+    }
+    // British
+    if model == 3 {
+        return Voicing.{
+            Highpass: 115.0,
+            Mid: AmpPeak.{ Hz: 1150.0, Q: 0.85, Gain: 3.2 },
+            Bright: 0.14,
+            First: 1.85,
+            FirstSpan: 6.85,
+            FirstBias: 0.34,
+            Blend: 0.08,
+            Miller: 6400.0,
+            Blocker: 30.0,
+            Second: 1.3,
+            SecondSpan: 2.45,
+            SecondBias: -0.14,
+            Post: 11500.0,
+            Makeup: 0.48,
+            CabHP: 86.0,
+            CabHQ: 0.76,
+            Resonance: AmpPeak.{ Hz: 112.0, Q: 1.35, Gain: 3.0 },
+            Mid1: AmpPeak.{ Hz: 360.0, Q: 1.0, Gain: -2.2 },
+            Mid2: AmpPeak.{ Hz: 1850.0, Q: 1.05, Gain: 4.8 },
+            CabLP: 4900.0,
+            CabLQ: 0.8,
+            CabExtra: 0.0,
+            MicOff: 2250.0,
+        }
+    }
+    // Modern
+    if model == 4 {
+        return Voicing.{
+            Highpass: 185.0,
+            Mid: AmpPeak.{ Hz: 1050.0, Q: 0.9, Gain: 4.0 },
+            Bright: 0.08,
+            First: 2.4,
+            FirstSpan: 7.4,
+            FirstBias: 0.38,
+            Blend: 0.0,
+            Miller: 4800.0,
+            Blocker: 38.0,
+            Second: 1.75,
+            SecondSpan: 4.25,
+            SecondBias: -0.24,
+            Post: 9200.0,
+            Makeup: 0.44,
+            CabHP: 76.0,
+            CabHQ: 0.75,
+            Resonance: AmpPeak.{ Hz: 106.0, Q: 1.45, Gain: 4.2 },
+            Mid1: AmpPeak.{ Hz: 420.0, Q: 1.05, Gain: -4.2 },
+            Mid2: AmpPeak.{ Hz: 2650.0, Q: 1.25, Gain: 5.2 },
+            CabLP: 4900.0,
+            CabLQ: 0.85,
+            CabExtra: 5800.0,
+            MicOff: 2150.0,
+        }
+    }
+    // SVT
+    if model == 5 {
+        return Voicing.{
+            Highpass: 28.0,
+            Mid: AmpPeak.{ Hz: 95.0, Q: 0.8, Gain: 2.2 },
+            Bright: 0.0,
+            First: 1.25,
+            FirstSpan: 4.85,
+            FirstBias: 0.28,
+            Blend: 0.32,
+            Miller: 5200.0,
+            Blocker: 16.0,
+            Second: 0.95,
+            SecondSpan: 1.45,
+            SecondBias: 0.08,
+            Post: 10500.0,
+            Makeup: 0.65,
+            CabHP: 34.0,
+            CabHQ: 0.71,
+            Resonance: AmpPeak.{ Hz: 105.0, Q: 0.85, Gain: 6.0 },
+            Mid1: AmpPeak.{ Hz: 280.0, Q: 1.0, Gain: -1.8 },
+            Mid2: AmpPeak.{ Hz: 710.0, Q: 1.15, Gain: 4.4 },
+            CabLP: 3500.0,
+            CabLQ: 0.72,
+            CabExtra: 4600.0,
+            MicOff: 1600.0,
+        }
+    }
+    return Voicing.{ MicOff: 2250.0 }
+}
+
+struct AmpDC {
+    Previous: f64,
+    Output: f64,
+}
+
+struct AmpPath {
+    PreBright: f64,
+    InnerDC: AmpDC,
+    Miller: f64,
+    InnerLP: f64,
+    PostDC: AmpDC,
+    Extra: f64,
+    Presence: f64,
+    OutputDC: AmpDC,
+    AirDC: AmpDC,
+    Air: f64,
+}
+
+struct AmpLine {
+    Start: usize,
+    Size: usize,
+    Pos: usize,
+}
+
+struct SpringTank {
+    Input: AmpDC,
+    Low: f64,
+    Dispersion: [6]f64,
+    Coeff: [6]f64,
+    AllPass: [2]AmpLine,
+    Line: [2]AmpLine,
+    Mid: [2]usize,
+    Damped: [2]f64,
+    Blocker: [2]AmpDC,
+    InputHP: f64,
+    InputLP: f64,
+    TankHP: f64,
+    TankLP: f64,
+}
+
+struct StudioAmp {
+    Controls: schedule.AmpControls,
+    Filters: [11]proeffectsdsp.ProBiquad,
+    Paths: [2]AmpPath,
+    Spring: SpringTank,
+    Air: [2]AmpLine,
+    Near: [2]usize,
+    Far: [2]usize,
+    Size: usize,
+    Bright: f64,
+    BrightAlpha: f64,
+    Stage1: f64,
+    Bias1: f64,
+    Blend: f64,
+    Offset1: f64,
+    Miller: f64,
+    Blocker: f64,
+    InnerLP: f64,
+    Stage2: f64,
+    Bias2: f64,
+    Offset2: f64,
+    PostHP: f64,
+    Makeup: f64,
+    CabExtra: f64,
+    PresenceLP: f64,
+    AirHP: f64,
+    AirLP: f64,
+}
+
+func amp_low(rate: f64, hz: f64) -> f64 {
+    return 1.0 - math.ExpF64(-AMP_TAU * hz / rate)
+}
+
+func amp_peak(rate: u32, peak: &AmpPeak) -> proeffectsdsp.ProBiquad {
+    if peak.Gain == 0.0 {
+        return proeffectsdsp.ProBiquad.{ B0: 1.0 }
+    }
+    return design_band(rate, peak.Hz, peak.Q, peak.Gain, 0)
+}
+
+func tube(v: f64, blend: f64) -> f64 {
+    let y = math.TanhPadeF64(v)
+    if blend == 0.0 {
+        return y
+    }
+    let soft = v / math.sqrt(1.0 + 0.42 * (v * v))
+    return (1.0 - blend) * y + blend * soft
+}
+
+func amp_filters(s: &mut StudioAmp, rate: u32, drive: f64) {
+    let sr = rate as f64
+    let four = sr * 4.0
+    let v = amp_voice(s.Controls.Model)
+    if s.Controls.Model != 0 {
+        s.Filters[0] = design_band(rate, v.Highpass, AMP_Q, 0.0, 3)
+        s.Filters[1] = amp_peak(rate, &v.Mid)
+        s.Bright = v.Bright * (1.0 - 0.55 * drive)
+        s.BrightAlpha = amp_low(sr, 3500.0)
+        s.Stage1 = v.First + v.FirstSpan * drive
+        s.Bias1 = v.FirstBias
+        s.Blend = v.Blend
+        s.Offset1 = tube(v.FirstBias, v.Blend)
+        s.Blocker = math.ExpF64(-AMP_TAU * v.Blocker / four)
+        s.Miller = amp_low(four, v.Miller)
+        s.Stage2 = v.Second + v.SecondSpan * drive
+        s.Bias2 = v.SecondBias
+        s.Offset2 = math.TanhPadeF64(v.SecondBias)
+        s.InnerLP = amp_low(four, v.Post)
+        s.Makeup = v.Makeup * (1.22 - 0.32 * drive)
+        s.Filters[2] = design_band(rate, v.CabHP, v.CabHQ, 0.0, 3)
+        s.Filters[3] = amp_peak(rate, &v.Resonance)
+        s.Filters[4] = amp_peak(rate, &v.Mid1)
+        s.Filters[5] = amp_peak(rate, &v.Mid2)
+        s.Filters[6] = design_band(rate, v.CabLP, v.CabLQ, 0.0, 4)
+        s.CabExtra = amp_low(sr, v.CabExtra)
+    }
+    s.PostHP = math.ExpF64(-AMP_TAU * 15.0 / sr)
+    s.PresenceLP = amp_low(sr, 3200.0)
+    s.Filters[7] = bandpass(rate, 3800.0, 0.85)
+    s.Filters[8] = bandpass(rate, 3000.0, 0.95)
+    s.Filters[9] = design_band(rate, v.MicOff, AMP_Q, 0.0, 4)
+    s.Filters[10] = bandpass(rate, 220.0, 0.90)
+}
+
+func amp_frames(rate: f64, ms: f64) -> usize {
+    return (ms * 0.001 * rate + 0.5) as usize
+}
+
+func amp_lines(s: &mut StudioAmp, sr: f64) {
+    let n = (math.CeilF64(0.008 * sr) as usize) + 2
+    if s.Controls.Mic != 0.0 {
+        s.Air[0] = AmpLine.{ Size: n }
+        s.Air[1] = AmpLine.{ Size: n, Start: n }
+        s.Size = 2 * n
+        s.Near[0] = amp_frames(sr, 2.3)
+        s.Near[1] = amp_frames(sr, 3.4)
+        s.Far[0] = amp_frames(sr, 5.1)
+        s.Far[1] = amp_frames(sr, 6.7)
+        s.AirHP = math.ExpF64(-AMP_TAU * 250.0 / sr)
+        s.AirLP = amp_low(sr, 5200.0)
+    }
+    if s.Controls.Spring == 0.0 {
+        return
+    }
+    let t = &mut s.Spring
+    let hz: [6]f64 = [1050.0, 1400.0, 1800.0, 2250.0, 2800.0, 3450.0]
+    for i in 0..hz.len {
+        let f = math.TanRadiansF64(3.141592653589793 * hz[i] / sr)
+        t.Coeff[i] = (1.0 - f) / (1.0 + f)
+    }
+    t.InputHP = math.ExpF64(-AMP_TAU * 260.0 / sr)
+    t.InputLP = amp_low(sr, 4200.0)
+    t.TankHP = math.ExpF64(-AMP_TAU * 210.0 / sr)
+    t.TankLP = amp_low(sr, 3400.0)
+    let diffuser: [2]f64 = [1.85, 3.15]
+    let tank: [2]f64 = [31.7, 38.9]
+    let mid: [2]f64 = [19.3, 24.1]
+    for i in 0..2 {
+        t.AllPass[i] = AmpLine.{ Start: s.Size, Size: amp_frames(sr, diffuser[i]) }
+        s.Size += t.AllPass[i].Size
+        t.Line[i] = AmpLine.{ Start: s.Size, Size: amp_frames(sr, tank[i]) }
+        s.Size += t.Line[i].Size
+        t.Mid[i] = amp_frames(sr, mid[i])
+    }
+}
+
+// Each insert owns a slice of the delay pool. Reserve only the active
+// microphone and spring lines, after checking the complete requirement.
+func StudioAmpInit(s: &mut AmpState, p: &schedule.Insert, rate: u32, memory: []mut f64) -> bool {
+    let c = &p.Amp
+    if (rate != 44100 && rate != 48000 && rate != 96000) || p.Cabinet > 2 || c.Model > 5 || !(p.Drive >= 0.0 && p.Drive <= 1.0 && p.Tone >= 0.0 && p.Tone <= 1.0 && p.Output >= -24.0 && p.Output <= 12.0) || !(c.Presence >= 0.0 && c.Presence <= 1.0 && c.Mic >= 0.0 && c.Mic <= 1.0 && c.Spring >= 0.0 && c.Spring <= 1.0) {
+        return false
+    }
+    var rig: StudioAmp
+    rig.Controls = *c
+    amp_lines(&mut rig, rate as f64)
+    if rig.Size > memory.len {
+        return false
+    }
+    amp_filters(&mut rig, rate, p.Drive)
+    clear_ring(memory[..rig.Size])
+    s.Frames = 0
+    s.Bypass = 0.0
+    for ch in 0..2 {
+        s.Channels[ch] = AmpChannel.{  }
+    }
+    prepare_amp(s, p, rate)
+    s.Rig = rig
+    return true
+}
+
+func amp_filter(f: &mut proeffectsdsp.ProBiquad, x: f64, ch: usize) -> f64 {
+    let y = f.B0 * x + f.Z1[ch]
+    f.Z1[ch] = f.B1 * x - f.A1 * y + f.Z2[ch]
+    f.Z2[ch] = f.B2 * x - f.A2 * y
+    return y
+}
+
+func amp_dc(d: &mut AmpDC, x: f64, alpha: f64) -> f64 {
+    d.Output = alpha * (d.Output + x - d.Previous)
+    d.Previous = x
+    return d.Output
+}
+
+func amp_shape(s: &mut StudioAmp, ch: usize, x: f64) -> f64 {
+    let c = &mut s.Paths[ch]
+    let first = tube(x * s.Stage1 + s.Bias1, s.Blend) - s.Offset1
+    let dc = amp_dc(&mut c.InnerDC, first, s.Blocker)
+    c.Miller += s.Miller * (dc - c.Miller)
+    let second = math.TanhPadeF64(c.Miller * s.Stage2 + s.Bias2) - s.Offset2
+    if s.InnerLP == 0.0 {
+        return second
+    }
+    c.InnerLP += s.InnerLP * (second - c.InnerLP)
+    return c.InnerLP
+}
+
+func amp_mic(s: &mut StudioAmp, ch: usize, input: f64) -> f64 {
+    let c = &mut s.Paths[ch]
+    c.Presence += s.PresenceLP * (input - c.Presence)
+    let high = input - c.Presence
+    let band = amp_filter(&mut s.Filters[7], input, ch)
+    let tilt = (s.Controls.Presence - 0.5) * 2.0
+    var wet = input
+    if tilt >= 0.0 {
+        wet += tilt * (0.85 * band + 0.45 * high)
+    } else {
+        wet += tilt * (0.42 * band + 0.28 * high)
+    }
+    let mic = s.Controls.Mic
+    if mic < 0.5 {
+        let edge = amp_filter(&mut s.Filters[8], wet, ch)
+        wet += (0.5 - mic) * 2.0 * (0.55 * edge)
+    } else if mic > 0.5 {
+        let amount = (mic - 0.5) * 2.0
+        let low = amp_filter(&mut s.Filters[9], wet, ch)
+        let body = amp_filter(&mut s.Filters[10], wet, ch)
+        wet = (1.0 - amount) * wet + amount * (0.22 * wet + 0.78 * low + 0.28 * body)
+    }
+    return amp_dc(&mut c.OutputDC, 2.4 * math.TanhPadeF64(wet * (1.0 / 2.4)), s.PostHP)
+}
+
+// Keep the shared 4x FIR histories and their one-sample phase correction.
+// The dry output stays in the caller's buffer until the stereo mix.
+func studio_amp_channel(amp: &mut AmpState, ch: usize, samples: []mut f32, wet: []mut f64) {
+    let c = &mut amp.Channels[ch]
+    let s = &mut amp.Rig
+    let v = &mut s.Paths[ch]
+    let legacy = s.Controls.Model == 0
+    let n = samples.len
+    if legacy {
+        effectsdsp.AmpInput(&mut c.Input, c.Dry[..], samples, wet, amp.Alpha)
+        for i in 0..n {
+            wet[i] = math.FlushSubnormalF64(wet[i])
+        }
+    } else {
+        var pos = c.Input.Position as usize
+        for i in 0..n {
+            var x = samples[i] as f64
+            if !math.IsFiniteF64(x) {
+                x = 0.0
+            }
+            samples[i] = c.Dry[pos] as f32
+            c.Dry[pos] = x
+            pos = (pos + 1) % c.Dry.len
+            var pre = amp_filter(&mut s.Filters[0], x, ch)
+            pre = amp_filter(&mut s.Filters[1], pre, ch)
+            if s.Bright > 0.0 {
+                v.PreBright += s.BrightAlpha * (pre - v.PreBright)
+                pre += (pre - v.PreBright) * s.Bright
+            }
+            wet[i] = math.FlushSubnormalF64(pre)
+        }
+        c.Input.Position = pos as u32
+    }
+    var twice: [256]f64
+    var four: [512]f64
+    c.U1 = kudadsp.Upsample64(drive_coeff[..], c.Up1[..], c.U1, wet, twice[..2 * n])
+    c.U2 = kudadsp.Upsample64(drive_coeff[..], c.Up2[..], c.U2, twice[..2 * n], four[..4 * n])
+    for i in 0..4 * n {
+        let x = four[i]
+        four[i] = c.Phase
+        if legacy {
+            c.Phase = math.TanhPadeF64(x * amp.Gain) * amp.Norm
+        } else {
+            c.Phase = amp_shape(s, ch, x)
+        }
+    }
+    c.D2 = kudadsp.Decimate64(drive_coeff[..], c.Down2[..], c.D2, four[..4 * n], twice[..2 * n])
+    c.D1 = kudadsp.Decimate64(drive_coeff[..], c.Down1[..], c.D1, twice[..2 * n], wet)
+    var at = amp.Frames % c.History.len
+    for i in 0..n {
+        var sig = wet[i]
+        if legacy {
+            c.History[at] = math.FlushSubnormalF64(sig)
+            sig = 0.0
+            var k = at
+            for j in 0..c.History.len {
+                sig += amp.Response[j] * c.History[k]
+                if k == 0 {
+                    k = c.History.len
+                }
+                k -= 1
+            }
+            at = (at + 1) % c.History.len
+        } else {
+            sig = amp_dc(&mut v.PostDC, sig, s.PostHP) * s.Makeup
+            for j in 2..7 {
+                sig = amp_filter(&mut s.Filters[j], sig, ch)
+            }
+            if s.CabExtra > 0.0 {
+                v.Extra += s.CabExtra * (sig - v.Extra)
+                sig = v.Extra
+            }
+        }
+        c.Tone += amp.Tone * (sig - c.Tone)
+        wet[i] = amp_mic(s, ch, c.Tone)
+    }
+}
+
+func amp_read(memory: []f64, d: &AmpLine, offset: usize) -> f64 {
+    var k = d.Pos
+    if k < offset {
+        k += d.Size
+    }
+    return memory[d.Start + k - offset]
+}
+
+func amp_write(memory: []mut f64, d: &mut AmpLine, x: f64) {
+    memory[d.Start + d.Pos] = x
+    d.Pos += 1
+    if d.Pos == d.Size {
+        d.Pos = 0
+    }
+}
+
+struct AmpPair {
+    Left: f64,
+    Right: f64,
+}
+
+func amp_air(s: &mut StudioAmp, memory: []mut f64, l: f64, r: f64) -> AmpPair {
+    let amount = (s.Controls.Mic * s.Controls.Mic) * 0.11
+    if amount == 0.0 {
+        return AmpPair.{ Left: l, Right: r }
+    }
+    let a = 0.58 * amp_read(memory, &s.Air[0], s.Near[0]) - 0.42 * amp_read(memory, &s.Air[1], s.Far[0])
+    let b = 0.58 * amp_read(memory, &s.Air[1], s.Near[1]) - 0.42 * amp_read(memory, &s.Air[0], s.Far[1])
+    for ch in 0..2 {
+        var x = l
+        if ch == 1 {
+            x = r
+        }
+        let v = &mut s.Paths[ch]
+        let hp = amp_dc(&mut v.AirDC, x, s.AirHP)
+        v.Air += s.AirLP * (hp - v.Air)
+        amp_write(memory, &mut s.Air[ch], v.Air)
+    }
+    return AmpPair.{ Left: l + amount * a, Right: r + amount * b }
+}
+
+// Six first-order all-pass sections disperse the attack. Two coupled
+// delay lines return the long, oppositely polarized spring reflections.
+func amp_spring(t: &mut SpringTank, memory: []mut f64, mono: f64) -> AmpPair {
+    let hp = amp_dc(&mut t.Input, mono, t.InputHP)
+    t.Low += t.InputLP * (hp - t.Low)
+    var x = t.Low
+    for i in 0..6 {
+        let z = t.Dispersion[i]
+        let v = x - t.Coeff[i] * z
+        x = t.Coeff[i] * v + z
+        t.Dispersion[i] = v
+    }
+    var fb: [2]f64
+    for i in 0..2 {
+        let ap = &mut t.AllPass[i]
+        let prev = amp_read(memory, ap, 0)
+        let value = x - 0.56 * prev
+        x = 0.56 * value + prev
+        amp_write(memory, ap, value)
+        let tap = amp_read(memory, &t.Line[i], 0)
+        t.Damped[i] += t.TankLP * (tap - t.Damped[i])
+        fb[i] = amp_dc(&mut t.Blocker[i], t.Damped[i], t.TankHP)
+    }
+    let t0 = amp_read(memory, &t.Line[0], 0)
+    let t1 = amp_read(memory, &t.Line[1], 0)
+    let m0 = amp_read(memory, &t.Line[0], t.Mid[0])
+    let m1 = amp_read(memory, &t.Line[1], t.Mid[1])
+    let f0 = 0.82 * (0.9287 * fb[0] - 0.3709 * fb[1])
+    let f1 = 0.82 * (0.3709 * fb[0] + 0.9287 * fb[1])
+    amp_write(memory, &mut t.Line[0], math.TanhPadeF64((x + f0) * 0.75) * (1.0 / 0.75))
+    amp_write(memory, &mut t.Line[1], math.TanhPadeF64((-0.85 * x + f1) * 0.75) * (1.0 / 0.75))
+    return AmpPair.{
+        Left: 0.62 * t0 + 0.32 * m1 - 0.20 * t1 + 0.18 * x,
+        Right: 0.62 * t1 - 0.32 * m0 + 0.20 * t0 - 0.18 * x,
+    }
+}
+
+func amp_sweep_dc(s: &mut AmpDC) {
+    s.Output = math.FlushSubnormalF64(s.Output)
+    s.Previous = math.FlushSubnormalF64(s.Previous)
+}
+
+func amp_sweep_line(memory: []mut f64, d: &AmpLine) {
+    sweep_ring(memory[d.Start..d.Start + d.Size], d.Pos as u32)
+}
+
+func amp_sweep(amp: &mut AmpState, memory: []mut f64) {
+    let s = &mut amp.Rig
+    let t = &mut s.Spring
+    for ch in 0..2 {
+        let c = &mut amp.Channels[ch]
+        c.Tone = math.FlushSubnormalF64(c.Tone)
+        if s.Controls.Model == 0 {
+            c.Input.DC = math.FlushSubnormalF64(c.Input.DC)
+            for j in 0..c.History.len {
+                c.History[j] = math.FlushSubnormalF64(c.History[j])
+            }
+        }
+        for i in 0..s.Filters.len {
+            let f = &mut s.Filters[i]
+            f.Z1[ch] = math.FlushSubnormalF64(f.Z1[ch])
+            f.Z2[ch] = math.FlushSubnormalF64(f.Z2[ch])
+        }
+        let p = &mut s.Paths[ch]
+        p.PreBright = math.FlushSubnormalF64(p.PreBright)
+        p.Miller = math.FlushSubnormalF64(p.Miller)
+        p.InnerLP = math.FlushSubnormalF64(p.InnerLP)
+        p.Extra = math.FlushSubnormalF64(p.Extra)
+        p.Presence = math.FlushSubnormalF64(p.Presence)
+        p.Air = math.FlushSubnormalF64(p.Air)
+        amp_sweep_dc(&mut p.InnerDC)
+        amp_sweep_dc(&mut p.PostDC)
+        amp_sweep_dc(&mut p.OutputDC)
+        amp_sweep_dc(&mut p.AirDC)
+        if s.Controls.Mic > 0.0 {
+            amp_sweep_line(memory, &s.Air[ch])
+        }
+        if s.Controls.Spring > 0.0 {
+            amp_sweep_line(memory, &t.AllPass[ch])
+            amp_sweep_line(memory, &t.Line[ch])
+            amp_sweep_dc(&mut t.Blocker[ch])
+            t.Damped[ch] = math.FlushSubnormalF64(t.Damped[ch])
+        }
+    }
+    if s.Controls.Spring > 0.0 {
+        amp_sweep_dc(&mut t.Input)
+        t.Low = math.FlushSubnormalF64(t.Low)
+        for i in 0..6 {
+            t.Dispersion[i] = math.FlushSubnormalF64(t.Dispersion[i])
+        }
+    }
+}
+
+// Preserve the absolute flush clock even across arbitrary page splits.
+// The caller must keep this instance's delay slice for its whole lifetime.
+@assert_fact(allocates == none)
+func StudioAmpBlock(amp: &mut AmpState, memory: []mut f64, left: []mut f32, right: []mut f32) -> bool {
+    let s = &mut amp.Rig
+    if left.len != right.len || s.Size > memory.len || amp.Gain == 0.0 {
+        return false
+    }
+    var wet_l: [128]f64
+    var wet_r: [128]f64
+    var pos = 0usize
+    let gain = (1.0 - amp.Bypass) * amp.Output
+    while pos < left.len {
+        var n = 256 - (amp.Frames % 256)
+        if n > 128 {
+            n = 128
+        }
+        if n > left.len - pos {
+            n = left.len - pos
+        }
+        studio_amp_channel(amp, 0, left[pos..pos + n], wet_l[..n])
+        studio_amp_channel(amp, 1, right[pos..pos + n], wet_r[..n])
+        for j in 0..n {
+            var wet = amp_air(s, memory, wet_l[j], wet_r[j])
+            if s.Controls.Spring > 0.0 {
+                let spring = amp_spring(&mut s.Spring, memory, 0.5 * (wet.Left + wet.Right))
+                let amount = s.Controls.Spring * 0.65
+                wet.Left += amount * spring.Left
+                wet.Right += amount * spring.Right
+            }
+            left[pos + j] = math.FlushSubnormalF32((gain * wet.Left + amp.Bypass * (left[pos + j] as f64)) as f32)
+            right[pos + j] = math.FlushSubnormalF32((gain * wet.Right + amp.Bypass * (right[pos + j] as f64)) as f32)
+        }
+        pos += n
+        amp.Frames += n
+        if amp.Frames % 256 == 0 {
+            amp_sweep(amp, memory)
+        }
+    }
+    return true
+}

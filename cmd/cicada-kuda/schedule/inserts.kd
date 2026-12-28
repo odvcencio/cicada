@@ -48,6 +48,7 @@ struct Insert {
     Depth: f64,
     Spread: f64,
     Studio: Studio,
+    Amp: AmpControls,
     Cross: Crossover,
     Fast: f64,
     Slow: f64,
@@ -207,7 +208,7 @@ func effect_defaults(kind: str) -> Insert {
         }
     }
     if kind == "ampcab" {
-        return Insert.{ Kind: AmpCab, Drive: 0.35, Tone: 0.5 }
+        return Insert.{ Kind: AmpCab, Drive: 0.35, Tone: 0.5, Amp: AmpControls.{ Presence: 0.5, Mic: 0.5 } }
     }
     if kind == "chorus" {
         return Insert.{ Kind: Chorus, Voices: 3, Rate: 0.6, Depth: 3.0, Spread: 1.0, Mix: 0.5 }
@@ -352,6 +353,9 @@ func effect_setting(p: &mut Insert, key: str, value: str, node: usize) -> u32 {
             return 2
         }
     }
+    if p.Kind == AmpCab && key == "model" {
+        return amp_model(p, value)
+    }
     if p.Kind == AmpCab && key == "bypass" && (value == "off" || value == "on" || value == "true" || value == "false") {
         p.Bypass = value == "on" || value == "true"
         return 16
@@ -458,23 +462,7 @@ func effect_setting(p: &mut Insert, key: str, value: str, node: usize) -> u32 {
         return phaser_setting(p, key, v, hz, plain)
     }
     if p.Kind == AmpCab {
-        if key == "drive" && plain && v >= 0.0 && v <= 1.0 {
-            p.Drive = v
-            return 1
-        }
-        if key == "tone" && plain && v >= 0.0 && v <= 1.0 {
-            p.Tone = v
-            return 2
-        }
-        if key == "output" && db && v >= -24.0 && v <= 12.0 {
-            p.Output = v
-            return 4
-        }
-        if key == "cabinet" && suffix == "" && v >= 0.0 && v <= 2.0 && ((v as u32) as f64) == v {
-            p.Cabinet = v as u32
-            return 8
-        }
-        return 0
+        return amp_setting(p, key, v, plain, db, suffix == "")
     }
     if p.Kind == Chorus {
         if key == "voices" && suffix == "" && v >= 1.0 && v <= 3.0 && ((v as u32) as f64) == v {

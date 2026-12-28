@@ -113,7 +113,17 @@ func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
         return state
     }
     if p.Kind == schedule.AmpCab {
-        prepare_amp(&mut state.Amp, p, rate)
+        if state.Studio {
+            state.Buffer = echo_next
+            if !StudioAmpInit(&mut state.Amp, p, rate, echo_data[echo_next..]) {
+                fx_fault = true
+                return state
+            }
+            echo_next += state.Amp.Rig.Size
+            state.BankEnd = echo_next
+        } else {
+            prepare_amp(&mut state.Amp, p, rate)
+        }
         return state
     }
     if p.Kind == schedule.Chorus {
@@ -224,6 +234,10 @@ func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f
         }
     } else if s.Kind == schedule.Phaser {
         if proeffectsdsp.Phaser(&mut s.Phaser, &s.Sweep, left, right) != left.len {
+            fx_fault = true
+        }
+    } else if s.Kind == schedule.AmpCab && s.Studio {
+        if !StudioAmpBlock(&mut s.Amp, echo_data[s.Buffer..s.BankEnd], left, right) {
             fx_fault = true
         }
     } else if s.Kind == schedule.AmpCab {
