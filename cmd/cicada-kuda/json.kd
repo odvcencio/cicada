@@ -12,6 +12,9 @@ func wants_json() -> bool {
 func schema() -> str {
     if os.argc() >= 2 {
         let op = os.argv(1)
+        if op == "symbols" {
+            return "cicada.kuda_symbols.v1"
+        }
         if op == "fmt" {
             return "cicada.kuda_fmt.v1"
         }

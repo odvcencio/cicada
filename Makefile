@@ -357,6 +357,8 @@ test-kuda-project: build-kuda
 	"$$app" check "$$tmp/first-song/cicada.mod" --json | grep -F '"tracks":3'; \
 	cd "$$tmp/first-song"; \
 	"$$app" parse --json >/dev/null; \
+	"$$app" symbols | grep -F '21:9     definition pattern    pulse'; \
+	"$$app" symbols --refs --json | grep -F '"role":"reference","kind":"pattern","name":"pulse","position":{"Line":31,"Column":10}' >/dev/null; \
 	"$$app" check --json | grep -F '"frames":768000'; \
 	"$$app" render -o "$$tmp/song.wav" --json | grep -F '"frames":912000'; \
 	"$$app" inspect "$$tmp/song.wav" --json | grep -F '"frames":912000'
@@ -391,6 +393,7 @@ test-kuda: build-kuda test-kuda-project test-kuda-fmt
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
+	"$(KUDA)" run cmd/cicada-kuda/tests/symbols
 	"$(KUDA)" run cmd/cicada-kuda/tests/playback
 	"$(KUDA)" run cmd/cicada-kuda/tests/score
 	"$(KUDA)" run cmd/cicada-kuda/tests/schedule

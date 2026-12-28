@@ -1,0 +1,142 @@
+// Use the same source locations as language/language_test.go and check
+// the byte ranges and definition links consumed by Studio independently.
+pkg symboltest
+
+import (
+    cicada.symbols
+    kudac
+    std.text
+)
+
+func intervals(src: []u8) -> bool {
+    var end = 0usize
+    let n = symbols.Count()
+    for i in 0..n {
+        let s = symbols.At(i)
+        if s.Start < end || s.Start >= s.End || s.End > src.len {
+            return false
+        }
+        if s.Line == 0 || s.Column == 0 || s.Kind == "" || s.Target > n {
+            return false
+        }
+        if s.Definition && s.Target != i {
+            return false
+        }
+        if s.Target != n {
+            let target = symbols.At(s.Target)
+            if !target.Definition || !text.Equal(src[s.Start..s.End], src[target.Start..target.End]) {
+                return false
+            }
+        }
+        end = s.End
+    }
+    return symbols.At(n).End == 0 && symbols.At(n).Target == n
+}
+
+func symbol_at(src: []u8, line: usize, col: usize, definition: bool, kind: str, name: str) -> bool {
+    for i in 0..symbols.Count() {
+        let s = symbols.At(i)
+        if s.Line == line && s.Column == col {
+            return s.Definition == definition && s.Kind == kind && src[s.Start..s.End].as_str() == name
+        }
+    }
+    return false
+}
+
+func fixture(path: str, tables: []u8, count: usize) -> !bool uses /fs:ro {
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    let root = kudac.GtsParse(tables, src)
+    if !symbols.AnalyzeRoot(src, tables, root) || symbols.Count() != count || !intervals(src) {
+        return false
+    }
+    if path.ends_with("first-acid.cicada") {
+        return symbol_at(src, 27, 12, true, "instrument", "glassbass") && symbol_at(src, 28, 9, true, "parameter", "cutoff") && symbol_at(src, 33, 20, false, "binding", "osc") && symbol_at(src, 35, 24, false, "parameter", "cutoff") && symbol_at(src, 52, 7, false, "phrase", "hook") && symbol_at(src, 68, 10, false, "pattern", "bass-a") && symbol_at(src, 80, 3, false, "scene", "main")
+    }
+    if path.ends_with("authored-kit.cicada") {
+        return symbol_at(src, 10, 8, false, "instrument", "kick") && symbol_at(src, 14, 13, false, "kit", "steel") && symbols.At(4).Target == 1
+    }
+    if path.ends_with("audio-assets.cicada") {
+        return symbol_at(src, 15, 23, false, "asset", "vocal") && symbol_at(src, 16, 13, false, "sampler", "hit") && symbol_at(src, 19, 34, false, "clip", "vocal-a")
+    }
+    if path.ends_with("presets.cicada") {
+        return symbol_at(src, 3, 35, false, "preset-target", "tone") && symbols.At(4).Target == 0 && symbol_at(src, 5, 12, false, "instrument", "tone.bright") && symbols.At(8).Target == 3
+    }
+    return true
+}
+
+func names(tables: []u8) -> bool {
+    // Two Unicode scalars occupy six bytes. CRLF is one line break.
+    // The scene finds an earlier track and a later pattern of the same name.
+    let src = b"title \"𝄞é\" track bass acid {}\r\n// track ignored\r\nscene intro { bass = bass }\npattern bass {}"
+    let root = kudac.GtsParse(tables, src)
+    if !symbols.AnalyzeRoot(src, tables, root) || symbols.Count() != 5 || !intervals(src) {
+        return false
+    }
+    if !symbol_at(src, 1, 18, true, "track", "bass") || symbols.At(0).Start != 21 {
+        return false
+    }
+    if !symbol_at(src, 3, 15, false, "track", "bass") || symbols.At(2).Target != 0 {
+        return false
+    }
+    if !symbol_at(src, 3, 22, false, "pattern", "bass") || symbols.At(3).Target != 4 {
+        return false
+    }
+    // The same root must still be usable by another source-view walk.
+    if !symbols.AnalyzeRoot(src, tables, root) || symbols.Count() != 5 {
+        return false
+    }
+    if symbols.AnalyzeRoot(src[..10], tables, root) || symbols.Count() != 0 {
+        return false
+    }
+    return !symbols.Analyze(b"track incomplete {", tables) && symbols.Count() == 0
+}
+
+func local_scope(tables: []u8) -> bool {
+    let src = b"instrument one { param value = 1 voice mono { out = value } } instrument two { voice mono { out = value } }"
+    if !symbols.Analyze(src, tables) || symbols.Count() != 5 || !intervals(src) {
+        return false
+    }
+    let local = symbols.At(2)
+    let outside = symbols.At(4)
+    return local.Kind == "parameter" && local.Target == 1 && outside.Kind == "binding" && outside.Target == 5
+}
+
+func main() -> !i32 uses /fs:ro {
+    let tables = kudac.GrammarTables()
+    if !fixture("testdata/edition1/examples/first-acid.cicada", tables, 41)? {
+        return 1
+    }
+    if !fixture("testdata/edition1/examples/authored-kit.cicada", tables, 10)? {
+        return 2
+    }
+    if !fixture("language/testdata/audio-assets.cicada", tables, 15)? {
+        return 3
+    }
+    if !fixture("language/testdata/presets.cicada", tables, 18)? {
+        return 4
+    }
+    if !fixture("language/testdata/modulators.cicada", tables, 14)? {
+        return 5
+    }
+    if !fixture("examples/game-director.cicada", tables, 28)? {
+        return 6
+    }
+    if !names(tables) {
+        return 7
+    }
+    if !local_scope(tables) {
+        return 8
+    }
+    // Last identifiers may reduce through the chain grammar at EOF.
+    if !symbols.Analyze(b"export quiet { normalize = off }", tables) || symbols.Count() != 1 {
+        return 9
+    }
+    if !symbols.Analyze(b"preset patch { instrument = builtin.string_machine }", tables) {
+        return 10
+    }
+    if symbols.Count() != 2 || symbols.At(1).Kind != "preset-target" {
+        return 11
+    }
+    return 0
+}

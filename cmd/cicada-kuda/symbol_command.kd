@@ -1,0 +1,42 @@
+pkg cicada
+
+import (
+    cicada.symbols
+    kudac
+)
+
+// Positions refer to a single source file, as they do in parse. Studio
+// uses the same index over its full editable revision.
+func symbol_command() -> i32 uses /fs:ro, /io/stdout:wo, /io/stderr:wo {
+    var refs = false
+    var json = false
+    var spec = ""
+    for i in 2..os.argc() {
+        let arg = os.argv(i)
+        if arg == "--refs" && !refs {
+            refs = true
+        } else if arg == "--json" && !json {
+            json = true
+        } else if spec == "" && arg.len > 0 && !arg.starts_with("-") {
+            spec = arg
+        } else {
+            return usage()
+        }
+    }
+    if spec == "" {
+        spec = "."
+    }
+    var resolved: [4096]u8
+    let n = entry_path(spec, resolved[..]) ?? 0usize
+    if n == 0 || n >= resolved.len {
+        return failure("project", "invalid project manifest or entry path", 1)
+    }
+    let size = read_input(resolved[..n].as_str()) ?? 0usize
+    if size == 0 || size > source.len {
+        return failure("input", "unreadable, empty or larger than 64 MiB", 1)
+    }
+    if !symbols.Write(source[..size], kudac.GrammarTables(), refs, json) {
+        return failure("symbols", "invalid score syntax or symbol index limit reached", 1)
+    }
+    return 0
+}

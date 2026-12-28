@@ -1,0 +1,243 @@
+// Build a source-ordered index of the names tagged by language/tags.scm.
+// The index stores byte positions only. It never owns a caller's source
+// buffer or keeps the shared parser tree alive.
+pkg cicada.symbols
+
+import (
+    kudac
+    std.text
+)
+
+// Start and End form a half-open byte interval. Lines and Unicode scalar
+// columns start at one. Target is a definition index or Count() if absent.
+struct Symbol {
+    Start: usize,
+    End: usize,
+    Line: usize,
+    Column: usize,
+    Kind: str,
+    Target: usize,
+    Definition: bool,
+}
+
+struct Entry {
+    Start: u32,
+    End: u32,
+    Line: u32,
+    Column: u32,
+    Kind: u32,
+    Scope: u32,
+    Target: u32,
+    Definition: bool,
+}
+
+// At most one entry per parsed node. Definition slots contain a one-based
+// index. Clear just the slots used by the previous file.
+var entries: [131072]Entry
+
+var slots: [262144]u32
+
+var occupied: [131072]u32
+
+var used: usize
+
+var size: usize
+
+func reset() {
+    for i in 0..used {
+        slots[occupied[i] as usize] = 0
+    }
+    used = 0
+    size = 0
+}
+
+func Count() -> usize {
+    return size
+}
+
+func At(index: usize) -> Symbol {
+    if index >= size {
+        return Symbol.{ Target: size }
+    }
+    let e = entries[index]
+    var target = size
+    if e.Target != 0 {
+        target = (e.Target as usize) - 1
+    }
+    return Symbol.{
+        Start: e.Start as usize,
+        End: e.End as usize,
+        Line: e.Line as usize,
+        Column: e.Column as usize,
+        Kind: kind_name(e.Kind),
+        Target: target,
+        Definition: e.Definition,
+    }
+}
+
+func family(kind: u32) -> u32 {
+    if kind == PARAMETER {
+        return BINDING
+    }
+    return kind
+}
+
+func slot_for(src: []u8, id: []u8, scope: u32, kind: u32) -> usize {
+    let group = family(kind)
+    var hash = 2166136261u32 ^ group ^ scope
+    for i in 0..id.len {
+        hash = (hash ^ (id[i] as u32)) * 16777619u32
+    }
+    var slot = (hash as usize) % slots.len
+    while slots[slot] != 0 {
+        let prev = entries[(slots[slot] as usize) - 1]
+        if prev.Scope == scope && family(prev.Kind) == group && text.Equal(id, src[prev.Start as usize..prev.End as usize]) {
+            break
+        }
+        slot = (slot + 1) % slots.len
+    }
+    return slot
+}
+
+func resolve(src: []u8) {
+    for i in 0..size {
+        let e = &mut entries[i]
+        if e.Definition {
+            continue
+        }
+        let name = src[e.Start as usize..e.End as usize]
+        // Bindings only see earlier definitions in this instrument or
+        // performance pattern. All file-level names can refer forward.
+        if family(e.Kind) == BINDING {
+            continue
+        }
+        let voice = e.Kind == VOICE
+        if voice {
+            e.Kind = INSTRUMENT
+            if slots[slot_for(src, name, 0, SAMPLER)] != 0 {
+                e.Kind = SAMPLER
+            }
+            if slots[slot_for(src, name, 0, KIT)] != 0 {
+                e.Kind = KIT
+            }
+        } else if e.Kind == MIXER {
+            e.Kind = BUS
+            if slots[slot_for(src, name, 0, EFFECT)] != 0 {
+                e.Kind = EFFECT
+            }
+        } else if e.Kind == PATTERN && slots[slot_for(src, name, 0, CLIP)] != 0 {
+            e.Kind = CLIP
+        }
+        var target = e.Kind
+        if target == PRESET_TARGET {
+            target = INSTRUMENT
+        }
+        e.Target = slots[slot_for(src, name, 0, target)]
+        // A preset can supply a track's voice. Keep the published tag
+        // kind while letting navigation find the local preset body.
+        if voice && e.Target == 0 {
+            e.Target = slots[slot_for(src, name, 0, PRESET)]
+        }
+    }
+}
+
+struct Position {
+    Offset: usize,
+    Line: u32,
+    Column: u32,
+}
+
+// Single pass over the original bytes. Count each invalid UTF-8 byte
+// as one replacement character, even inside comments.
+func width(src: []u8, at: usize, stop: usize) -> usize {
+    let c = src[at]
+    if c < 194 || c > 244 {
+        return 1
+    }
+    var n = 2usize
+    if c >= 224 {
+        n = 3
+    }
+    if c >= 240 {
+        n = 4
+    }
+    if n > stop - at {
+        return 1
+    }
+    let next = src[at + 1]
+    if (c == 224 && next < 160) || (c == 237 && next >= 160) {
+        return 1
+    }
+    if (c == 240 && next < 144) || (c == 244 && next >= 144) {
+        return 1
+    }
+    for i in 1usize..n {
+        if (src[at + i] & 192) != 128 {
+            return 1
+        }
+    }
+    return n
+}
+
+func record(src: []u8, begin: usize, end: usize, tag: Tag, scope: u32, pos: &mut Position) -> bool {
+    if tag.Kind == 0 {
+        return true
+    }
+    if begin >= end || size == entries.len || (size != 0 && begin < (entries[size - 1].End as usize)) {
+        return false
+    }
+    while pos.Offset < begin {
+        if src[pos.Offset] == 10 {
+            pos.Line += 1
+            pos.Column = 1
+        } else {
+            pos.Column += 1
+        }
+        pos.Offset += width(src, pos.Offset, begin)
+    }
+    var e = Entry.{
+        Start: begin as u32,
+        End: end as u32,
+        Line: pos.Line,
+        Column: pos.Column,
+        Kind: tag.Kind,
+        Definition: tag.Definition,
+    }
+    let local = family(tag.Kind) == BINDING
+    if local {
+        e.Scope = scope
+    }
+    if tag.Definition || local {
+        let slot = slot_for(src, src[begin..end], e.Scope, tag.Kind)
+        if tag.Definition {
+            if slots[slot] == 0 {
+                occupied[used] = slot as u32
+                used += 1
+            }
+            e.Target = (size + 1) as u32
+            slots[slot] = e.Target
+        } else if slots[slot] != 0 {
+            e.Target = slots[slot]
+            e.Kind = entries[(e.Target as usize) - 1].Kind
+        }
+    }
+    entries[size] = e
+    size += 1
+    return true
+}
+
+// Reuse a complete tree from the same source and grammar. Walking it
+// consumes the shared traversal stack, without replacing the tree.
+func AnalyzeRoot(src: []u8, blob: []u8, root: u32) -> bool {
+    reset()
+    if root == 0 || src.len >= 4294967295usize || !collect(src, blob, root) {
+        reset()
+        return false
+    }
+    resolve(src)
+    return true
+}
+
+func Analyze(src: []u8, blob: []u8) -> bool {
+    return AnalyzeRoot(src, blob, kudac.GtsParse(blob, src))
+}

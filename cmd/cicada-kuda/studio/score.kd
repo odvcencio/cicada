@@ -4,6 +4,7 @@ pkg cicada.studio
 
 import (
     cicada.editor
+    cicada.symbols
     kudac
     shimu.net.http
 )
@@ -108,26 +109,70 @@ func score_index(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /ne
     http.Write(w, b"</ol></nav>")
 }
 
+// Preserve every byte of displayed source. The browser follows local
+// fragments, so visiting a definition never reloads or pauses the player.
+func linked_text(w: &mut http.ChunkWriter, src: []u8, start: usize, end: usize, index: usize) -> usize uses /net:rw {
+    var pos = start
+    var i = index
+    while i < symbols.Count() {
+        let item = symbols.At(i)
+        if item.Start >= end {
+            break
+        }
+        i += 1
+        if item.Start < pos || item.End > end {
+            continue
+        }
+        if !item.Definition && item.Target >= symbols.Count() {
+            continue
+        }
+        http.WriteEsc(w, src[pos..item.Start])
+        if item.Definition {
+            http.Write(w, b"<span class='definition' tabindex='-1' id='sym-")
+            http.WriteU64(w, item.Start as u64)
+            http.Write(w, b"'>")
+            http.WriteEsc(w, src[item.Start..item.End])
+            http.Write(w, b"</span>")
+        } else {
+            let target = symbols.At(item.Target)
+            http.Write(w, b"<a href='#sym-")
+            http.WriteU64(w, target.Start as u64)
+            http.Write(w, b"' title='Go to ")
+            http.WriteEsc(w, target.Kind.bytes())
+            http.Write(w, b" on line ")
+            http.WriteU64(w, target.Line as u64)
+            http.Write(w, b"'>")
+            http.WriteEsc(w, src[item.Start..item.End])
+            http.Write(w, b"</a>")
+        }
+        pos = item.End
+    }
+    http.WriteEsc(w, src[pos..end])
+    return i
+}
+
 func score_source(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /net:rw {
     http.Write(
         w,
         b"<section class='monitor score-source' id='source'><div class='bar'><h2>Source</h2><a href='#index'>Back to index</a></div><pre><code>",
     )
+    symbols.AnalyzeRoot(src, file.Blob, file.Root)
     var cursor = ScoreCursor.{ Walk: kudac.GtsBegin(file.Root) }
+    var index = 0usize
     var pos = 0usize
     while file.Root != 0 && next_declaration(&mut cursor, file.Blob, src.len) {
-        http.WriteEsc(w, src[pos..cursor.Start])
+        index = linked_text(w, src, pos, cursor.Start, index)
         http.Write(w, b"<span id='decl-")
         http.WriteU64(w, cursor.Start as u64)
         http.Write(w, b"' tabindex='-1'><strong>")
         let keyword = keyword_end(src, cursor.Start, cursor.End)
         http.WriteEsc(w, src[cursor.Start..keyword])
         http.Write(w, b"</strong>")
-        http.WriteEsc(w, src[keyword..cursor.End])
+        index = linked_text(w, src, keyword, cursor.End, index)
         http.Write(w, b"</span>")
         pos = cursor.End
     }
-    http.WriteEsc(w, src[pos..src.len])
+    linked_text(w, src, pos, src.len, index)
     http.Write(w, b"</code></pre></section>")
 }
 
@@ -250,7 +295,7 @@ func ScoreStyles(w: &mut http.ChunkWriter) uses /net:rw {
     )
     http.Write(
         w,
-        b".score-source code span{scroll-margin-top:24px}.score-source :target{background:#3e3521;color:#fff8e9}.score-source :target strong{color:var(--amber)}\n",
+        b".score-source code a{color:#9ad5ff;text-decoration:underline dotted;text-underline-offset:3px}.score-source code a:is(:hover,:focus-visible){color:#ecf7ff;text-decoration:underline}.score-source code .definition{color:var(--amber)}.score-source code span{scroll-margin-top:24px}.score-source .definition:target{outline:2px solid var(--amber);outline-offset:3px;border-radius:3px}.score-source :target{background:#3e3521;color:#fff8e9}.score-source :target strong{color:var(--amber)}\n",
     )
     http.Write(
         w,

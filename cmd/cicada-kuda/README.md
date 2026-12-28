@@ -40,6 +40,23 @@ Studio listens on loopback. Select an index entry to find its declaration.
 Press Play to start rendering. Use `--port` to choose a port from 1024 to
 65535. Ctrl+C ends the session.
 
+### Find definitions and references
+
+```sh
+"$app" symbols                  # definitions in the project entry
+"$app" symbols --refs --json    # include references in source order
+```
+
+Pass a score path to inspect a particular part. Each position uses a
+one-based line and column. A Unicode character such as `é` counts as
+one column. Built-in instruments can have references without a definition
+in the file.
+
+In Studio, follow an underlined name to its definition without stopping
+playback. In First Song, follow `pulse` in either scene to line 21.
+Studio links names across the parts of its editable score. Names from
+external libraries stay plain.
+
 ### Format a score
 
 ```sh

@@ -1,0 +1,88 @@
+pkg cicada.symbols
+
+import std.json as encode
+
+func digits(value: usize) -> usize {
+    var n = 1usize
+    var v = value
+    while v >= 10 {
+        v /= 10
+        n += 1
+    }
+    return n
+}
+
+func pad(count: usize, width: usize) -> str {
+    let spaces = "           "
+    if count >= width {
+        return " "
+    }
+    return str.slice(spaces, 0, width - count + 1)
+}
+
+// A qualified name's source span may include a comment, quotes or
+// whitespace. Escape chunks without imposing a fixed name length.
+func json_name(name: []u8) uses /io/stdout:wo {
+    var part: [6146]u8
+    var at = 0usize
+    print("\"")
+    while at < name.len {
+        var end = at + 1024
+        if end > name.len {
+            end = name.len
+        }
+        var w = encode.JsonInit(part.len)
+        encode.StrVal(&mut w, part[..], name[at..end])
+        print(part[1..w.pos - 1])
+        at = end
+    }
+    print("\"")
+}
+
+func Write(src: []u8, blob: []u8, refs: bool, json: bool) -> bool uses /io/stdout:wo {
+    if !Analyze(src, blob) {
+        return false
+    }
+    if json {
+        print("[")
+    }
+    var comma = false
+    for i in 0..Count() {
+        let s = At(i)
+        if !refs && !s.Definition {
+            continue
+        }
+        var role = "reference"
+        if s.Definition {
+            role = "definition"
+        }
+        let name = src[s.Start..s.End]
+        if json {
+            if comma {
+                print(",")
+            }
+            comma = true
+            print("{\"role\":\"{}\",\"kind\":\"{}\",\"name\":", role, s.Kind)
+            json_name(name)
+            print(",\"position\":{\"Line\":{},\"Column\":{}}", s.Line, s.Column)
+            print("}")
+        } else {
+            let width = digits(s.Line) + digits(s.Column) + 1
+            print(
+                "{}:{}{}{}{}{}{}",
+                s.Line,
+                s.Column,
+                pad(width, 8),
+                role,
+                pad(role.len, 10),
+                s.Kind,
+                pad(s.Kind.len, 10),
+            )
+            println(name)
+        }
+    }
+    if json {
+        println("]")
+    }
+    return true
+}

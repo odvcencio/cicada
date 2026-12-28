@@ -13,7 +13,7 @@ var address: [32]u8
 
 var size: usize
 
-var response: [8192]u8
+var response: [16384]u8
 
 var message: web.Message
 
@@ -72,6 +72,21 @@ func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
     return false
 }
 
+// The initial score links the pulse pattern on lines 31 and 37 to
+// its declaration on line 21. Check the live page again after a refusal.
+func navigation() -> bool uses /net:rw {
+    if !send(b"/", b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [16384]u8
+    let length = web.Unchunk(body(), page[..])
+    if length > page.len {
+        return false
+    }
+    let html = page[..length].as_str()
+    return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
+}
+
 func field(key: []u8, value: []u8) -> bool {
     let src = body()
     let span = json.FindFieldValue(src, key)
@@ -122,6 +137,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     defer fs.munmap(initial)
     if !state(b"", 200, b"1", b"false", b"false") {
         return 2
+    }
+    if !navigation() {
+        return 31
     }
     let first = b"/preview.wav?r=1"
     if !preview(first, true) {
@@ -200,6 +218,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !preview(b"/preview.wav?r=3", true) || !text.Equal(body(), saved[..]) {
         return 26
+    }
+    if !navigation() {
+        return 32
     }
     let compact = b"revision=3&action=format&source=track+t+drums+%7B%7D+scene+a+%7B+t+%3D+off+%7D+song+%7B+a+%7D"
     if !state(compact, 200, b"4", b"true", b"false") || !preview(b"/preview.wav?r=4", false) {

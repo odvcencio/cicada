@@ -1,0 +1,363 @@
+// Tags follow the named syntax children in language/grammar and
+// language/tags.scm. Comments and nested parts of a qualified name
+// never consume an ordinal or produce a second, overlapping event.
+pkg cicada.symbols
+
+import kudac
+
+const INSTRUMENT: u32 = 1
+
+const KIT: u32 = 2
+
+const PARAMETER: u32 = 3
+
+const BINDING: u32 = 4
+
+const TRACK: u32 = 5
+
+const EFFECT: u32 = 6
+
+const BUS: u32 = 7
+
+const EXPORT: u32 = 8
+
+const PHRASE: u32 = 9
+
+const PATTERN: u32 = 10
+
+const SCENE: u32 = 11
+
+const ASSET: u32 = 12
+
+const CLIP: u32 = 13
+
+const SAMPLER: u32 = 14
+
+const STATE: u32 = 15
+
+const STINGER: u32 = 16
+
+const PRESET: u32 = 17
+
+const PRESET_TARGET: u32 = 18
+
+const PLACEMENT: u32 = 19
+
+const MARKER: u32 = 20
+
+const MODULATOR: u32 = 21
+
+const VOICE: u32 = 22
+
+const MIXER: u32 = 23
+
+func kind_name(kind: u32) -> str {
+    if kind == INSTRUMENT {
+        return "instrument"
+    }
+    if kind == KIT {
+        return "kit"
+    }
+    if kind == PARAMETER {
+        return "parameter"
+    }
+    if kind == BINDING {
+        return "binding"
+    }
+    if kind == TRACK {
+        return "track"
+    }
+    if kind == EFFECT {
+        return "effect"
+    }
+    if kind == BUS {
+        return "bus"
+    }
+    if kind == EXPORT {
+        return "export"
+    }
+    if kind == PHRASE {
+        return "phrase"
+    }
+    if kind == PATTERN {
+        return "pattern"
+    }
+    if kind == SCENE {
+        return "scene"
+    }
+    if kind == ASSET {
+        return "asset"
+    }
+    if kind == CLIP {
+        return "clip"
+    }
+    if kind == SAMPLER {
+        return "sampler"
+    }
+    if kind == STATE {
+        return "state"
+    }
+    if kind == STINGER {
+        return "stinger"
+    }
+    if kind == PRESET {
+        return "preset"
+    }
+    if kind == PRESET_TARGET {
+        return "preset-target"
+    }
+    if kind == PLACEMENT {
+        return "placement"
+    }
+    if kind == MARKER {
+        return "marker"
+    }
+    if kind == MODULATOR {
+        return "modulator"
+    }
+    return ""
+}
+
+struct Tag {
+    Kind: u32,
+    Definition: bool,
+}
+
+func def(kind: u32) -> Tag {
+    return Tag.{ Kind: kind, Definition: true }
+}
+
+func ref_tag(kind: u32) -> Tag {
+    return Tag.{ Kind: kind }
+}
+
+struct Frame {
+    Name: str,
+    Start: usize,
+    End: usize,
+    Field: str,
+    Children: usize,
+    Previous: usize,
+    Scope: u32,
+}
+
+func definition(name: str) -> u32 {
+    if name == "instrument_decl" {
+        return INSTRUMENT
+    }
+    if name == "instrument_param" {
+        return PARAMETER
+    }
+    if name == "let_stmt" || name == "performed_group" {
+        return BINDING
+    }
+    if name == "kit_decl" {
+        return KIT
+    }
+    if name == "track_decl" {
+        return TRACK
+    }
+    if name == "fx_decl" {
+        return EFFECT
+    }
+    if name == "bus_decl" {
+        return BUS
+    }
+    if name == "export_decl" {
+        return EXPORT
+    }
+    if name == "phrase_decl" {
+        return PHRASE
+    }
+    if name.ends_with("_pattern") {
+        return PATTERN
+    }
+    if name == "scene_decl" {
+        return SCENE
+    }
+    if name == "asset_decl" {
+        return ASSET
+    }
+    if name == "clip_decl" {
+        return CLIP
+    }
+    if name == "sampler_decl" {
+        return SAMPLER
+    }
+    if name == "live_state" {
+        return STATE
+    }
+    if name == "live_stinger" {
+        return STINGER
+    }
+    if name == "preset_decl" {
+        return PRESET
+    }
+    if name == "place_decl" {
+        return PLACEMENT
+    }
+    if name == "marker_decl" {
+        return MARKER
+    }
+    if name == "lfo_decl" || name == "envelope_decl" || name == "sway_decl" || name == "contour_decl" {
+        return MODULATOR
+    }
+    return 0
+}
+
+// A performed note can have either group or articulation, both named
+// with an identifier. Read the anonymous field keyword between children.
+func group_key(src: []u8, start: usize, end: usize) -> bool {
+    var at = start
+    while at < end {
+        if src[at] == 47 && at + 1 < end && src[at + 1] == 47 {
+            while at < end && src[at] != 10 {
+                at += 1
+            }
+        } else if src[at] <= 32 {
+            at += 1
+        } else {
+            return end - at >= 5 && src[at..at + 5].as_str() == "group"
+        }
+    }
+    return false
+}
+
+func tag_name(src: []u8, walk: &kudac.GtsWalk, stack: []Frame) -> Tag {
+    let depth = stack.len
+    let parent = &stack[depth - 1]
+    let kind = parent.Name
+    let i = parent.Children
+    let qualified = walk.Name == "qualified_name"
+    let name = src[walk.Start..walk.End].as_str()
+    if i == 0 && (!qualified || kind == "preset_decl") {
+        let k = definition(kind)
+        if k != 0 {
+            return def(k)
+        }
+    }
+    if i == 1 {
+        if kind == "track_decl" && name != "acid" && name != "drums" && name != "audio" {
+            return ref_tag(VOICE)
+        }
+        if kind == "fx_decl" && name != "delay" && name != "reverb" && name != "drive" && name != "comp" {
+            return ref_tag(PRESET)
+        }
+        if kind == "clip_decl" {
+            return ref_tag(ASSET)
+        }
+        if kind == "live_state" {
+            return ref_tag(SCENE)
+        }
+        if kind == "live_stinger" || (kind == "place_decl" && !qualified) {
+            return ref_tag(TRACK)
+        }
+    }
+    if i == 2 && (kind == "live_stinger" || (kind == "place_decl" && !qualified)) {
+        return ref_tag(PATTERN)
+    }
+    if kind == "kit_target" && parent.Start == walk.Start && parent.End == walk.End {
+        return ref_tag(INSTRUMENT)
+    }
+    if kind == "scene_target" {
+        return ref_tag(TRACK)
+    }
+    if kind == "scene_value" && name != "off" && name != "keep" {
+        return ref_tag(PATTERN)
+    }
+    if kind == "phrase_use" {
+        return ref_tag(PHRASE)
+    }
+    if kind == "song_entry" {
+        return ref_tag(SCENE)
+    }
+    if kind == "send_decl" {
+        return ref_tag(MIXER)
+    }
+    // The raw parser can reduce a single value at EOF through the
+    // insert_chain rule. Only a real chain unconditionally names mixers.
+    var value_depth = depth
+    if kind == "insert_chain" {
+        if walk.Start != parent.Start || walk.End != parent.End {
+            return ref_tag(MIXER)
+        }
+        value_depth -= 1
+    }
+    if value_depth >= 2 && stack[value_depth - 1].Name == "value" && stack[value_depth - 2].Name == "param_decl" {
+        let field = stack[value_depth - 2].Field
+        if field == "insert" || field == "out" || field == "bus" {
+            return ref_tag(MIXER)
+        }
+        if value_depth >= 3 {
+            let owner = stack[value_depth - 3].Name
+            if owner == "sampler_decl" && field == "asset" {
+                return ref_tag(ASSET)
+            }
+            if owner == "preset_decl" && field == "instrument" {
+                return ref_tag(PRESET_TARGET)
+            }
+        }
+    }
+    if kind == "expression" && name != "pitch" && name != "gate" && name != "velocity" && name != "sample_rate" {
+        return ref_tag(BINDING)
+    }
+    if kind == "live_transition" && i < 2 {
+        return ref_tag(STATE)
+    }
+    if kind == "chain_decl" && !qualified {
+        return ref_tag(PATTERN)
+    }
+    if kind == "mod_decl" && i == 0 && !qualified {
+        return ref_tag(MODULATOR)
+    }
+    if kind == "performed_note" && group_key(src, parent.Previous, walk.Start) {
+        return ref_tag(BINDING)
+    }
+    return Tag.{  }
+}
+
+func collect(src: []u8, blob: []u8, root: u32) -> bool {
+    var walk = kudac.GtsBegin(root)
+    var stack: [8192]Frame
+    var depth = 0usize
+    var pos = Position.{ Line: 1, Column: 1 }
+    while kudac.GtsNext(blob, &mut walk) {
+        if walk.Name == "comment" {
+            continue
+        }
+        if walk.Closing {
+            if depth == 0 {
+                return false
+            }
+            depth -= 1
+            continue
+        }
+        if depth == stack.len || walk.End > src.len || walk.Start > walk.End {
+            return false
+        }
+        var scope = 0u32
+        if depth != 0 {
+            let p = &mut stack[depth - 1]
+            scope = p.Scope
+            if walk.Name == "identifier" || walk.Name == "qualified_name" {
+                let tag = tag_name(src, &walk, stack[..depth])
+                if !record(src, walk.Start, walk.End, tag, scope, &mut pos) {
+                    return false
+                }
+                if p.Name == "param_decl" && p.Children == 0 {
+                    p.Field = src[walk.Start..walk.End].as_str()
+                }
+            }
+            p.Children += 1
+            p.Previous = walk.End
+        } else if walk.Name != "source_file" {
+            return false
+        }
+        if walk.Name == "instrument_decl" || walk.Name.ends_with("_pattern") {
+            scope = (walk.Start + 1) as u32
+        }
+        stack[depth] = Frame.{ Name: walk.Name, Start: walk.Start, End: walk.End, Scope: scope }
+        depth += 1
+    }
+    return !walk.Failed && depth == 0
+}
