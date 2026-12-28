@@ -1,0 +1,254 @@
+// One Studio session. A candidate stays private to the transaction until
+// the caller has validated and rendered it, then explicitly calls Commit.
+pkg cicada.editor
+
+import std.text
+
+const MaxBytes: usize = 1048576
+
+const UndoLimit: usize = 8
+
+const spare: usize = 9
+
+// Positions 0..last are committed snapshots. The last array element is
+// always free for a draft, even at full capacity or after multiple undos.
+// Commit rotates slot indices so an accepted source never needs a copy.
+var storage: [10][1048576]u8
+
+var sizes: [10]usize
+
+var order: [10]usize
+
+var cursor: usize
+
+var last: usize
+
+var revision: u64
+
+var pending: bool
+
+var proposed: usize
+
+var problem: [64]u8
+
+var problem_len: usize
+
+func Revision() -> u64 {
+    return revision
+}
+
+func Error() -> str {
+    return problem[..problem_len].as_str()
+}
+
+func CanUndo() -> bool {
+    return cursor > 0
+}
+
+func CanRedo() -> bool {
+    return cursor < last
+}
+
+func Changed() -> bool {
+    return pending && proposed != cursor
+}
+
+func snapshot(position: usize) -> []u8 {
+    let slot = order[position]
+    return storage[slot][..sizes[slot]]
+}
+
+// Consume views before starting the next transaction or session.
+func Source() -> []u8 {
+    if revision == 0 {
+        return b""
+    }
+    return snapshot(cursor)
+}
+
+func Candidate() -> []u8 {
+    if !pending {
+        return b""
+    }
+    return snapshot(proposed)
+}
+
+func Cancel() {
+    pending = false
+    problem_len = 0
+}
+
+func reject(message: str) -> bool {
+    pending = false
+    problem_len = message.len
+    if problem_len > problem.len {
+        problem_len = problem.len
+    }
+    for i in 0..problem_len {
+        problem[i] = message[i]
+    }
+    return false
+}
+
+func valid(src: []u8, limit: usize) -> bool {
+    if src.len == 0 {
+        return reject("empty score")
+    }
+    if src.len > limit {
+        return reject("score exceeds 1 MiB")
+    }
+    if !text.ValidUTF8(src) {
+        return reject("invalid UTF-8 in score")
+    }
+    for i in 0..src.len {
+        if src[i] == 0 {
+            return reject("NUL in score")
+        }
+    }
+    return true
+}
+
+// Begin takes ownership of a byte-exact copy of the initial source.
+// A failed load cancels any draft but leaves the current session intact.
+func Begin(src: []u8) -> bool {
+    Cancel()
+    if !valid(src, MaxBytes) {
+        return false
+    }
+    for i in 0..src.len {
+        storage[0][i] = src[i]
+    }
+    sizes[0] = src.len
+    for i in 0..order.len {
+        order[i] = i
+    }
+    last = 0
+    cursor = 0
+    proposed = 0
+    revision = 1
+    return true
+}
+
+func check_revision(expected: u64) -> bool {
+    Cancel()
+    if revision == 0 {
+        return reject("no active score")
+    }
+    if revision != expected {
+        return reject("stale revision")
+    }
+    return true
+}
+
+func stage(position: usize) -> bool {
+    if position != cursor && revision == 0xffffffffffffffffu64 {
+        return reject("revision limit reached")
+    }
+    proposed = position
+    pending = true
+    return true
+}
+
+// HTML forms may rewrite all line endings. Compare normalized text to
+// detect an unchanged submission without losing the original line endings.
+func same_text(original: []u8, normalized: []u8) -> bool {
+    var pos = 0usize
+    for i in 0..normalized.len {
+        if pos == original.len {
+            return false
+        }
+        var b = original[pos]
+        pos += 1
+        if b == 13 {
+            if pos < original.len && original[pos] == 10 {
+                pos += 1
+            }
+            b = 10
+        }
+        if b != normalized[i] {
+            return false
+        }
+    }
+    return pos == original.len
+}
+
+func Replace(expected: u64, src: []u8) -> bool {
+    if !check_revision(expected) || !valid(src, 2 * MaxBytes) {
+        return false
+    }
+    let slot = order[spare]
+    var pos = 0usize
+    var used = 0usize
+    while pos < src.len {
+        if used == MaxBytes {
+            return reject("score exceeds 1 MiB")
+        }
+        var b = src[pos]
+        pos += 1
+        if b == 13 {
+            if pos < src.len && src[pos] == 10 {
+                pos += 1
+            }
+            b = 10
+        }
+        storage[slot][used] = b
+        used += 1
+    }
+    sizes[slot] = used
+    if same_text(Source(), snapshot(spare)) {
+        return stage(cursor)
+    }
+    return stage(spare)
+}
+
+func Undo(expected: u64) -> bool {
+    if !check_revision(expected) {
+        return false
+    }
+    if !CanUndo() {
+        return reject("nothing to undo")
+    }
+    return stage(cursor - 1)
+}
+
+func Redo(expected: u64) -> bool {
+    if !check_revision(expected) {
+        return false
+    }
+    if !CanRedo() {
+        return reject("nothing to redo")
+    }
+    return stage(cursor + 1)
+}
+
+func append_draft() {
+    if cursor == UndoLimit {
+        let oldest = order[0]
+        for i in 0..spare {
+            order[i] = order[i + 1]
+        }
+        order[spare] = oldest
+    } else {
+        cursor += 1
+        let unused = order[cursor]
+        order[cursor] = order[spare]
+        order[spare] = unused
+    }
+    last = cursor
+}
+
+func Commit() -> bool {
+    if !pending {
+        return reject("no pending edit")
+    }
+    if Changed() {
+        if proposed == spare {
+            append_draft()
+        } else {
+            cursor = proposed
+        }
+        revision += 1
+    }
+    Cancel()
+    return true
+}

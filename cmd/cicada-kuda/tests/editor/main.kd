@@ -1,0 +1,230 @@
+pkg editortest
+
+import cicada.editor
+
+func matches(data: []u8, expected: []u8) -> bool {
+    if data.len != expected.len {
+        return false
+    }
+    for i in 0..data.len {
+        if data[i] != expected[i] {
+            return false
+        }
+    }
+    return true
+}
+
+func active(expected: []u8, revision: u64, undo: bool, redo: bool) -> bool {
+    return editor.Revision() == revision && editor.CanUndo() == undo && editor.CanRedo() == redo && matches(editor.Source(), expected)
+}
+
+func clean() -> bool {
+    return !editor.Changed() && editor.Candidate().len == 0 && editor.Error() == ""
+}
+
+func transaction() -> bool {
+    if !active(b"", 0, false, false) || !clean() || editor.Replace(0, b"test") || editor.Commit() {
+        return false
+    }
+    let initial = b"// café\r\ntempo 120\r"
+    if !editor.Begin(initial) || !active(initial, 1, false, false) || !clean() {
+        return false
+    }
+    if editor.Undo(1) || editor.Redo(1) || editor.Error() == "" {
+        return false
+    }
+    // Submitting unchanged textarea text must preserve mixed line endings.
+    if !editor.Replace(1, b"// café\r\ntempo 120\r\n") || editor.Changed() || !matches(editor.Candidate(), initial) || !editor.Commit() || !active(initial, 1, false, false) {
+        return false
+    }
+    if !editor.Replace(1, b"invalid syntax") || !editor.Changed() || !active(initial, 1, false, false) {
+        return false
+    }
+    editor.Cancel()
+    if !clean() || editor.Commit() || !active(initial, 1, false, false) {
+        return false
+    }
+    let raw = b"// λ 音 🎧\rtempo 90\r\n\n"
+    let normalized = b"// λ 音 🎧\ntempo 90\n\n"
+    if !editor.Replace(1, raw) || !editor.Changed() || !matches(editor.Candidate(), normalized) || !active(initial, 1, false, false) || !editor.Commit() || !clean() || !active(normalized, 2, true, false) {
+        return false
+    }
+    if !editor.Undo(2) || !matches(editor.Candidate(), initial) || !active(normalized, 2, true, false) {
+        return false
+    }
+    editor.Cancel()
+    if !clean() || !active(normalized, 2, true, false) {
+        return false
+    }
+    if !editor.Undo(2) || !editor.Commit() || !active(initial, 3, false, true) {
+        return false
+    }
+    // The bytes match revision 1 again. Reusing that revision is stale.
+    if editor.Replace(1, raw) || editor.Error() != "stale revision" || editor.Redo(1) || editor.Undo(1) || editor.Commit() || !active(initial, 3, false, true) {
+        return false
+    }
+    if !editor.Replace(3, b"// café\ntempo 120\n") || editor.Changed() || !editor.Commit() || !active(initial, 3, false, true) {
+        return false
+    }
+    if !editor.Redo(3) || !matches(editor.Candidate(), normalized) || !active(initial, 3, false, true) {
+        return false
+    }
+    editor.Cancel()
+    if !editor.Redo(3) || !editor.Commit() || !active(normalized, 4, true, false) {
+        return false
+    }
+    // A failed staging attempt must invalidate a previous draft.
+    if !editor.Replace(4, b"draft") || editor.Replace(2, b"old") || editor.Changed() || editor.Candidate().len != 0 || editor.Commit() || !active(normalized, 4, true, false) {
+        return false
+    }
+    if !editor.Undo(4) || !editor.Begin(initial) || !clean() || editor.Commit() {
+        return false
+    }
+    return active(initial, 1, false, false)
+}
+
+func rejected(src: []u8) -> bool {
+    if !editor.Replace(3, b"pending") || editor.Replace(3, src) || editor.Error() == "" || editor.Candidate().len != 0 || editor.Commit() || !active(b"one", 3, false, true) {
+        return false
+    }
+    return !editor.Begin(src) && editor.Error() != "" && active(b"one", 3, false, true)
+}
+
+func malformed() -> bool {
+    if !editor.Begin(b"one") || !editor.Replace(1, b"two") || !editor.Commit() || !editor.Undo(2) || !editor.Commit() {
+        return false
+    }
+    let nul: [3]u8 = [97, 0, 98]
+    let continuation: [1]u8 = [128]
+    let broken: [3]u8 = [226, 65, 128]
+    let overlong: [2]u8 = [192, 175]
+    let surrogate: [3]u8 = [237, 160, 128]
+    let truncated: [3]u8 = [240, 144, 128]
+    let too_high: [4]u8 = [244, 144, 128, 128]
+    if !rejected(b"") || !rejected(nul[..]) || !rejected(continuation[..]) || !rejected(broken[..]) || !rejected(overlong[..]) || !rejected(surrogate[..]) || !rejected(truncated[..]) || !rejected(too_high[..]) {
+        return false
+    }
+    return editor.Redo(3) && editor.Commit() && active(b"two", 4, true, false)
+}
+
+func letter(value: usize) -> bool {
+    let src = editor.Source()
+    return src.len == 1 && src[0] == (65 + value) as u8
+}
+
+func history() -> bool {
+    var draft: [1]u8 = [65]
+    if !editor.Begin(draft[..]) {
+        return false
+    }
+    // Write through the entire ring twice, reusing caller-owned storage.
+    for i in 1..21 {
+        draft[0] = (65 + i) as u8
+        if !letter(i - 1) || !editor.Replace(i as u64, draft[..]) {
+            return false
+        }
+        draft[0] = 0
+        if !editor.Commit() || !letter(i) {
+            return false
+        }
+    }
+    if editor.UndoLimit < 8 || !editor.Replace(21, b"cancelled") {
+        return false
+    }
+    editor.Cancel()
+    for i in 0..8 {
+        if !editor.Undo(editor.Revision()) || !editor.Commit() || !letter(19 - i) {
+            return false
+        }
+    }
+    if editor.Undo(29) || !letter(12) {
+        return false
+    }
+    // A cancelled branch cannot overwrite any redo snapshot.
+    if !editor.Replace(29, b"branch") {
+        return false
+    }
+    editor.Cancel()
+    for i in 0..8 {
+        if !editor.Redo(editor.Revision()) || !editor.Commit() || !letter(13 + i) {
+            return false
+        }
+    }
+    if editor.Redo(37) {
+        return false
+    }
+    for i in 0..4 {
+        if !editor.Undo(editor.Revision()) || !editor.Commit() {
+            return false
+        }
+    }
+    if !letter(16) || !editor.Replace(41, b"branch") || !editor.Commit() || !active(b"branch", 42, true, false) {
+        return false
+    }
+    if editor.Redo(42) || !editor.Undo(42) || !editor.Commit() || !letter(16) {
+        return false
+    }
+    return editor.Redo(43) && editor.Commit() && active(b"branch", 44, true, false)
+}
+
+var large: [2097153]u8
+
+func limits() -> bool {
+    let n = editor.MaxBytes
+    if n != 1048576 {
+        return false
+    }
+    for i in 0..n + 1 {
+        large[i] = 65
+    }
+    if editor.Begin(large[..n + 1]) || !editor.Begin(large[..n]) || editor.Replace(1, large[..n + 1]) || !active(large[..n], 1, false, false) {
+        return false
+    }
+    // CRLF expansion doubles the wire size of an all-newline document.
+    for i in 0..n {
+        large[2 * i] = 13
+        large[2 * i + 1] = 10
+    }
+    large[2 * n] = 10
+    if editor.Replace(1, large[..]) || !editor.Replace(1, large[..2 * n]) {
+        return false
+    }
+    let view = editor.Candidate()
+    if view.len != n {
+        return false
+    }
+    for i in 0..n {
+        if view[i] != 10 {
+            return false
+        }
+    }
+    if !editor.Commit() || !editor.Undo(2) || !editor.Commit() {
+        return false
+    }
+    let restored = editor.Source()
+    if restored.len != n {
+        return false
+    }
+    for i in 0..n {
+        if restored[i] != 65 {
+            return false
+        }
+    }
+    return true
+}
+
+func main() -> i32 {
+    if !transaction() {
+        return 1
+    }
+    if !malformed() {
+        return 2
+    }
+    if !history() {
+        return 3
+    }
+    if !limits() {
+        return 4
+    }
+    return 0
+}
