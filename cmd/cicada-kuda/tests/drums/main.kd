@@ -5,8 +5,32 @@ import (
     lib.math
 )
 
-// Isolate each default lane at velocity 100. Check frame 31 before the
-// track gain, then repeat with a boundary inside the first 128 frames.
+var compare_previous: bool
+
+// An isolated lane must produce an audible, finite attack. The kick can
+// be panned hard left. Other lanes here have centered pan.
+func attack(left: []f32, right: []f32, hard_left: bool) -> bool {
+    var active = false
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) {
+            return false
+        }
+        if hard_left {
+            if right[i] != 0.0 {
+                return false
+            }
+        } else if left[i] != right[i] {
+            return false
+        }
+        if math.abs(left[i]) > 0.0001 {
+            active = true
+        }
+    }
+    return active
+}
+
+// Repeat each lane with a block boundary inside the first 128 frames.
+// Frame 31 belongs to the optional comparison with the scalar renderer.
 func lanes() -> i32 {
     let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
     let frame31: [11]u32 = [
@@ -32,7 +56,7 @@ func lanes() -> i32 {
         }
         drums.Hit(notes[i], 100)
         drums.Block(l[..], r[..])
-        if math.f32_bits(l[31]) != frame31[i] || math.f32_bits(r[31]) != frame31[i] {
+        if !attack(l[..], r[..], false) || (compare_previous && (math.f32_bits(l[31]) != frame31[i] || math.f32_bits(r[31]) != frame31[i])) {
             return 2 + (i as i32)
         }
         if !drums.ResetSeed(48000, 0) {
@@ -176,11 +200,24 @@ func silence() -> i32 {
     if l[0] != 0.0 || r[0] != 0.0 {
         return 42
     }
-    // A rimshot retires after 12 decay periods of 12 ms.
+    // Rejected channel lengths must not consume a single frame.
     drums.Block(l[..], r[..])
-    if math.f32_bits(l[31]) != 0x3e91dfe9 {
+    if compare_previous && math.f32_bits(l[31]) != 0x3e91dfe9 {
         return 47
     }
+    var a: [257]f32
+    var b: [257]f32
+    if !drums.Reset(48000) {
+        return 48
+    }
+    drums.Hit(37, 100)
+    drums.Block(a[..], b[..])
+    for i in 0..l.len {
+        if l[i] != a[i] || r[i] != b[i] {
+            return 49
+        }
+    }
+    // A rimshot retires after 12 decay periods of 12 ms.
     for i in 0..26 {
         drums.Block(l[..], r[..])
     }
@@ -202,6 +239,59 @@ func silence() -> i32 {
         return 46
     }
     return 0
+}
+
+// After ten 80 ms sweep times, a 41.2 Hz kick has a period of
+// 48000/41.2 = 1165 frames to within one sample.
+func kick_pitch() -> bool {
+    var l: [4800]f32
+    var r: [4800]f32
+    for i in 0..8 {
+        drums.Block(l[..], r[..])
+    }
+    drums.Block(l[..], r[..])
+    if !attack(l[..], r[..], true) {
+        return false
+    }
+    var last = 0usize
+    var count = 0usize
+    for i in 1..l.len {
+        if l[i - 1] <= 0.0 && l[i] > 0.0 {
+            if last != 0 && (i - last < 1164 || i - last > 1166) {
+                return false
+            }
+            count += 1
+            last = i
+        }
+    }
+    return count >= 4
+}
+
+// A 130 Hz tom has 13 periods in 100 ms. After the initial sweep,
+// consecutive windows lose energy by exp(-2 * 100 ms / 300 ms).
+func tom_decay(settings: &drums.Controls) -> bool {
+    if !drums.ResetConfigured(48000, 2026, settings) {
+        return false
+    }
+    var l: [4800]f32
+    var r: [4800]f32
+    drums.Hit(47, 100)
+    for i in 0..3 {
+        drums.Block(l[..], r[..])
+    }
+    var energies: [2]f64
+    for window in 0..2 {
+        drums.Block(l[..], r[..])
+        if !attack(l[..], r[..], false) {
+            return false
+        }
+        for i in 0..l.len {
+            let x = l[i] as f64
+            energies[window] += x * x
+        }
+    }
+    let ratio = energies[1] / energies[0]
+    return math.abs(ratio - math.ExpF64(-2.0 / 3.0)) < 0.002
 }
 
 // Lane, unit and range errors must not occupy or overwrite the setting.
@@ -251,7 +341,7 @@ func configured() -> i32 {
     }
     drums.Hit(36, 100)
     drums.Block(l[..], r[..])
-    if math.f32_bits(l[256]) != 0x3eb5c9e6 || r[256] != 0.0 {
+    if !attack(l[..], r[..], true) || !kick_pitch() || (compare_previous && math.f32_bits(l[256]) != 0x3eb5c9e6) {
         return 62
     }
     if !drums.ResetConfigured(48000, 2026, &kit) {
@@ -259,7 +349,7 @@ func configured() -> i32 {
     }
     drums.Hit(47, 100)
     drums.Block(l[..], r[..])
-    if math.f32_bits(l[256]) != 0xbd8d8dd6 || l[256] != r[256] {
+    if !attack(l[..], r[..], false) || (compare_previous && math.f32_bits(l[256]) != 0xbd8d8dd6) {
         return 64
     }
     drums.Hit(36, 100)
@@ -273,6 +363,9 @@ func configured() -> i32 {
         if l[i] != 0.0 || r[i] != 0.0 {
             return 66
         }
+    }
+    if !tom_decay(&kit) {
+        return 67
     }
     return 0
 }
@@ -309,8 +402,21 @@ func legacy() -> i32 {
     var right: [257]f32
     drums.Hit(47, 100)
     drums.Block(left[..], right[..])
-    if math.f32_bits(left[256]) != 0xbd8d8dd6 || left[256] != right[256] {
+    if !attack(left[..], right[..], false) || (compare_previous && math.f32_bits(left[256]) != 0xbd8d8dd6) {
         return 78
+    }
+    var omitted: drums.Controls
+    var a: [257]f32
+    var b: [257]f32
+    if !drums.SetControl(&mut omitted, "mt_decay", "300ms") || !drums.ResetConfigured(48000, 2026, &omitted) {
+        return 88
+    }
+    drums.Hit(47, 100)
+    drums.Block(a[..], b[..])
+    for i in 0..a.len {
+        if a[i] != left[i] || b[i] != right[i] {
+            return 89
+        }
     }
     var quoted: drums.Controls
     if !drums.SetControl(&mut quoted, "kit", "\"legacy\"") {
@@ -496,8 +602,16 @@ func studio_digests() -> i32 {
 }
 
 func main() -> i32 {
-    if os.argc() == 2 && os.argv(1) == "--compat" { return studio_digests() }
-    if os.argc() != 1 { return 2 }
+    compare_previous = os.argc() == 2 && os.argv(1) == "--compat"
+    if os.argc() != 1 && !compare_previous {
+        return 2
+    }
+    if compare_previous {
+        let code = studio_digests()
+        if code != 0 {
+            return code
+        }
+    }
     let room = studio_kits()
     if room != 0 {
         return room

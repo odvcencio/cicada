@@ -7,7 +7,9 @@ import (
 )
 
 var compare_previous: bool
+
 var active: bool
+
 var finite: bool
 
 // Fold the channel words in frame order. An odd block size crosses both
@@ -24,9 +26,12 @@ func span(initial: u64, n: usize) -> u64 {
         }
         voices.Block(left[..take], right[..take])
         for j in 0..take {
-            if left[j] != 0.0 || right[j] != 0.0 { active = true }
-            if (math.f32_bits(left[j]) & 0x7f800000) == 0x7f800000 ||
-                (math.f32_bits(right[j]) & 0x7f800000) == 0x7f800000 { finite = false }
+            if left[j] != 0.0 || right[j] != 0.0 {
+                active = true
+            }
+            if (math.f32_bits(left[j]) & 0x7f800000) == 0x7f800000 || (math.f32_bits(right[j]) & 0x7f800000) == 0x7f800000 {
+                finite = false
+            }
             h = (h ^ (math.f32_bits(left[j]) as u64)) * 1099511628211u64
             h = (h ^ (math.f32_bits(right[j]) as u64)) * 1099511628211u64
         }
@@ -42,6 +47,9 @@ func exercise() -> u64 {
     voices.NoteOn(109, 100)
     voices.NoteOn(60, 128)
     var h = span(14695981039346656037u64, 17)
+    if active {
+        return 0
+    }
     voices.NoteOn(21, 1)
     var left: [2]f32
     var right: [1]f32
@@ -70,11 +78,19 @@ func exercise() -> u64 {
 
 // Every exercise must produce finite, active output. Earlier host
 // sample words are only a comparison when explicitly requested.
-func verify_voice(expected: u64) -> bool {
+func voice_digest() -> u64 {
     active = false
     finite = true
     let hash = exercise()
-    return active && finite && (!compare_previous || hash == expected)
+    if !active || !finite {
+        return 0
+    }
+    return hash
+}
+
+func verify_voice(expected: u64) -> bool {
+    let hash = voice_digest()
+    return hash != 0 && (!compare_previous || hash == expected)
 }
 
 // Reference words come from host/keyboard.DefaultSpec, NewCalibrated
@@ -122,7 +138,41 @@ func defaults() -> i32 {
     return 0
 }
 
-// A zero count, explicit eight and an omitted count are equivalent.
+// The exercise holds eight distinct pitches. Every smaller pool must
+// steal a voice and produce a different continuation. Compare the
+// three ways to select eight slots within this run.
+func count_limits(kind: u32, previous: []u64, code: i32) -> i32 {
+    if !voices.Reset(kind, 48000) {
+        return code
+    }
+    let omitted = voice_digest()
+    if omitted == 0 || !voices.ResetCount(kind, 48000, 0) || voice_digest() != omitted {
+        return code
+    }
+    var observed: [8]u64
+    for i in 0..observed.len {
+        let count = i + 1
+        let failure = code + (count as i32)
+        if !voices.ResetCount(kind, 48000, count) {
+            return failure
+        }
+        let hash = voice_digest()
+        if hash == 0 || (compare_previous && hash != previous[i]) {
+            return failure
+        }
+        for j in 0..i {
+            if hash == observed[j] {
+                return failure
+            }
+        }
+        observed[i] = hash
+    }
+    if observed[7] != omitted {
+        return code + 8
+    }
+    return 0
+}
+
 func limits() -> i32 {
     let bass: [8]u64 = [
         11051082822129373854u64,
@@ -164,25 +214,19 @@ func limits() -> i32 {
         15881371703230947344u64,
         16895290000091312388u64,
     ]
-    for n in 0..9 {
-        var i: usize = 7
-        if n != 0 {
-            i = n - 1
-        }
-        if !voices.ResetCount(2, 48000, n) || !verify_voice(bass[i]) {
-            return 30 + (n as i32)
-        }
-        if !voices.ResetCount(3, 48000, n) || !verify_voice(poly[i]) {
-            return 40 + (n as i32)
-        }
-        if !voices.ResetCount(4, 48000, n) || !verify_voice(ep[i]) {
-            return 70 + (n as i32)
-        }
-        if !voices.ResetCount(5, 48000, n) || !verify_voice(bell[i]) {
-            return 80 + (n as i32)
-        }
+    let bass_code = count_limits(2, bass[..], 30)
+    if bass_code != 0 {
+        return bass_code
     }
-    return 0
+    let poly_code = count_limits(3, poly[..], 40)
+    if poly_code != 0 {
+        return poly_code
+    }
+    let ep_code = count_limits(4, ep[..], 70)
+    if ep_code != 0 {
+        return ep_code
+    }
+    return count_limits(5, bell[..], 80)
 }
 
 func resume() -> u64 {
@@ -325,7 +369,9 @@ func invalid() -> i32 {
 
 func main() -> i32 {
     compare_previous = os.argc() == 2 && os.argv(1) == "--compat"
-    if os.argc() != 1 && !compare_previous { return 3 }
+    if os.argc() != 1 && !compare_previous {
+        return 3
+    }
     let controls = custom()
     if controls != 0 {
         return controls
