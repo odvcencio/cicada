@@ -230,6 +230,9 @@ build-kuda: kuda-dsp
 # Keep them separate from the notation, signal and file format tests.
 .PHONY: test-kuda-compat
 test-kuda-compat: build-kuda
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/acid -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/strip -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/drums_kit -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_guitar -- --compat

@@ -34,6 +34,24 @@ func probe(src: []u8, expected: u64) -> bool {
     if engine.Render(buffer[..], &opts) != buffer.len {
         return false
     }
+    let mono = src.as_str().contains("stereo = mono")
+    var active = false
+    for frame in 0usize..48000usize {
+        let start = 44 + frame * 8
+        for channel in 0usize..2usize {
+            let pos = start + 4 * channel
+            if (buffer[pos + 3] & 127) == 127 && (buffer[pos + 2] & 128) != 0 { return false }
+            if (buffer[pos + 3] & 127) != 0 { active = true }
+        }
+        if mono {
+            for j in 0usize..4usize {
+                if buffer[start + j] != buffer[start + j + 4] { return false }
+            }
+        }
+    }
+    if !active { return false }
+    if os.argc() == 1 { return true }
+    if os.argc() != 2 || os.argv(1) != "--compat" { return false }
     var hash = 14695981039346656037u64
     for i in 0..buffer.len {
         hash = (hash ^ (buffer[i] as u64)) * 1099511628211u64
