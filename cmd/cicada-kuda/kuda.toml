@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2026"
 
 [dependencies]
+fileedit = { path = "../../build/kuda-lib/fileedit" }
 request = { path = "../../build/kuda-lib/request" }
 vocalwinddsp = { path = "../../build/kuda-dsp/vocalwinddsp" }
 banddsp = { path = "../../build/kuda-dsp/banddsp" }

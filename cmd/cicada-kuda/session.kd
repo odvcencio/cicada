@@ -61,6 +61,7 @@ func prepare_edit(action: &studio.Action, draft: []u8) -> bool {
 struct Session {
     Path: str,
     File: studio.ScoreFile,
+    Writable: bool,
 }
 
 func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
@@ -100,6 +101,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
             return studio.Problem(fd, 500, b"")
         }
     }
+    disk_state(session)
     if action.JSON {
         return studio.ScoreState(fd, &session.File, status, reason)
     }
@@ -107,12 +109,12 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
         return studio.Redirect(fd)
     }
     if action.Op != 1 {
-        return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason)
+        return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason, session.Writable)
     }
-    return studio.EditorPage(fd, basename(session.Path), draft, status, reason)
+    return studio.EditorPage(fd, basename(session.Path), draft, status, reason, session.Writable)
 }
 
-func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /fs:ro {
+func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /fs:rw, /clock:ro {
     // The original is in editor history. Reuse the CLI's idle clip buffers
     // for a worst-case escaped CRLF form and its decoded text.
     let decoded = 2 * editor.MaxBytes
@@ -135,6 +137,10 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
             } else {
                 studio.Problem(fd, action.Status, b"Invalid edit request\n")
             }
+            return
+        }
+        if action.Op == 4 {
+            save_score(fd, &action, session)
             return
         }
         change_score(fd, &action, result[..action.Size], session)
@@ -161,12 +167,16 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
     }
 }
 
-func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo, /fs:ro {
+func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:rw, /io/stderr:wo, /fs:rw, /clock:ro {
     if !editor.Begin(data) {
         eprintln("cicada: {}", editor.Error())
         return 1
     }
-    var session = Session.{ Path: path, File: activate(editor.Source(), path, false) }
+    var session = Session.{ Path: path, File: activate(editor.Source(), path, false), Writable: write }
+    if write {
+        remember_saved()
+    }
+    disk_state(&mut session)
     var listener: studio.Listener
     let err = studio.Listen(port, &mut listener)
     if err != 0 {

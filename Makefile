@@ -152,8 +152,10 @@ kuda-grammar:
 	./build/kuda-grammar --self-test
 	./build/kuda-grammar --embed notation/cicada.bin > build/kuda-parser/grammar.tmp
 	mv build/kuda-parser/grammar.tmp build/kuda-parser/grammar.kd
-	ln -sfn "$(abspath $(KUDA_ROOT))/kudac/gtsv3.kd" build/kuda-parser/gtsv3.kd
-	ln -sfn "$(abspath $(KUDA_ROOT))/kudac/sexpr.kd" build/kuda-parser/sexpr.kd
+	cp "$(KUDA_ROOT)/kudac/gtsv3.kd" build/kuda-parser/gtsv3.kd.tmp
+	mv build/kuda-parser/gtsv3.kd.tmp build/kuda-parser/gtsv3.kd
+	cp "$(KUDA_ROOT)/kudac/sexpr.kd" build/kuda-parser/sexpr.kd.tmp
+	mv build/kuda-parser/sexpr.kd.tmp build/kuda-parser/sexpr.kd
 
 # Keep the canonical Kuda kernels as the only source of DSP code. Select
 # entry points from each file and resolve their transitive dependencies.
@@ -198,8 +200,11 @@ kuda-dsp: kuda-grammar
 		std/dx/cicada.mod project/std/dx/cicada.mod \
 		std/dx project/std/dx/dx.cicada > build/kuda-libraries/scores.tmp
 	mv build/kuda-libraries/scores.tmp build/kuda-libraries/scores.kd
-	mkdir -p build/kuda-lib/request
-	ln -sfn "$(abspath $(KUDA_ROOT))/lib/request/request.kd" build/kuda-lib/request/request.kd
+	mkdir -p build/kuda-lib/request build/kuda-lib/fileedit
+	cp "$(KUDA_ROOT)/lib/fileedit/fileedit.kd" build/kuda-lib/fileedit/fileedit.kd.tmp
+	mv build/kuda-lib/fileedit/fileedit.kd.tmp build/kuda-lib/fileedit/fileedit.kd
+	cp "$(KUDA_ROOT)/lib/request/request.kd" build/kuda-lib/request/request.kd.tmp
+	mv build/kuda-lib/request/request.kd.tmp build/kuda-lib/request/request.kd
 	mkdir -p build/kuda-lib/math build/kuda-lib/core build/kuda-lib/media build/kuda-lib/sci build/kuda-lib/text
 	mkdir -p build/kuda-dsp/graphdsp build/kuda-dsp/kudadsp build/kuda-dsp/effectsdsp build/kuda-dsp/proeffectsdsp build/kuda-dsp/sendfxdsp
 	mkdir -p build/kuda-dsp/wavesdsp build/kuda-dsp/grainsdsp build/kuda-dsp/pianodsp build/kuda-dsp/voicesdsp build/kuda-dsp/synthdsp build/kuda-dsp/pcmdsp build/kuda-dsp/mixingdsp
@@ -249,7 +254,7 @@ define studio_functions
 stop_studio() { if [ -n "$$pid" ]; then kill "$$pid" 2>/dev/null || true; wait "$$pid" 2>/dev/null || true; pid=; fi; }; \
 start_studio() { \
 	: >"$$log"; \
-	"$$1" studio "$$2" --port "$(STUDIO_TEST_PORT)" >"$$log" 2>&1 & pid=$$!; \
+	"$$1" studio "$$2" --port "$(STUDIO_TEST_PORT)" $${3:+"$$3"} >"$$log" 2>&1 & pid=$$!; \
 	i=0; until grep -q 'Cicada Studio  http://' "$$log"; do \
 		if ! kill -0 "$$pid" 2>/dev/null || [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
 		i=$$((i+1)); sleep 0.05; \
@@ -321,11 +326,16 @@ test-kuda-compat: build-kuda
 
 .PHONY: test-kuda-studio bench-kuda-playback
 test-kuda-studio: build-kuda
-	@set -eu; log=$$(mktemp); pid=; \
+	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
 	$(studio_functions); \
-	trap 'stop_studio; rm -f "$$log"' EXIT; \
+	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada"; rmdir "$$tmp"' EXIT; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
-	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"
+	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"; \
+	stop_studio; \
+	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
+	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)" "$$tmp/main.cicada"; \
+	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"
 
 SCORE ?= examples/first-song/main.cicada
 bench-kuda-playback: kuda-dsp

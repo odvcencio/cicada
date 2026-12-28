@@ -1,0 +1,61 @@
+// An explicit --write session remembers the last bytes it read or saved.
+// It never accepts a filesystem path from the browser.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.studio
+    fileedit
+    std.text
+)
+
+var saved_source: [1048576]u8
+
+var saved_len: usize
+
+func remember_saved() {
+    saved_len = text.Put(saved_source[..], 0, editor.Source())
+}
+
+func disk_state(session: &mut Session) {
+    session.File.Writable = session.Writable
+    session.File.Unsaved = session.Writable && !text.Equal(saved_source[..saved_len], editor.Source())
+}
+
+func save_score(fd: i32, action: &studio.Action, session: &mut Session) -> bool uses /net:rw, /fs:rw, /clock:ro {
+    var status = 200usize
+    var reason = ""
+    if !session.Writable {
+        status = 403
+        reason = "start Studio with --write to save this score"
+    } else if action.Revision != editor.Revision() {
+        status = 409
+        reason = "stale revision"
+    } else if session.File.Size == 0 {
+        status = 422
+        reason = "repair the score before saving"
+    } else {
+        let saved = fileedit.Replace(session.Path, saved_source[..saved_len], editor.Source())
+        if saved == fileedit.Conflict {
+            status = 409
+            reason = "the file changed on disk or became unreadable. Download your score before reopening Studio"
+        } else if saved == fileedit.Failed {
+            status = 500
+            reason = "could not replace the score file"
+        } else {
+            remember_saved()
+            disk_state(session)
+            if saved == fileedit.SyncFailed {
+                status = 500
+                reason = "score saved but the directory could not be synced"
+            }
+        }
+    }
+    if action.JSON {
+        return studio.ScoreState(fd, &session.File, status, reason)
+    }
+    if status == 200 {
+        return studio.Redirect(fd)
+    }
+    return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason, session.Writable)
+}

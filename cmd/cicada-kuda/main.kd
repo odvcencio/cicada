@@ -32,7 +32,7 @@ func show_help() -> i32 uses /io/stdout:wo {
     )
     println("       cicada-kuda inspect <input.wav> [--json]")
     println("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
-    println("       cicada-kuda studio [score.cicada|project] [--port N]")
+    println("       cicada-kuda studio [score.cicada|project] [--port N] [--write]")
     println("       cicada-kuda studio <input.wav> [--port N] [edits]")
     println("edits: --start N --end N --fade-in N --fade-out N --gain PERCENT --reverse")
     println("The default score is the project entry or main.cicada in the current directory.")
@@ -92,7 +92,7 @@ func basename(path: str) -> str {
     return str.slice(path, start, path.len)
 }
 
-func main() -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
+func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
     let argc = os.argc()
     if argc < 2 {
         return usage()

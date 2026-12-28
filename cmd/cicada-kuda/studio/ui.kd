@@ -31,7 +31,7 @@ func history_button(w: &mut http.ChunkWriter, op: []u8, label: []u8, enabled: bo
 
 // Keep rejected drafts out of the active revision. The browser removes
 // one leading newline in a textarea, so supply one before the actual text.
-func EditorPage(fd: i32, name: str, draft: []u8, status: usize, reason: str) -> bool uses /net:rw {
+func EditorPage(fd: i32, name: str, draft: []u8, status: usize, reason: str, writable: bool) -> bool uses /net:rw {
     if !chunkedStatus(fd, b"text/html; charset=utf-8", status) {
         return false
     }
@@ -73,10 +73,18 @@ func EditorPage(fd: i32, name: str, draft: []u8, status: usize, reason: str) -> 
             b"<a class='edit-link' href='/edit'>Reload current score</a><span>Copy your draft before reloading.</span>",
         )
     } else {
-        http.Write(
-            &mut w,
-            b"<button name='action' value='apply'>Apply changes</button><span>Changes last until Studio closes. Download the score to keep them.</span>",
-        )
+        http.Write(&mut w, b"<button name='action' value='apply'>Apply changes</button>")
+        if writable {
+            http.Write(
+                &mut w,
+                b"<span>Apply to preview. Choose Save to disk on the score page to keep changes.</span>",
+            )
+        } else {
+            http.Write(
+                &mut w,
+                b"<span>Changes last until Studio closes. Download the score to keep them.</span>",
+            )
+        }
     }
     http.Write(&mut w, b"</div></form></main></body></html>")
     return http.Finish(&mut w)

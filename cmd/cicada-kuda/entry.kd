@@ -57,7 +57,7 @@ func entry_path(spec: str, dst: []mut u8) -> !usize uses /fs:ro {
 }
 
 // args is the index of the first option, even when no path was given.
-func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses /fs:rw, /net:rw, /io/stdout:wo, /io/stderr:wo {
+func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses /fs:rw, /clock:ro, /net:rw, /io/stdout:wo, /io/stderr:wo {
     if command == "parse" {
         if args == os.argc() {
             return parse_score(data, path, false)
@@ -72,17 +72,31 @@ func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses
     }
     if command == "studio" {
         var port = 8461u16
-        if args + 2 == os.argc() && os.argv(args) == "--port" {
-            let arg = os.argv(args + 1)
-            let p = text.ParseU64(arg.bytes())
-            if !p.ok || p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
+        var write = false
+        var seen_port = false
+        var i = args
+        while i < os.argc() {
+            let opt = os.argv(i)
+            i += 1
+            if opt == "--write" && !write {
+                write = true
+            } else if opt == "--port" && i < os.argc() && !seen_port {
+                seen_port = true
+                let arg = os.argv(i)
+                let p = text.ParseU64(arg.bytes())
+                if !p.ok || p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
+                    return usage()
+                }
+                port = p.val as u16
+                i += 1
+            } else {
                 return usage()
             }
-            port = p.val as u16
-        } else if args != os.argc() {
-            return usage()
         }
-        return open_score(assembled[..assembled_len], path, port)
+        if write && !text.Equal(assembled[..assembled_len], data) {
+            return failure("project", "--write requires a single original score, not an assembled project", 1)
+        }
+        return open_score(assembled[..assembled_len], path, port, write)
     }
     if !link_score(path) {
         return failure("score", "invalid or unavailable library import", 1)

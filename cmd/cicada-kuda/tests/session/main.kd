@@ -3,6 +3,7 @@ pkg sessiontest
 
 import (
     cicada.studio
+    fileedit
     std.json
     std.text
     x.web
@@ -106,7 +107,8 @@ func preview(path: []u8, audible: bool) -> bool uses /net:rw {
 }
 
 func main() -> !i32 uses /net:rw, /fs:ro {
-    if os.argc() != 2 {
+    let writes = os.argc() == 3
+    if !writes && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
@@ -145,6 +147,22 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !state(edit, 200, b"2", b"true", b"false") {
         return 8
     }
+    if writes {
+        if !field(b"writable", b"true") || !field(b"unsaved", b"true") || !fileedit.Matches(os.argv(2), initial) {
+            return 18
+        }
+        if !state(b"revision=1&action=save", 409, b"2", b"true", b"false") || !fileedit.Matches(os.argv(2), initial) {
+            return 19
+        }
+        if !state(b"revision=2&action=save", 200, b"2", b"true", b"false") || !field(b"unsaved", b"false") {
+            return 20
+        }
+        if !send(b"/score.cicada", b"", 200) || !fileedit.Matches(os.argv(2), body()) {
+            return 21
+        }
+    } else if !state(b"revision=2&action=save", 403, b"2", b"true", b"false") || !field(b"writable", b"false") {
+        return 22
+    }
     if !state(b"revision=1&action=undo", 409, b"2", b"true", b"false") {
         return 9
     }
@@ -156,6 +174,14 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !state(b"revision=2&action=undo", 200, b"3", b"false", b"true") {
         return 11
+    }
+    if writes {
+        if !field(b"unsaved", b"true") || !state(b"revision=3&action=save", 200, b"3", b"false", b"true") {
+            return 23
+        }
+        if !fileedit.Matches(os.argv(2), initial) {
+            return 24
+        }
     }
     if !state(edit, 409, b"3", b"false", b"true") || !send(first, b"", 409) {
         return 12

@@ -174,7 +174,7 @@ func bad_form(body: []u8) -> bool {
 }
 
 func invalid_forms() -> i32 {
-    if !bad_form(b"action=undo") || !bad_form(b"revision=1") || !bad_form(b"revision=1&action=save") || !bad_form(b"revision=1&action=apply") || !bad_form(b"revision=1&action=undo&source=x") || !bad_form(b"revision=1&action=redo&source=x") {
+    if !bad_form(b"action=undo") || !bad_form(b"revision=1") || !bad_form(b"revision=1&action=unknown") || !bad_form(b"revision=1&action=save&source=x") || !bad_form(b"revision=1&action=apply") || !bad_form(b"revision=1&action=undo&source=x") || !bad_form(b"revision=1&action=redo&source=x") {
         return 70
     }
     if !bad_form(b"action=undo&revision=0") || !bad_form(b"action=undo&revision=-1") || !bad_form(b"action=undo&revision=18446744073709551616") || !bad_form(b"action=undo&revision=2a") {

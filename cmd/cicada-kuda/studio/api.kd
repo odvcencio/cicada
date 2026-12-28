@@ -21,6 +21,10 @@ func ScoreState(fd: i32, file: &ScoreFile, code: usize, error: str) -> bool uses
     json.BoolVal(&mut w, out[..], editor.CanUndo())
     json.Key(&mut w, out[..], b"can_redo")
     json.BoolVal(&mut w, out[..], editor.CanRedo())
+    json.Key(&mut w, out[..], b"writable")
+    json.BoolVal(&mut w, out[..], file.Writable)
+    json.Key(&mut w, out[..], b"unsaved")
+    json.BoolVal(&mut w, out[..], file.Unsaved)
     json.Key(&mut w, out[..], b"playable")
     json.BoolVal(&mut w, out[..], file.Size > 0)
     json.Key(&mut w, out[..], b"wav_bytes")
@@ -92,7 +96,7 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
     } else if text.Equal(path, b"/") {
         score_page(fd, editor.Source(), file, name)
     } else if text.Equal(path, b"/edit") {
-        EditorPage(fd, name, editor.Source(), 200, file.Reason)
+        EditorPage(fd, name, editor.Source(), 200, file.Reason, file.Writable)
     } else if text.Equal(path, b"/score.cicada") {
         send_source(fd)
     } else if text.Equal(path, b"/api/v1/score") {

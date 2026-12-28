@@ -112,6 +112,9 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"redo") {
                     action.Op = 3
                 }
+                if text.Equal(digits[..n], b"save") {
+                    action.Op = 4
+                }
                 if action.Op == 0 {
                     return 400
                 }

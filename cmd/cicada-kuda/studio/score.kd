@@ -138,7 +138,7 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
     var w = http.NewWriter(fd)
     http.Write(
         &mut w,
-        b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>",
+        b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='same-origin'><meta name='viewport' content='width=device-width,initial-scale=1'><title>",
     )
     http.WriteEsc(&mut w, name.bytes())
     http.Write(
@@ -175,6 +175,15 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
         http.Write(&mut w, b"</div>")
     }
     http.Write(&mut w, b"</div><div class='actions'><a class='edit-link' href='/edit'>Edit score</a>")
+    if file.Writable {
+        if file.Unsaved {
+            http.Write(&mut w, b"<form method='post' action='/edit'>")
+            revision_field(&mut w)
+            http.Write(&mut w, b"<button name='action' value='save'>Save to disk</button></form>")
+        } else {
+            http.Write(&mut w, b"<span>Saved to disk</span>")
+        }
+    }
     download_link(&mut w)
     http.Write(&mut w, b"</div><div class='score-grid'>")
     score_index(&mut w, src, file)
@@ -192,6 +201,8 @@ struct ScoreFile {
     Size: usize,
     Reason: str,
     Root: u32,
+    Writable: bool,
+    Unsaved: bool,
 }
 
 func Describe(src: []u8, blob: []u8, root: u32, size: usize, reason: str) -> ScoreFile {

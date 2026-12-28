@@ -9,7 +9,7 @@ same Kuda renderer. Playback uses the browser's audio player.
 
 From the Cicada root, use Kuda 0.12.0 and sibling checkouts of Kuda and
 Shimu. Set `KUDA` to the compiler path and `KUDA_ROOT` to the Kuda checkout
-if needed. Kuda must include `lib/request` (commit `f1d0224` or later on
+if needed. Kuda must include `lib/request` and `lib/fileedit` (commit `99b09bc` or later on
 `feat/cicada-native-kuda`). The manifest resolves Shimu at `../shimu`
 and uses its WAV and HTTP modules from `feat/cicada-shimu-audio`.
 
@@ -49,8 +49,20 @@ Press Play to start rendering. Use `--port` to choose a port from 1024 to
 3. Use **Undo** and **Redo** in the editor to move through up to eight changes.
    **Download score** saves the active revision. **Export WAV** saves the mix.
 
-Edits live in memory. Download the applied score before closing Studio.
-Project files stay untouched. A project download combines the edition header,
+Edits live in memory by default. Download the applied score before closing
+Studio or open one original file with `"$app" studio main.cicada --write`.
+After applying an edit, choose **Save to disk** on the score page. Studio
+refuses to overwrite a file that has changed since it was opened or saved.
+Download your work before reopening it. Undo changes the preview. Save
+again to put that revision on disk.
+
+Use `--write` only with regular files in a trusted directory and a single
+writer. Studio checks the old bytes and renames a private file over the path.
+This replaces symlinks and permissions. A concurrent writer could still
+change the file between the final check and rename. Studio refuses to write
+a combined project back to a single member.
+
+A project download combines the edition header,
 entry and declared parts in project order. It keeps import statements.
 Keep the project's lockfile, libraries and sample packs with the download.
 New edits use LF line endings. Unchanged submissions preserve the original
@@ -60,7 +72,7 @@ bytes and history.
 
 Read `GET /api/v1/score` for `cicada.studio.score.v1`. The JSON contains
 `revision`, `size` in source bytes, `can_undo`, `can_redo`, `playable`,
-`wav_bytes`, `reason` for unavailable playback and `error` for a rejected
+`writable`, `unsaved`, `wav_bytes`, `reason` for unavailable playback and `error` for a rejected
 action. Revisions start at 1 and increase on each change, including undo.
 
 ```sh
@@ -73,7 +85,10 @@ curl -fsS -H "Origin: $base" -d 'action=undo&revision=2' "$base/api/v1/score"
 ```
 
 Send a fixed-length URL-encoded POST with the exact loopback Origin.
-`apply` takes the full UTF-8 source. Omit `source` for `undo` or `redo`.
+`apply` takes the full UTF-8 source. Omit `source` for `undo`, `redo` or `save`.
+`save` keeps the current revision and history. It returns 403 without
+`--write` and 409 if the file on disk changed. A sync error after replacement
+returns 500 with `unsaved` set to false. Check the message before retrying.
 A stale revision or unavailable history step returns 409. A rejected
 draft returns 422. Oversized source returns 413. Read the current revision
 before retrying. Pin downloads and playback to that revision with `?r=N`
