@@ -1,0 +1,829 @@
+// Grains retain their slot order through overlaps, source changes and
+// voice stealing. The studio layer has its own pool and random stream.
+pkg grainsdsp
+
+import std.math
+
+@repr(c)
+struct GrainSource {
+    Samples: [32768]f32,
+}
+
+@repr(c)
+struct GrainBank {
+    Sources: [12]GrainSource,
+    Hann: [1025]f32,
+}
+
+@repr(c)
+struct GrainNote {
+    Age: u64,
+    Env: f64,
+    SpawnPhase: f64,
+    NextJitter: f64,
+    Rng: u64,
+    Velocity: f32,
+    Note: u8,
+    Stage: u8,
+    Active: bool,
+    Held: bool,
+}
+
+@repr(c)
+struct Grain {
+    ReadPos: f64,
+    ReadInc: f64,
+    WinPhase: f64,
+    WinInc: f64,
+    PanL: f64,
+    PanR: f64,
+    Amp: f64,
+    Voice: u8,
+    Source: u8,
+    Active: bool,
+}
+
+@repr(c)
+struct GrainControls {
+    Density: f64,
+    GrainMS: f64,
+    Position: f64,
+    Spray: f64,
+    Pitch: f64,
+    Spread: f64,
+    Gain: f64,
+}
+
+@repr(c)
+struct GrainParams {
+    Target: GrainControls,
+    HilbertA: [4]f64,
+    HilbertB: [4]f64,
+    Rate: f64,
+    ExtRate: f64,
+    AttackStep: f64,
+    DecayCoeff: f64,
+    ReleaseCoeff: f64,
+    SustainLevel: f64,
+    ParamAlpha: f64,
+    ExtRootNote: u8,
+    Source: u8,
+    Flush: bool,
+}
+
+@repr(c)
+struct GrainState {
+    Current: GrainControls,
+    Voices: [6]GrainNote,
+    Grains: [32]Grain,
+    Started: [32]u64,
+    GrainClock: u64,
+    FlushCount: u32,
+    Smoothing: bool,
+    Fault: bool,
+}
+
+@repr(c)
+struct GrainFilter {
+    B0: f64,
+    B1: f64,
+    B2: f64,
+    A1: f64,
+    A2: f64,
+    Z1: [2]f64,
+    Z2: [2]f64,
+}
+
+@repr(c)
+struct GrainHighpass {
+    B0: f64,
+    B1: f64,
+    A1: f64,
+    Z1: [2]f64,
+}
+
+@repr(c)
+struct GrainAllpass {
+    X1: [4]f64,
+    X2: [4]f64,
+    Y1: [4]f64,
+    Y2: [4]f64,
+    Delay: f64,
+}
+
+@repr(c)
+struct GrainStudio {
+    ShimmerGrains: [32]Grain,
+    Highpass: GrainHighpass,
+    Lowpass: GrainFilter,
+    HilbL: GrainAllpass,
+    HilbR: GrainAllpass,
+    HilbMid: GrainAllpass,
+    WarmBPF: GrainFilter,
+    SatLP: GrainFilter,
+    Smooth: f64,
+    Shimmer: f64,
+    TargetShimmer: f64,
+    Warmth: f64,
+    TargetWarmth: f64,
+    Width: f64,
+    TargetWidth: f64,
+    Rng: u64,
+    PanSign: f64,
+    ShimPanSign: f64,
+    Started: [32]u64,
+    ShimGrainClock: u64,
+    WarmT0: f64,
+    WarmInvNorm: f64,
+    DcAlpha: f64,
+    DcEst: [2]f64,
+    NoteFirstGrain: [6]bool,
+    Active: bool,
+    Retiring: bool,
+}
+
+@repr(c)
+struct GrainFrame {
+    L: f64,
+    R: f64,
+}
+
+func grain_bits(seed: u64) -> u64 {
+    var x = seed
+    if x == 0 {
+        x = 0x9e3779b97f4a7c15u64
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    return x ^ (x << 17)
+}
+
+func grain_unit(x: u64) -> f64 {
+    return (((x >> 40) as i32) - 8388608) as f64 / 8388608.0
+}
+
+func grain_random(s: &mut GrainStudio) -> f64 {
+    s.Rng = grain_bits(s.Rng)
+    return grain_unit(s.Rng)
+}
+
+func grain_slew(x: f64, target: f64, alpha: f64) -> f64 {
+    if x == target {
+        return x
+    }
+    let y = x + (target - x) * alpha
+    if math.abs(y - target) < 1.0e-6 {
+        return target
+    }
+    return y
+}
+
+func grain_controls(v: &mut GrainState, p: &GrainParams) {
+    let a = p.ParamAlpha
+    let b = 1.0 - a
+    let c = &mut v.Current
+    let t = &p.Target
+    c.Density = b * c.Density + a * t.Density
+    c.GrainMS = b * c.GrainMS + a * t.GrainMS
+    c.Position = b * c.Position + a * t.Position
+    c.Spray = b * c.Spray + a * t.Spray
+    c.Pitch = b * c.Pitch + a * t.Pitch
+    c.Spread = b * c.Spread + a * t.Spread
+    c.Gain = b * c.Gain + a * t.Gain
+    if math.abs(c.Density - t.Density) < 1.0e-4 && math.abs(c.GrainMS - t.GrainMS) < 1.0e-3 && math.abs(c.Position - t.Position) < 1.0e-6 && math.abs(c.Spray - t.Spray) < 1.0e-6 && math.abs(c.Pitch - t.Pitch) < 1.0e-4 && math.abs(c.Spread - t.Spread) < 1.0e-6 && math.abs(c.Gain - t.Gain) < 1.0e-6 {
+        v.Current = p.Target
+        v.Smoothing = false
+    }
+}
+
+func grain_slot(pool: []Grain, started: []u64) -> usize {
+    var oldest: usize = 0
+    for i in 0..pool.len {
+        if !pool[i].Active {
+            return i
+        }
+        if started[i] < started[oldest] {
+            oldest = i
+        }
+    }
+    return oldest
+}
+
+func grain_start(g: &mut Grain, index: usize, source: u8, pos: f64, step: f64, samples: f64, pan: f64, amp: f64) {
+    g.Active = true
+    g.Voice = index as u8
+    g.Source = source
+    g.ReadPos = pos
+    g.ReadInc = step
+    g.WinPhase = 0.0
+    g.WinInc = 1.0 / samples
+    g.PanL = math.sqrt(1.0 - pan)
+    g.PanR = math.sqrt(pan)
+    g.Amp = amp
+}
+
+// Alternate hemispheres with independent signs for each pool.
+func grain_pan(pan: f64, width: f64, sign: f64, offset: f64) -> f64 {
+    let wide = 0.5 + sign * offset
+    let y = pan + (wide - pan) * width
+    if y < 0.0 {
+        return 0.0
+    }
+    if y > 1.0 {
+        return 1.0
+    }
+    return y
+}
+
+// Highest partial for each built-in source, indexed by SourcePreset.
+func grain_harmonic(source: u8) -> f64 {
+    if source == 8 {
+        return 5.0
+    }
+    if source == 0 {
+        return 8.0
+    }
+    if source == 1 || source == 5 || source == 6 {
+        return 9.0
+    }
+    if source == 2 {
+        return 11.0
+    }
+    return 10.0
+}
+
+func grain_shimmer(s: &mut GrainStudio, p: &GrainParams, index: usize, amount: f64, spread: f64, amp: f64, pos: f64, step: f64, samples: f64, length: f64, external: bool) {
+    let first = !s.NoteFirstGrain[index]
+    s.NoteFirstGrain[index] = true
+    if !first {
+        if 0.5 + 0.5 * grain_random(s) > 0.35 + 0.65 * amount {
+            return
+        }
+    }
+    var source = p.Source
+    var scale: f64 = 1.0
+    if !external {
+        // The source tables contain 179 cycles at 48 kHz. The last two
+        // tables retain three harmonics and one harmonic, respectively.
+        let hz = (step * 262.20703125) * (p.Rate / 48000.0)
+        let limit = 0.42 * p.Rate
+        if hz * grain_harmonic(source) > limit {
+            source = 10
+            if hz * 3.0 > limit {
+                source = 11
+            }
+        }
+        let lo = 0.36 * p.Rate
+        let hi = 0.44 * p.Rate
+        if hz >= hi {
+            return
+        }
+        if hz > lo {
+            scale = (hi - hz) / (hi - lo)
+        }
+    }
+    let x = pos + 0.38196601125 + 0.14 * grain_random(s)
+    let start = (x - math.FloorF64(x)) * length
+    var pan: f64 = 0.5
+    if spread > 0.0 {
+        pan = 0.5 + (0.5 * spread) * grain_random(s)
+    }
+    if s.Width > 0.0 {
+        let u = 0.5 + 0.5 * grain_random(s)
+        pan = grain_pan(pan, s.Width, s.ShimPanSign, 0.34 + 0.16 * u)
+        s.ShimPanSign = -s.ShimPanSign
+    }
+    let slot = grain_slot(s.ShimmerGrains[0..32], s.Started[0..32])
+    s.ShimGrainClock = s.ShimGrainClock + 1
+    s.Started[slot] = s.ShimGrainClock
+    let floor: f64 = 24.0
+    grain_start(&mut s.ShimmerGrains[slot], index, source, start, step, math.max(floor, samples * 1.25), pan, amp * scale)
+}
+
+func grain_spawn(v: &mut GrainState, p: &GrainParams, s: &mut GrainStudio, index: usize, length: f64, external: bool) {
+    let n = &mut v.Voices[index]
+    let c = &v.Current
+    n.Rng = grain_bits(n.Rng)
+    let x = c.Position + (0.35 * c.Spray) * grain_unit(n.Rng)
+    let pos = x - math.FloorF64(x)
+    var step: f64 = 0.0
+    if external {
+        let semis = (n.Note as f64) - (p.ExtRootNote as f64) + c.Pitch
+        step = (p.ExtRate / p.Rate) * math.Exp2F64(semis / 12.0)
+    } else {
+        let hz = 440.0 * math.Exp2F64(((n.Note as f64) - 69.0 + c.Pitch) / 12.0)
+        step = (hz / 262.20703125) * (48000.0 / p.Rate)
+    }
+    let floor: f64 = 16.0
+    let samples = math.max(floor, (c.GrainMS * 0.001) * p.Rate)
+    n.Rng = grain_bits(n.Rng)
+    var pan = 0.5 + (0.5 * c.Spread) * grain_unit(n.Rng)
+    if pan < 0.0 {
+        pan = 0.0
+    }
+    if pan > 1.0 {
+        pan = 1.0
+    }
+    let amp = n.Velocity as f64
+    if s.Active {
+        if s.Width > 0.0 {
+            let u = 0.5 + 0.5 * grain_random(s)
+            pan = grain_pan(pan, s.Width, s.PanSign, 0.30 + 0.20 * u)
+            s.PanSign = -s.PanSign
+        }
+        let amount = math.max(s.Shimmer, s.TargetShimmer)
+        if amount > 0.0 {
+            grain_shimmer(s, p, index, amount, c.Spread, amp, pos, 2.0 * step, samples, length, external)
+        }
+    }
+    let slot = grain_slot(v.Grains[0..32], v.Started[0..32])
+    v.GrainClock = v.GrainClock + 1
+    v.Started[slot] = v.GrainClock
+    grain_start(&mut v.Grains[slot], index, p.Source, pos * length, step, samples, pan, amp)
+    n.Rng = grain_bits(n.Rng)
+    let minimum: f64 = 0.25
+    n.NextJitter = 1.0 / math.max(minimum, 1.0 + (0.35 * c.Spray) * grain_unit(n.Rng))
+}
+
+func grain_tick(n: &mut GrainNote, p: &GrainParams, inc: f64) -> bool {
+    if n.Stage == 1 {
+        n.Env = n.Env + p.AttackStep
+        if n.Env >= 1.0 {
+            n.Env = 1.0
+            n.Stage = 2
+        }
+    } else if n.Stage == 2 {
+        n.Env = p.SustainLevel + (n.Env - p.SustainLevel) * p.DecayCoeff
+        if n.Env <= p.SustainLevel + 1.0e-6 {
+            n.Env = p.SustainLevel
+            n.Stage = 3
+        }
+    } else if n.Stage == 3 {
+        n.Env = p.SustainLevel
+    } else if n.Stage == 4 {
+        n.Env = n.Env * p.ReleaseCoeff
+        if n.Env < 1.0e-6 {
+            n.Env = 0.0
+            n.Active = false
+            n.Stage = 0
+            return false
+        }
+    } else {
+        n.Active = false
+        return false
+    }
+    n.SpawnPhase = n.SpawnPhase + inc * n.NextJitter
+    if n.SpawnPhase < 1.0 {
+        return false
+    }
+    n.SpawnPhase = n.SpawnPhase - 1.0
+    if n.SpawnPhase >= 1.0 {
+        n.SpawnPhase = 0.0
+    }
+    return true
+}
+
+func grain_interp(src: []f32, i: i64, j: i64, f: f32) -> f64 {
+    return (src[i] * (1.0 - f) + src[j] * f) as f64
+}
+
+// Every active grain has a phase in [0,1). Its last sample retires
+// the slot below. The extra Hann entry closes the interpolation interval.
+func grain_window(bank: &GrainBank, phase: f64) -> f64 {
+    let wp = phase * 1024.0
+    let w = (wp as i64) & 1023
+    let f = (wp - (w as f64)) as f32
+    return (bank.Hann[w as usize] * (1.0 - f) + bank.Hann[(w + 1) as usize] * f) as f64
+}
+
+func grain_external(pool: []mut Grain, voices: []GrainNote, bank: &GrainBank, ext_l: []f32, ext_r: []f32, length: i64, shimmer: bool, out: &mut GrainFrame) -> bool {
+    let period = length as f64
+    var active = false
+    var l: f64 = 0.0
+    var r: f64 = 0.0
+    for i in 0..pool.len {
+        let g = &mut pool[i]
+        if !g.Active {
+            continue
+        }
+        active = true
+        let win = grain_window(bank, g.WinPhase)
+        let amp = (win * g.Amp) * voices[g.Voice as usize].Env
+        // A source swap can shorten the period while a grain is alive.
+        var pos = g.ReadPos
+        if pos >= period {
+            pos = math.ModF64(pos, period)
+        }
+        let j = pos as i64
+        let frac = (pos - (j as f64)) as f32
+        var k = j + 1
+        if k >= length {
+            k = 0
+        }
+        let x = grain_interp(ext_l, j, k, frac)
+        let y = grain_interp(ext_r, j, k, frac)
+        l = l + (x * amp) * g.PanL
+        r = r + (y * amp) * g.PanR
+        g.ReadPos = g.ReadPos + g.ReadInc
+        if g.ReadPos >= period {
+            if shimmer {
+                g.ReadPos = math.ModF64(g.ReadPos, period)
+            } else {
+                g.ReadPos = g.ReadPos - period
+            }
+        }
+        g.WinPhase = g.WinPhase + g.WinInc
+        if g.WinPhase >= 1.0 {
+            g.Active = false
+        }
+    }
+    out.L = l
+    out.R = r
+    return active
+}
+
+func grain_builtin(pool: []mut Grain, voices: []GrainNote, bank: &GrainBank, preset: u8, studio: bool, shimmer: bool, out: &mut GrainFrame) -> bool {
+    let period: f64 = 32768.0
+    var active = false
+    var l: f64 = 0.0
+    var r: f64 = 0.0
+    for i in 0..pool.len {
+        let g = &mut pool[i]
+        if !g.Active {
+            continue
+        }
+        active = true
+        let win = grain_window(bank, g.WinPhase)
+        let amp = (win * g.Amp) * voices[g.Voice as usize].Env
+        // A source swap can shorten the period while a grain is alive.
+        var pos = g.ReadPos
+        if pos >= period {
+            pos = math.ModF64(pos, period)
+        }
+        let j = pos as i64
+        let frac = (pos - (j as f64)) as f32
+        var table = preset
+        if studio {
+            table = g.Source
+        }
+        let src = &bank.Sources[table as usize]
+        let a = (j as usize) & 32767
+        let b = (a + 1) & 32767
+        let mono = src.Samples[a] * (1.0 - frac) + src.Samples[b] * frac
+        let sample = (mono as f64) * amp
+        l = l + sample * g.PanL
+        r = r + sample * g.PanR
+        g.ReadPos = g.ReadPos + g.ReadInc
+        if g.ReadPos >= period {
+            if shimmer {
+                g.ReadPos = math.ModF64(g.ReadPos, period)
+            } else {
+                g.ReadPos = g.ReadPos - period
+            }
+        }
+        g.WinPhase = g.WinPhase + g.WinInc
+        if g.WinPhase >= 1.0 {
+            g.Active = false
+        }
+    }
+    out.L = l
+    out.R = r
+    return active
+}
+
+func grain_mix(pool: []mut Grain, voices: []GrainNote, bank: &GrainBank, ext_l: []f32, ext_r: []f32, length: i64, preset: u8, studio: bool, shimmer: bool, out: &mut GrainFrame) -> bool {
+    if ext_l.len > 0 {
+        return grain_external(pool, voices, bank, ext_l, ext_r, length, shimmer, out)
+    }
+    return grain_builtin(pool, voices, bank, preset, studio, shimmer, out)
+}
+
+func grain_highpass(f: &mut GrainHighpass, x: f64, ch: usize) -> f64 {
+    let y = f.B0 * x + f.Z1[ch]
+    f.Z1[ch] = f.B1 * x - f.A1 * y
+    return y
+}
+
+func grain_filter(f: &mut GrainFilter, x: f64, ch: usize) -> f64 {
+    let y = f.B0 * x + f.Z1[ch]
+    f.Z1[ch] = (f.B1 * x - f.A1 * y) + f.Z2[ch]
+    f.Z2[ch] = f.B2 * x - f.A2 * y
+    return y
+}
+
+func grain_silent(f: &GrainFilter) -> bool {
+    return f.Z1[0] == 0.0 && f.Z1[1] == 0.0 && f.Z2[0] == 0.0 && f.Z2[1] == 0.0
+}
+
+func grain_reset(f: &mut GrainFilter) {
+    for ch in 0..2 {
+        f.Z1[ch] = 0.0
+        f.Z2[ch] = 0.0
+    }
+}
+
+func grain_allpass(h: &mut GrainAllpass, coeff: []f64, x: f64, delay: bool) -> f64 {
+    var y = x
+    for i in 0..4 {
+        let next = coeff[i] * (h.Y2[i] - y) + h.X2[i]
+        h.X2[i] = h.X1[i]
+        h.X1[i] = y
+        h.Y2[i] = h.Y1[i]
+        h.Y1[i] = next
+        y = next
+    }
+    if delay {
+        let old = h.Delay
+        h.Delay = y
+        return old
+    }
+    return y
+}
+
+func grain_empty(h: &GrainAllpass) -> bool {
+    for i in 0..4 {
+        if h.X1[i] != 0.0 || h.X2[i] != 0.0 || h.Y1[i] != 0.0 || h.Y2[i] != 0.0 {
+            return false
+        }
+    }
+    return h.Delay == 0.0
+}
+
+func grain_clear(h: &mut GrainAllpass) {
+    if grain_empty(h) {
+        return
+    }
+    for i in 0..4 {
+        h.X1[i] = 0.0
+        h.X2[i] = 0.0
+        h.Y1[i] = 0.0
+        h.Y2[i] = 0.0
+    }
+    h.Delay = 0.0
+}
+
+func grain_sum(s: &mut GrainStudio, active: bool, shimmer: &GrainFrame, out: &mut GrainFrame) {
+    let sh = s.Shimmer
+    let quiet = !active && s.Highpass.Z1[0] == 0.0 && s.Highpass.Z1[1] == 0.0 && grain_silent(&s.Lowpass)
+    if sh == 0.0 && s.TargetShimmer == 0.0 {
+        if !quiet {
+            for i in 0..32 {
+                s.ShimmerGrains[i].Active = false
+            }
+            s.Highpass.Z1[0] = 0.0
+            s.Highpass.Z1[1] = 0.0
+            grain_reset(&mut s.Lowpass)
+        }
+        return
+    }
+    if sh == 0.0 && quiet {
+        return
+    }
+    let x = grain_highpass(&mut s.Highpass, shimmer.L, 0)
+    let y = grain_highpass(&mut s.Highpass, shimmer.R, 1)
+    let l = grain_filter(&mut s.Lowpass, x, 0)
+    let r = grain_filter(&mut s.Lowpass, y, 1)
+    if sh > 0.0 {
+        let dry = 1.0 - 0.18 * sh
+        let wet = 0.78 * sh
+        out.L = out.L * dry + l * wet
+        out.R = out.R * dry + r * wet
+    }
+}
+
+func grain_width(s: &mut GrainStudio, p: &GrainParams, out: &mut GrainFrame) {
+    let w = s.Width
+    if w == 0.0 && s.TargetWidth == 0.0 {
+        grain_clear(&mut s.HilbL)
+        grain_clear(&mut s.HilbR)
+        grain_clear(&mut s.HilbMid)
+        return
+    }
+    let a = grain_allpass(&mut s.HilbL, p.HilbertA[0..4], out.L, true)
+    let b = grain_allpass(&mut s.HilbR, p.HilbertA[0..4], out.R, true)
+    let mid = grain_allpass(&mut s.HilbMid, p.HilbertB[0..4], 0.5 * (out.L + out.R), false)
+    if w > 0.0 {
+        let one: f64 = 1.0
+        let fade = math.min(one, w * 10.0)
+        let l = out.L + (a - out.L) * fade
+        let r = out.R + (b - out.R) * fade
+        let center = 0.5 * (l + r)
+        let side = (0.5 * (l - r)) * (1.0 + 0.35 * w) + mid * (0.48 * w)
+        let gain = 1.0 - 0.09 * w
+        out.L = (center + side) * gain
+        out.R = (center - side) * gain
+    }
+}
+
+func grain_warm_channel(s: &mut GrainStudio, x: f64, ch: usize) -> f64 {
+    let w = s.Warmth
+    let low = grain_filter(&mut s.WarmBPF, x, ch)
+    var y = x
+    if w > 0.0 {
+        y = y + low * (0.34 * w)
+    }
+    let u = grain_filter(&mut s.SatLP, y, ch)
+    if w > 0.0 {
+        let sat = (math.TanhPadeF64(u * 1.35 + 0.34) - s.WarmT0) * s.WarmInvNorm
+        y = y + (sat - u) * w
+    }
+    s.DcEst[ch] = s.DcEst[ch] + s.DcAlpha * (y - s.DcEst[ch])
+    if w > 0.0 {
+        let one: f64 = 1.0
+        y = y - s.DcEst[ch] * math.min(one, w * 20.0)
+    }
+    return y
+}
+
+func grain_warmth(s: &mut GrainStudio, out: &mut GrainFrame) {
+    if s.Warmth == 0.0 && s.TargetWarmth == 0.0 {
+        if !grain_silent(&s.WarmBPF) {
+            grain_reset(&mut s.WarmBPF)
+        }
+        if !grain_silent(&s.SatLP) {
+            grain_reset(&mut s.SatLP)
+        }
+        s.DcEst[0] = 0.0
+        s.DcEst[1] = 0.0
+        return
+    }
+    out.L = grain_warm_channel(s, out.L, 0)
+    out.R = grain_warm_channel(s, out.R, 1)
+}
+
+func grain_flush_filter(f: &mut GrainFilter) {
+    for i in 0..2 {
+        f.Z1[i] = math.FlushSubnormalF64(f.Z1[i])
+        f.Z2[i] = math.FlushSubnormalF64(f.Z2[i])
+    }
+}
+
+func grain_flush_allpass(h: &mut GrainAllpass) {
+    for i in 0..4 {
+        h.X1[i] = math.FlushSubnormalF64(h.X1[i])
+        h.X2[i] = math.FlushSubnormalF64(h.X2[i])
+        h.Y1[i] = math.FlushSubnormalF64(h.Y1[i])
+        h.Y2[i] = math.FlushSubnormalF64(h.Y2[i])
+    }
+    h.Delay = math.FlushSubnormalF64(h.Delay)
+}
+
+func grain_retired(s: &GrainStudio) -> bool {
+    if s.Shimmer != 0.0 || s.Warmth != 0.0 || s.Width != 0.0 {
+        return false
+    }
+    for i in 0..32 {
+        if s.ShimmerGrains[i].Active {
+            return false
+        }
+    }
+    return s.Highpass.Z1[0] == 0.0 && s.Highpass.Z1[1] == 0.0 && grain_silent(&s.Lowpass) && grain_empty(&s.HilbL) && grain_empty(&s.HilbR) && grain_empty(&s.HilbMid) && grain_silent(&s.WarmBPF) && grain_silent(&s.SatLP) && s.DcEst[0] == 0.0 && s.DcEst[1] == 0.0
+}
+
+func grain_sweep(v: &mut GrainState, s: &mut GrainStudio, flush: bool) {
+    if flush {
+        for i in 0..6 {
+            v.Voices[i].Env = math.FlushSubnormalF64(v.Voices[i].Env)
+        }
+        if s.Active {
+            s.Shimmer = math.FlushSubnormalF64(s.Shimmer)
+            s.Warmth = math.FlushSubnormalF64(s.Warmth)
+            s.Width = math.FlushSubnormalF64(s.Width)
+            for i in 0..2 {
+                s.Highpass.Z1[i] = math.FlushSubnormalF64(s.Highpass.Z1[i])
+                s.DcEst[i] = math.FlushSubnormalF64(s.DcEst[i])
+            }
+            grain_flush_filter(&mut s.Lowpass)
+            grain_flush_filter(&mut s.WarmBPF)
+            grain_flush_filter(&mut s.SatLP)
+            grain_flush_allpass(&mut s.HilbL)
+            grain_flush_allpass(&mut s.HilbR)
+            grain_flush_allpass(&mut s.HilbMid)
+        }
+    }
+    if s.Active && s.Retiring && grain_retired(s) {
+        s.Active = false
+        s.Retiring = false
+    }
+}
+
+func grain_scale(c: &GrainControls) -> f64 {
+    let one: f64 = 1.0
+    let overlap = c.Density * (c.GrainMS * 0.001)
+    return (0.7 / math.sqrt(math.max(one, overlap))) * c.Gain
+}
+
+// A newly spawned grain takes the first free slot, so an active
+// prefix grows by at most one for each note that fires.
+func grain_extent(pool: []Grain) -> usize {
+    var end = pool.len
+    while end > 0 {
+        if pool[end - 1].Active {
+            return end
+        }
+        end = end - 1
+    }
+    return 0
+}
+
+func grain_idle(notes: []GrainNote) -> bool {
+    for i in 0..notes.len {
+        if notes[i].Active {
+            return false
+        }
+    }
+    return true
+}
+
+// Stop before writing an invalid sample. The engine consumes only the
+// valid prefix, and the fault stays latched until a control-side reset.
+@assert_fact(allocates == none)
+@export("granular_block")
+func GranularBlock(v: &mut GrainState, p: &GrainParams, s: &mut GrainStudio, bank: &GrainBank, ext_l: []f32, ext_r: []f32, left: []mut f32, right: []mut f32) -> usize {
+    if v.Fault {
+        return 0
+    }
+    let external = ext_l.len > 0
+    var length: i64 = 32768
+    if external {
+        length = ext_l.len as i64
+    }
+    var main_count = grain_extent(v.Grains[0..32])
+    var shim_count: usize = 0
+    if s.Active {
+        shim_count = grain_extent(s.ShimmerGrains[0..32])
+    }
+    if main_count == 0 && !s.Active && !v.Smoothing && grain_idle(v.Voices[0..6]) {
+        let quiet = (0.0 * v.Current.Gain) as f32
+        for i in 0..left.len {
+            left[i] = quiet
+            right[i] = quiet
+        }
+        if left.len >= (256 - v.FlushCount) as usize {
+            grain_sweep(v, s, p.Flush)
+        }
+        v.FlushCount = (v.FlushCount + (left.len as u32)) & 255
+        return left.len
+    }
+    var inc = v.Current.Density / p.Rate
+    var scale = grain_scale(&v.Current)
+    var out: GrainFrame
+    var shimmer: GrainFrame
+    for i in 0..left.len {
+        if s.Active {
+            s.Shimmer = grain_slew(s.Shimmer, s.TargetShimmer, s.Smooth)
+            s.Warmth = grain_slew(s.Warmth, s.TargetWarmth, s.Smooth)
+            s.Width = grain_slew(s.Width, s.TargetWidth, s.Smooth)
+        }
+        if v.Smoothing {
+            grain_controls(v, p)
+            inc = v.Current.Density / p.Rate
+            scale = grain_scale(&v.Current)
+        }
+        for j in 0..6 {
+            if v.Voices[j].Active {
+                if grain_tick(&mut v.Voices[j], p, inc) {
+                    grain_spawn(v, p, s, j, length as f64, external)
+                    if main_count < 32 {
+                        if v.Grains[main_count].Active {
+                            main_count = main_count + 1
+                        }
+                    }
+                    if s.Active && shim_count < 32 {
+                        if s.ShimmerGrains[shim_count].Active {
+                            shim_count = shim_count + 1
+                        }
+                    }
+                }
+            }
+        }
+        grain_mix(v.Grains[0..main_count], v.Voices[0..6], bank, ext_l, ext_r, length, p.Source, s.Active, false, &mut out)
+        if s.Active {
+            let active = grain_mix(s.ShimmerGrains[0..shim_count], v.Voices[0..6], bank, ext_l, ext_r, length, p.Source, true, true, &mut shimmer)
+            grain_sum(s, active, &shimmer, &mut out)
+        }
+        out.L = out.L * scale
+        out.R = out.R * scale
+        if s.Active {
+            grain_width(s, p, &mut out)
+            grain_warmth(s, &mut out)
+        }
+        if !math.IsFiniteF64(out.L) || !math.IsFiniteF64(out.R) {
+            v.Fault = true
+            return i
+        }
+        v.FlushCount = v.FlushCount + 1
+        if v.FlushCount >= 256 {
+            v.FlushCount = 0
+            grain_sweep(v, s, p.Flush)
+        }
+        if p.Flush {
+            left[i] = math.FlushSubnormalF32(out.L as f32)
+            right[i] = math.FlushSubnormalF32(out.R as f32)
+        } else {
+            left[i] = out.L as f32
+            right[i] = out.R as f32
+        }
+    }
+    return left.len
+}

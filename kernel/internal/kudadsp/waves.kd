@@ -1,0 +1,580 @@
+// The bank is a slice of eight frames. Each frame contains ten mip levels
+// with a repeated endpoint for interpolation at the phase wrap.
+pkg wavesdsp
+import std.math
+
+@repr(c)
+struct WaveControls {
+    Morph: f64
+    Detune: f64
+    Cutoff: f64
+    Res: f64
+    EnvAmt: f64
+    Gain: f64
+    Drive: f64
+    Sub: f64
+    VelCutoff: f64
+    Keytrack: f64
+    MorphEnv: f64
+    LFORate: f64
+    LFOMorph: f64
+    LFOCutoff: f64
+    LFOPitch: f64
+}
+
+@repr(c)
+struct WaveParams {
+    Goal: WaveControls
+    Rate: f64
+    InvRate: f64
+    Alpha: f64
+    GlideAlpha: f64
+    AttackStep: f64
+    DecayCoeff: f64
+    ReleaseCoeff: f64
+    Sustain: f64
+    FAttackStep: f64
+    FDecayCoeff: f64
+    FSustain: f64
+    Unison: u32
+    Filter: u8
+    Studio: bool
+    Glide: bool
+    Flush: bool
+}
+
+@repr(c)
+struct WaveState {
+    Controls: WaveControls
+    LFOPhase: f64
+    Clock: u64
+    Frames: u32
+    Moving: bool
+    Fault: bool
+}
+
+@repr(c)
+struct WaveFilter {
+    Ic1: f64
+    Ic2: f64
+    Ladder: [4]f64
+}
+
+@repr(c)
+struct WaveVoice {
+    Age: u64
+    BaseFreq: f64
+    CurFreq: f64
+    Phases: [7]f64
+    SubPhase: f64
+    Env: f64
+    FEnv: f64
+    StealGain: f64
+    StealStep: f64
+    StealL: f64
+    StealR: f64
+    LastL: f64
+    LastR: f64
+    Left: WaveFilter
+    Right: WaveFilter
+    Velocity: f32
+    Stage: u8
+    FStage: u8
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+const Idle: u8 = 0
+const Attack: u8 = 1
+const Decay: u8 = 2
+const Sustain: u8 = 3
+const Release: u8 = 4
+
+// Free slots win over retriggers. Then take the quietest released note,
+// or the oldest held note. An age tie keeps the earlier slot.
+func choose(voices: []WaveVoice, note: u8) -> usize {
+    for i in 0..voices.len {
+        if !voices[i].Active { return i }
+    }
+    for i in 0..voices.len {
+        if voices[i].Note == note { return i }
+    }
+    var quiet = 2.0
+    var best = voices.len
+    var oldest: usize
+    for i in 0..voices.len {
+        if !voices[i].Held && voices[i].Env < quiet {
+            best = i
+            quiet = voices[i].Env
+        }
+        if voices[i].Age < voices[oldest].Age { oldest = i }
+    }
+    if best < voices.len { return best }
+    return oldest
+}
+
+@assert_fact(allocates == none)
+@export("wave_release")
+func WaveRelease(voices: []mut WaveVoice, note: u8, all: bool) {
+    for i in 0..voices.len {
+        if voices[i].Active && voices[i].Held && (all || voices[i].Note == note) {
+            voices[i].Held = false
+            voices[i].Stage = Release
+            voices[i].FStage = Release
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("wave_trigger")
+func WaveTrigger(voices: []mut WaveVoice, s: &mut WaveState, p: &WaveParams,
+                 note: u8, velocity: u8, slide: bool) {
+    if note > 127 || voices.len == 0 { return }
+    if velocity == 0 {
+        WaveRelease(voices, note, false)
+        return
+    }
+    var vel: f32 = (velocity as f32) / 127.0
+    if vel < 0.05 { vel = 0.05 }
+    s.Clock = s.Clock + 1
+    let freq = 440.0 * math.Exp2F64(((note as f64) - 69.0) / 12.0)
+    if slide {
+        var best = voices.len
+        var age: u64
+        for i in 0..voices.len {
+            if voices[i].Active && voices[i].Held && voices[i].Age >= age {
+                best = i
+                age = voices[i].Age
+            }
+        }
+        if best < voices.len {
+            voices[best].Note = note
+            voices[best].Velocity = vel
+            voices[best].BaseFreq = freq
+            if !p.Glide { voices[best].CurFreq = freq }
+            voices[best].Age = s.Clock
+            return
+        }
+    }
+    let slot = choose(voices, note)
+    let v = &mut voices[slot]
+    if v.Active && v.Env > 0.0001 {
+        v.StealL = v.LastL
+        v.StealR = v.LastR
+        v.StealGain = 1.0
+        v.StealStep = 1.0 / 32.0
+    } else {
+        v.StealGain = 0.0
+        v.StealStep = 0.0
+        v.StealL = 0.0
+        v.StealR = 0.0
+        v.Env = 0.0
+        v.FEnv = 0.0
+        var clean: WaveFilter
+        v.Left = clean
+        v.Right = clean
+        v.SubPhase = 0.0
+        for j in 0..7 {
+            let phase = (j as f64) * 0.3819660112501051
+            v.Phases[j] = phase - ((phase as u32) as f64)
+        }
+    }
+    v.Active = true
+    v.Held = true
+    v.Note = note
+    v.Velocity = vel
+    v.Age = s.Clock
+    v.BaseFreq = freq
+    v.CurFreq = freq
+    v.Stage = Attack
+    v.FStage = Attack
+}
+
+// A parameter change advances all lanes together. Snap them only once
+// every lane has settled so that results do not depend on block size.
+func smooth(s: &mut WaveState, p: &WaveParams) {
+    let a = p.Alpha
+    let b = 1.0 - a
+    let c = &mut s.Controls
+    let goal = &p.Goal
+    c.Morph = b*c.Morph + a*goal.Morph
+    c.Detune = b*c.Detune + a*goal.Detune
+    c.Cutoff = b*c.Cutoff + a*goal.Cutoff
+    c.Res = b*c.Res + a*goal.Res
+    c.EnvAmt = b*c.EnvAmt + a*goal.EnvAmt
+    c.Gain = b*c.Gain + a*goal.Gain
+    c.Drive = b*c.Drive + a*goal.Drive
+    c.Sub = b*c.Sub + a*goal.Sub
+    c.VelCutoff = b*c.VelCutoff + a*goal.VelCutoff
+    c.Keytrack = b*c.Keytrack + a*goal.Keytrack
+    c.MorphEnv = b*c.MorphEnv + a*goal.MorphEnv
+    c.LFORate = b*c.LFORate + a*goal.LFORate
+    c.LFOMorph = b*c.LFOMorph + a*goal.LFOMorph
+    c.LFOCutoff = b*c.LFOCutoff + a*goal.LFOCutoff
+    c.LFOPitch = b*c.LFOPitch + a*goal.LFOPitch
+    if !(math.abs(c.Morph - goal.Morph) < 0.000001) { return }
+    if !(math.abs(c.Detune - goal.Detune) < 0.000001) { return }
+    if !(math.abs(c.Cutoff - goal.Cutoff) < 0.001) { return }
+    if !(math.abs(c.Res - goal.Res) < 0.000001) { return }
+    if !(math.abs(c.EnvAmt - goal.EnvAmt) < 0.000001) { return }
+    if !(math.abs(c.Gain - goal.Gain) < 0.000001) { return }
+    if !(math.abs(c.Drive - goal.Drive) < 0.000001) { return }
+    if !(math.abs(c.Sub - goal.Sub) < 0.000001) { return }
+    if !(math.abs(c.VelCutoff - goal.VelCutoff) < 0.000001) { return }
+    if !(math.abs(c.Keytrack - goal.Keytrack) < 0.000001) { return }
+    if !(math.abs(c.MorphEnv - goal.MorphEnv) < 0.000001) { return }
+    if !(math.abs(c.LFORate - goal.LFORate) < 0.0001) { return }
+    if !(math.abs(c.LFOMorph - goal.LFOMorph) < 0.000001) { return }
+    if !(math.abs(c.LFOCutoff - goal.LFOCutoff) < 0.000001) { return }
+    if !(math.abs(c.LFOPitch - goal.LFOPitch) < 0.000001) { return }
+    s.Controls = p.Goal
+    s.Moving = false
+}
+
+func flush(channel: &mut WaveFilter) {
+    channel.Ic1 = math.FlushSubnormalF64(channel.Ic1)
+    channel.Ic2 = math.FlushSubnormalF64(channel.Ic2)
+    for j in 0..4 {
+        channel.Ladder[j] = math.FlushSubnormalF64(channel.Ladder[j])
+    }
+}
+
+// Per-block coefficients. Only a moving lane needs a per-sample refresh.
+struct Work {
+    Ratio: [7]f64
+    PanL: [7]f64
+    PanR: [7]f64
+    Scale: f64
+    Damping: f64
+    Drive: f64
+    Norm: f64
+    Pitch: f64
+    Morph: f64
+    LFO: f64
+    Studio: bool
+}
+
+func prepare(w: &mut Work, c: &WaveControls, p: &WaveParams) {
+    w.Studio = p.Studio || c.Drive != 0.0 || c.Sub != 0.0 ||
+        c.VelCutoff != 0.0 || c.Keytrack != 0.0 || c.MorphEnv != 0.0 ||
+        c.LFOMorph != 0.0 || c.LFOCutoff != 0.0 || c.LFOPitch != 0.0
+    w.Damping = 2.0 - 2.0*c.Res
+    if w.Damping < 0.04 { w.Damping = 0.04 }
+    if c.Drive > 0.0 {
+        w.Drive = 1.0 + 4.0*c.Drive
+        w.Norm = 1.0 / math.TanhF64(w.Drive)
+    }
+    let n = p.Unison as usize
+    w.Scale = 1.0 / math.sqrt(n as f64)
+    let spread = 50.0 * c.Detune
+    for j in 0..n {
+        if n == 1 {
+            w.Ratio[j] = 1.0
+            w.PanL[j] = 0.70710678
+            w.PanR[j] = 0.70710678
+        } else {
+            let pos = (2.0*(j as f64))/((n-1) as f64) - 1.0
+            w.Ratio[j] = math.Exp2F64(pos*spread / 1200.0)
+            w.PanL[j] = 0.5*(1.0-0.8*pos)
+            w.PanR[j] = 0.5*(1.0+0.8*pos)
+        }
+    }
+}
+
+func advance_lfo(w: &mut Work, s: &mut WaveState, p: &WaveParams) {
+    let c = &s.Controls
+    w.LFO = 0.0
+    w.Pitch = 1.0
+    w.Morph = c.Morph
+    if c.LFOMorph != 0.0 || c.LFOCutoff != 0.0 || c.LFOPitch != 0.0 {
+        w.LFO = math.SinF64(6.283185307179586*s.LFOPhase)
+        s.LFOPhase = s.LFOPhase + c.LFORate*p.InvRate
+        if s.LFOPhase >= 1.0 { s.LFOPhase = s.LFOPhase - 1.0 }
+        if c.LFOMorph != 0.0 { w.Morph = w.Morph + 0.45*(c.LFOMorph*w.LFO) }
+        if c.LFOPitch != 0.0 { w.Pitch = math.Exp2F64(50.0*(c.LFOPitch*w.LFO) / 1200.0) }
+    }
+}
+
+// The amplitude and filter envelopes have separate attack, decay and
+// sustain settings. Only the amplitude envelope retires the voice.
+func envelope(v: &mut WaveVoice, p: &WaveParams) -> f64 {
+    if v.Stage == Attack {
+        v.Env = v.Env + p.AttackStep
+        if v.Env >= 1.0 {
+            v.Env = 1.0
+            v.Stage = Decay
+        }
+    } else if v.Stage == Decay {
+        v.Env = p.Sustain + (v.Env - p.Sustain)*p.DecayCoeff
+        if v.Env <= p.Sustain + 0.000001 {
+            v.Env = p.Sustain
+            v.Stage = Sustain
+        }
+    } else if v.Stage == Sustain {
+        v.Env = p.Sustain
+    } else if v.Stage == Release {
+        v.Env = v.Env * p.ReleaseCoeff
+        if v.Env < 0.000001 {
+            v.Env = 0.0
+            v.Active = false
+            v.Stage = Idle
+            v.FStage = Idle
+            v.LastL = 0.0
+            v.LastR = 0.0
+            return 0.0
+        }
+    } else {
+        v.Active = false
+        return 0.0
+    }
+    if p.FDecayCoeff <= 0.0 { return v.Env }
+    if v.FStage == Attack {
+        v.FEnv = v.FEnv + p.FAttackStep
+        if v.FEnv >= 1.0 {
+            v.FEnv = 1.0
+            v.FStage = Decay
+        }
+    } else if v.FStage == Decay {
+        v.FEnv = p.FSustain + (v.FEnv - p.FSustain)*p.FDecayCoeff
+        if v.FEnv <= p.FSustain + 0.000001 {
+            v.FEnv = p.FSustain
+            v.FStage = Sustain
+        }
+    } else if v.FStage == Sustain {
+        v.FEnv = p.FSustain
+    } else if v.FStage == Release {
+        v.FEnv = v.FEnv * p.ReleaseCoeff
+        if v.FEnv < 0.000001 {
+            v.FEnv = 0.0
+            v.FStage = Idle
+        }
+    }
+    return v.FEnv
+}
+
+struct Stereo {
+    L: f64
+    R: f64
+}
+
+// A named frame keeps the two array dimensions intact when a caller
+// stores a bank in contiguous typed records.
+@repr(c)
+struct WaveFrame {
+    Mips: [10][1025]f32
+}
+
+// The table samples and interpolation weights are f32. Widen only after
+// the phase and frame interpolations, before summing unison oscillators.
+func oscillators(bank: [][10][1025]f32, frames: []WaveFrame, v: &mut WaveVoice, p: &WaveParams,
+                 c: &WaveControls, w: &Work, env: f64) -> Stereo {
+    var pos = w.Morph
+    if c.MorphEnv != 0.0 { pos = pos + c.MorphEnv*env }
+    pos = pos * 7.0
+    if pos < 0.0 { pos = 0.0 }
+    if pos > 7.0 { pos = 7.0 }
+    let first = pos as usize
+    var next = first + 1
+    if next >= 8 { next = 7 }
+    let morph = (pos - (first as f64)) as f32
+    let other: f32 = 1.0 - morph
+    if p.Glide && v.CurFreq != v.BaseFreq {
+        v.CurFreq = v.CurFreq + (v.BaseFreq-v.CurFreq)*p.GlideAlpha
+        if math.abs(v.BaseFreq-v.CurFreq) < 0.0001 { v.CurFreq = v.BaseFreq }
+    } else {
+        v.CurFreq = v.BaseFreq
+    }
+    let limit = 0.45*p.Rate
+    let base = v.CurFreq * w.Pitch
+    var mix: Stereo
+    for j in 0..(p.Unison as usize) {
+        var hz = base * w.Ratio[j]
+        if hz < 8.0 { hz = 8.0 }
+        if hz > limit { hz = limit }
+        let highest = limit / hz
+        var mip: usize
+        var harmonics = 512.0
+        while mip < 9 && harmonics > highest {
+            mip = mip + 1
+            harmonics = harmonics * 0.5
+        }
+        let at = v.Phases[j] * 1024.0
+        let i = (at as usize) & 1023
+        let t = (at - ((at as usize) as f64)) as f32
+        let a: f32 = 1.0 - t
+        var s0: f32
+        var s1: f32
+        if frames.len != 0 {
+            s0 = frames[first].Mips[mip][i]*a + frames[first].Mips[mip][i+1]*t
+            s1 = frames[next].Mips[mip][i]*a + frames[next].Mips[mip][i+1]*t
+        } else {
+            s0 = bank[first][mip][i]*a + bank[first][mip][i+1]*t
+            s1 = bank[next][mip][i]*a + bank[next][mip][i+1]*t
+        }
+        let sample = (s0*other + s1*morph) as f64
+        var phase = v.Phases[j] + hz*p.InvRate
+        if phase >= 1.0 { phase = phase - 1.0 }
+        v.Phases[j] = phase
+        mix.L = mix.L + sample*w.PanL[j]
+        mix.R = mix.R + sample*w.PanR[j]
+    }
+    mix.L = mix.L * w.Scale
+    mix.R = mix.R * w.Scale
+    if c.Sub > 0.0 {
+        var hz = base * 0.5
+        if hz > limit { hz = limit }
+        let x = 6.283185307179586 * v.SubPhase
+        let sub = 0.85*math.SinF64(x) + 0.15*math.SinF64(x+x)
+        v.SubPhase = v.SubPhase + hz*p.InvRate
+        if v.SubPhase >= 1.0 { v.SubPhase = v.SubPhase - 1.0 }
+        let y = sub * (c.Sub*0.62)
+        mix.L = mix.L*0.85 + y
+        mix.R = mix.R*0.85 + y
+    }
+    if c.Drive > 0.0 {
+        mix.L = math.TanhF64(mix.L*w.Drive) * w.Norm
+        mix.R = math.TanhF64(mix.R*w.Drive) * w.Norm
+    }
+    return mix
+}
+
+func svf(channel: &mut WaveFilter, x: f64, a: f64, b: f64, d: f64, k: f64, mode: u8) -> f64 {
+    let v3 = x - channel.Ic2
+    let v1 = a*channel.Ic1 + b*v3
+    let v2 = channel.Ic2 + b*channel.Ic1 + d*v3
+    channel.Ic1 = math.TanhF32((2.0*v1 - channel.Ic1) as f32) as f64
+    channel.Ic2 = 2.0*v2 - channel.Ic2
+    if mode == 2 { return v1 * 0.85 }
+    if mode == 3 { return x - k*v1 - v2 }
+    return v2
+}
+
+func ladder(channel: &mut WaveFilter, x: f64, g: f64, g2: f64, g3: f64,
+            k: f64, den: f64, comp: f64) -> f64 {
+    let s = g3*channel.Ladder[0] + g2*channel.Ladder[1] + g*channel.Ladder[2] + channel.Ladder[3]
+    var y = math.TanhF32(((x - k*s) / den) as f32) as f64
+    for j in 0..4 {
+        let d = (y-channel.Ladder[j])*g
+        y = d + channel.Ladder[j]
+        channel.Ladder[j] = y + d
+    }
+    return y*comp
+}
+
+func filter(v: &mut WaveVoice, p: &WaveParams, c: &WaveControls, w: &Work, env: f64, x: Stereo) {
+    var scale = 1.0
+    let vel = c.VelCutoff*((v.Velocity as f64) - 0.5)
+    if c.VelCutoff != 0.0 { scale = 1.0 + 0.45*vel }
+    var octaves = 4.0*c.EnvAmt*env*scale
+    if c.VelCutoff != 0.0 { octaves = octaves + 3.0*vel }
+    if c.Keytrack != 0.0 { octaves = octaves + c.Keytrack*((v.Note as f64)-60.0)/12.0 }
+    if c.LFOCutoff != 0.0 { octaves = octaves + 2.0*(c.LFOCutoff*w.LFO) }
+    var cutoff = c.Cutoff * math.Exp2F64(octaves)
+    if cutoff < 20.0 { cutoff = 20.0 }
+    if cutoff > 0.45*p.Rate { cutoff = 0.45*p.Rate }
+    let t = math.TanF64(3.141592653589793*cutoff*p.InvRate)
+    var out: Stereo
+    if w.Studio && p.Filter == 1 {
+        let g = t/(1.0+t)
+        let g2 = g*g
+        let g3 = g2*g
+        let k = 3.85*c.Res
+        let den = 1.0 + k*(g3*g)
+        let comp = 1.0 + 0.32*k
+        out.L = ladder(&mut v.Left, x.L, g, g2, g3, k, den, comp)
+        out.R = ladder(&mut v.Right, x.R, g, g2, g3, k, den, comp)
+    } else {
+        let a = 1.0 / (1.0 + t*(t+w.Damping))
+        let b = t*a
+        let d = t*b
+        out.L = svf(&mut v.Left, x.L, a, b, d, w.Damping, p.Filter)
+        out.R = svf(&mut v.Right, x.R, a, b, d, w.Damping, p.Filter)
+    }
+    let amp = v.Env*(v.Velocity as f64)
+    v.LastL = out.L*amp
+    v.LastR = out.R*amp
+    if v.StealGain > 0.0 {
+        v.LastL = v.LastL + v.StealL*v.StealGain
+        v.LastR = v.LastR + v.StealR*v.StealGain
+        v.StealGain = v.StealGain - v.StealStep
+        if v.StealGain <= 0.0 { v.StealGain = 0.0 }
+    }
+}
+
+// Return the prefix preceding any numerical fault. Keep interpolation,
+// envelope and filter histories in place across block boundaries.
+@assert_fact(allocates == none)
+@export("wave_block")
+func WaveBlock(bank: [][10][1025]f32, voices: []mut WaveVoice,
+               s: &mut WaveState, p: &WaveParams,
+               left: []mut f32, right: []mut f32) -> usize {
+    var empty: []WaveFrame
+    return render_bank(bank, empty, voices, s, p, left, right)
+}
+
+// Same synthesis and error contract as WaveBlock. A preset holds eight
+// adjacent frames, without an intermediate copy of the sample data.
+@assert_fact(allocates == none)
+func WaveFrames(frames: []WaveFrame, voices: []mut WaveVoice,
+                s: &mut WaveState, p: &WaveParams,
+                left: []mut f32, right: []mut f32) -> usize {
+    var empty: [][10][1025]f32
+    return render_bank(empty, frames, voices, s, p, left, right)
+}
+
+func render_bank(bank: [][10][1025]f32, frames: []WaveFrame, voices: []mut WaveVoice,
+                 s: &mut WaveState, p: &WaveParams,
+                 left: []mut f32, right: []mut f32) -> usize {
+    if s.Fault || left.len == 0 { return 0 }
+    if (bank.len < 8 && frames.len < 8) || right.len < left.len || p.Unison == 0 || p.Unison > 7 {
+        s.Fault = true
+        return 0
+    }
+    var w: Work
+    for i in 0..left.len {
+        if i == 0 || s.Moving {
+            if s.Moving { smooth(s, p) }
+            prepare(&mut w, &s.Controls, p)
+        }
+        advance_lfo(&mut w, s, p)
+        var l: f64
+        var r: f64
+        for j in 0..voices.len {
+            let v = &mut voices[j]
+            if !v.Active { continue }
+            let env = envelope(v, p)
+            if !v.Active { continue }
+            let x = oscillators(bank, frames, v, p, &s.Controls, &w, env)
+            filter(v, p, &s.Controls, &w, env, x)
+            l = l + v.LastL
+            r = r + v.LastR
+        }
+        l = l * (0.5*s.Controls.Gain)
+        r = r * (0.5*s.Controls.Gain)
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) {
+            s.Fault = true
+            return i
+        }
+        s.Frames = s.Frames + 1
+        if s.Frames >= 256 {
+            s.Frames = 0
+            if p.Flush {
+                for j in 0..voices.len {
+                    voices[j].Env = math.FlushSubnormalF64(voices[j].Env)
+                    voices[j].FEnv = math.FlushSubnormalF64(voices[j].FEnv)
+                    flush(&mut voices[j].Left)
+                    flush(&mut voices[j].Right)
+                }
+            }
+        }
+        if p.Flush {
+            left[i] = math.FlushSubnormalF32(l as f32)
+            right[i] = math.FlushSubnormalF32(r as f32)
+        } else {
+            left[i] = l as f32
+            right[i] = r as f32
+        }
+    }
+    return left.len
+}

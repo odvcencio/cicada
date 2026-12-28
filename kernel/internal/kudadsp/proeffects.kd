@@ -1,0 +1,1890 @@
+// Stereo inserts write the valid prefix in place. The host latches faults
+// and clears the unwritten suffix when a kernel returns a short count.
+pkg proeffectsdsp
+
+import std.math
+
+func clean(x: f64) -> f64 {
+    if math.abs(x) < 1.0e-30 { return 0.0 }
+    return x
+}
+
+func flush64(x: f64, enabled: bool) -> f64 {
+    if enabled { return math.FlushSubnormalF64(x) }
+    return x
+}
+
+func fits(x: f64) -> bool {
+    return math.abs(x) <= 3.4028234663852886e38
+}
+
+@repr(c)
+struct PhaserParams {
+    InvRate: f64
+    MaxFreq: f64
+    PhaseInc: f64
+    Octaves: f64
+    Center: f64
+    Feedback: f64
+    Stereo: f64
+    Mix: f64
+    Stages: u32
+    Enabled: bool
+}
+
+@repr(c)
+struct PhaserState {
+    Phase: f64
+    Z1: [2][8]f64
+    Feedback: [2]f64
+}
+
+func wrap(phase: f64) -> f64 {
+    if phase >= 1.0 { return phase - 1.0 }
+    if phase < 0.0 { return phase + 1.0 }
+    return phase
+}
+
+func allpass(p: &PhaserParams, hz: f64) -> f64 {
+    var f = hz
+    if f < 20.0 { f = 20.0 }
+    if f > p.MaxFreq { f = p.MaxFreq }
+    let pair = math.SinCosF64(3.141592653589793 * f * p.InvRate)
+    return (pair.sin - pair.cos) / (pair.sin + pair.cos)
+}
+
+func phaser_coeff(p: &PhaserParams, phase: f64) -> f64 {
+    let wave = math.SinF64(6.283185307179586 * phase)
+    return allpass(p, p.Center * math.Exp2ChebyshevF64(wave * p.Octaves))
+}
+
+func phase_silent(s: &PhaserState, n: usize) -> bool {
+    for ch in 0..2 {
+        if s.Feedback[ch] != 0.0 { return false }
+        for j in 0..n {
+            if s.Z1[ch][j] != 0.0 { return false }
+        }
+    }
+    return true
+}
+
+@assert_fact(allocates == none)
+@export("pro_phaser")
+func Phaser(s: &mut PhaserState, p: &PhaserParams, left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len && p.Stages <= 8 else { return 0 }
+    let n = p.Stages as usize
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) { return i }
+        if !p.Enabled { continue }
+        let phase = s.Phase
+        s.Phase = wrap(phase + p.PhaseInc)
+        if p.Mix == 0.0 { continue }
+        if l == 0.0 && r == 0.0 && phase_silent(s, n) {
+            left[i] = 0
+            right[i] = 0
+            continue
+        }
+        let a = phaser_coeff(p, phase)
+        var b = a
+        if p.Stereo > 0.0 { b = phaser_coeff(p, wrap(phase + 0.25*p.Stereo)) }
+        // Advance both independent channels together through each stage.
+        var x = l+p.Feedback*s.Feedback[0]
+        var y = r+p.Feedback*s.Feedback[1]
+        for j in 0..n {
+            let u = clean(a*x+s.Z1[0][j])
+            let v = clean(b*y+s.Z1[1][j])
+            s.Z1[0][j] = clean(x-a*u)
+            s.Z1[1][j] = clean(y-b*v)
+            x = u
+            y = v
+        }
+        s.Feedback[0] = x
+        s.Feedback[1] = y
+        let wet_l = 0.5*(l+x)
+        let wet_r = 0.5*(r+y)
+        if !math.IsFiniteF64(wet_l) || !math.IsFiniteF64(wet_r) { return i }
+        left[i] = ((1.0-p.Mix)*l + p.Mix*wet_l) as f32
+        right[i] = ((1.0-p.Mix)*r + p.Mix*wet_r) as f32
+    }
+    return left.len
+}
+
+@repr(c)
+struct GateParams {
+    Threshold: f64
+    Range: f64
+    Slope: f64
+    Hysteresis: f64
+    Attack: f64
+    Release: f64
+    Highpass: f64
+    Lowpass: f64
+    Decay: f64
+    HoldFrames: u32
+    Flush: bool
+}
+
+@repr(c)
+struct GateState {
+    High: [2][2]f64
+    Low: [2][2]f64
+    Env: f64
+    Gain: f64
+    Frame: u64
+    Head: u32
+    Count: u32
+    Hold: u32
+    Write: u32
+    KeyWrite: u32
+    Open: bool
+}
+
+@requires(ch < 2)
+func key_filter(s: &mut GateState, p: &GateParams, ch: usize, input: f64) -> f64 {
+    var x = input
+    if p.Highpass != 0.0 {
+        for j in 0..2 {
+            let h = s.High[ch][j]
+            let y = flush64(h + (x-h)*p.Highpass, p.Flush)
+            s.High[ch][j] = y
+            x = x-y
+        }
+    }
+    if p.Lowpass != 0.0 {
+        for j in 0..2 {
+            let l = s.Low[ch][j]
+            x = flush64(l + (x-l)*p.Lowpass, p.Flush)
+            s.Low[ch][j] = x
+        }
+    }
+    return x
+}
+
+// Keep decreasing peaks in a circular deque. Every entry is inserted
+// once and removed once, including while the lookahead rings wrap.
+func peak_window(s: &mut GateState, frames: []mut u64, peaks: []mut f64, x: f64) -> f64 {
+    let n = frames.len
+    var head = s.Head as usize
+    var count = s.Count as usize
+    while count > 0 {
+        var back = head+count-1
+        if back >= n { back = back-n }
+        if peaks[back] > x { break }
+        count = count-1
+    }
+    while count > 0 {
+        if count < n && frames[head] + (n as u64) > s.Frame { break }
+        head = head+1
+        if head == n { head = 0 }
+        count = count-1
+    }
+    var tail = head+count
+    if tail >= n { tail = tail-n }
+    frames[tail] = s.Frame
+    peaks[tail] = x
+    s.Frame = s.Frame+1
+    s.Head = head as u32
+    s.Count = (count+1) as u32
+    return peaks[head]
+}
+
+func gate_gain(s: &mut GateState, p: &GateParams, level: f64) -> f64 {
+    if s.Open {
+        if level < p.Threshold-p.Hysteresis {
+            s.Open = false
+            s.Hold = p.HoldFrames
+        }
+    } else if level >= p.Threshold {
+        s.Open = true
+    }
+    var target = 0.0
+    if !s.Open {
+        if s.Hold > 0 {
+            s.Hold = s.Hold-1
+        } else {
+            target = (level-p.Threshold)*p.Slope
+            if target > 0.0 { target = 0.0 }
+            if target < -p.Range { target = -p.Range }
+        }
+    }
+    var coeff = p.Release
+    if target > s.Gain { coeff = p.Attack }
+    var db = s.Gain + (target-s.Gain)*coeff
+    if target == 0.0 && db > -0.0001 { db = 0.0 }
+    s.Gain = flush64(db, p.Flush)
+    if s.Gain == 0.0 { return 1.0 }
+    return math.Exp2ChebyshevF64(s.Gain * 0.16609640474436813)
+}
+
+// An empty key uses the current input. External key delay runs before
+// validation, so faults become observable when the delayed key arrives.
+@assert_fact(allocates == none)
+@export("pro_gate")
+func Gate(s: &mut GateState, p: &GateParams, left: []mut f32, right: []mut f32,
+          key_l: []f32, key_r: []f32, frames: []mut u64, peaks: []mut f64,
+          audio_l: []mut f32, audio_r: []mut f32, delay_l: []mut f32, delay_r: []mut f32) -> usize {
+    guard left.len == right.len && key_l.len == key_r.len else { return 0 }
+    guard key_l.len == 0 || key_l.len >= left.len else { return 0 }
+    guard frames.len != 0 && frames.len == peaks.len else { return 0 }
+    guard (s.Head as usize) < frames.len && (s.Count as usize) <= frames.len else { return 0 }
+    guard audio_l.len == audio_r.len && delay_l.len == delay_r.len else { return 0 }
+    guard audio_l.len == 0 || (s.Write as usize) < audio_l.len else { return 0 }
+    guard delay_l.len == 0 || (s.KeyWrite as usize) < delay_l.len else { return 0 }
+    // The sliding maximum often holds for an entire detector window.
+    // Reuse its decibel value until the envelope actually changes.
+    var last = -1.0
+    var level = 0.0
+    for i in 0..left.len {
+        var l = left[i]
+        var r = right[i]
+        var kl = l
+        var kr = r
+        if key_l.len != 0 {
+            kl = key_l[i]
+            kr = key_r[i]
+            if delay_l.len != 0 {
+                var pos = s.KeyWrite as usize
+                delay_l[pos] = kl
+                delay_r[pos] = kr
+                pos = pos+1
+                if pos == delay_l.len { pos = 0 }
+                s.KeyWrite = pos as u32
+                kl = delay_l[pos]
+                kr = delay_r[pos]
+            }
+        }
+        if !math.IsFiniteF32(l) || !math.IsFiniteF32(r) || !math.IsFiniteF32(kl) || !math.IsFiniteF32(kr) { return i }
+        let a = key_filter(s, p, 0, kl as f64)
+        let b = key_filter(s, p, 1, kr as f64)
+        let peak = peak_window(s, frames, peaks, math.max(math.abs(a), math.abs(b)))
+        s.Env = math.max(peak, flush64(s.Env * p.Decay, p.Flush))
+        if s.Env != last {
+            last = s.Env
+            level = 6.020599913279624 * math.Log2SeriesF64(math.max(s.Env, 1.0e-9))
+        }
+        let gain = gate_gain(s, p, level)
+        if audio_l.len == 0 && gain == 1.0 { continue }
+        if audio_l.len != 0 {
+            var pos = s.Write as usize
+            audio_l[pos] = l
+            audio_r[pos] = r
+            pos = pos+1
+            if pos == audio_l.len { pos = 0 }
+            s.Write = pos as u32
+            l = audio_l[pos]
+            r = audio_r[pos]
+        }
+        left[i] = ((l as f64) * gain) as f32
+        right[i] = ((r as f64) * gain) as f32
+    }
+    return left.len
+}
+
+@repr(c)
+struct ProBiquad {
+    B0: f64
+    B1: f64
+    B2: f64
+    A1: f64
+    A2: f64
+    Z1: [2]f64
+    Z2: [2]f64
+}
+
+@requires(ch < 2)
+func biquad(f: &mut ProBiquad, x: f64, ch: usize) -> f64 {
+    let y = f.B0*x + f.Z1[ch]
+    f.Z1[ch] = clean(f.B1*x - f.A1*y + f.Z2[ch])
+    f.Z2[ch] = clean(f.B2*x - f.A2*y)
+    return y
+}
+
+// The host gathers only active bands, in signal order. The unfiltered
+// sum or difference stays in binary64 until the final stereo conversion.
+@assert_fact(allocates == none)
+@export("pro_ms_eq")
+func MidSide(left: []mut f32, right: []mut f32, filters: []mut ProBiquad, mid: bool) -> usize {
+    guard left.len == right.len else { return 0 }
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) { return i }
+        if filters.len == 0 { continue }
+        var sum = (l+r)*0.5
+        var diff = (l-r)*0.5
+        var x = diff
+        if mid { x = sum }
+        for j in 0..filters.len {
+            x = biquad(&mut filters[j], x, 0)
+        }
+        if mid { sum = x } else { diff = x }
+        let a = (sum+diff) as f32
+        let b = (sum-diff) as f32
+        if !math.IsFiniteF32(a) || !math.IsFiniteF32(b) { return i }
+        left[i] = a
+        right[i] = b
+    }
+    return left.len
+}
+
+@repr(c)
+struct SweepControls {
+    Warmth: f64
+    W4: f64
+    W6: f64
+    W8: f64
+    W12: f64
+    Stereo: f64
+    Warp: f64
+    BiMix: f64
+    Ratio: [12]f64
+}
+
+@repr(c)
+struct StudioSweep {
+    Target: SweepControls
+    Smooth: f64
+    PhaseIncB: f64
+    FeedbackLP: f64
+    DC: f64
+    FeedbackBias: f64
+    FeedbackNorm: f64
+    WetBias: f64
+    WetNorm: f64
+    HighLP: f64
+    SweepMask: u32
+    Flush: bool
+}
+
+@repr(c)
+struct StudioPhaserState {
+    Control: SweepControls
+    Phase: f64
+    PhaseB: f64
+    Z1: [2][12]f64
+    Feedback: [2]f64
+    Low: [2]f64
+    Input: [2]f64
+    Output: [2]f64
+    High: [2]f64
+    WetIn: [2]f64
+    WetOut: [2]f64
+    FeedbackSat: ProBiquad
+    WetSat: ProBiquad
+    Frames: u32
+}
+
+// Studio saturation flushes subnormals at sweep boundaries. The EQ's
+// per-stage clean() would shorten these filter tails.
+@requires(ch < 2)
+func studio_filter(f: &mut ProBiquad, x: f64, ch: usize) -> f64 {
+    let y = f.B0*x + f.Z1[ch]
+    f.Z1[ch] = f.B1*x - f.A1*y + f.Z2[ch]
+    f.Z2[ch] = f.B2*x - f.A2*y
+    return y
+}
+
+func filter_active(f: &ProBiquad) -> bool {
+    return f.Z1[0] != 0.0 || f.Z1[1] != 0.0 || f.Z2[0] != 0.0 || f.Z2[1] != 0.0
+}
+
+func studio_silent(s: &StudioPhaserState) -> bool {
+    if filter_active(&s.FeedbackSat) || filter_active(&s.WetSat) { return false }
+    for ch in 0..2 {
+        if s.Feedback[ch] != 0.0 || s.Low[ch] != 0.0 || s.Input[ch] != 0.0 || s.Output[ch] != 0.0 { return false }
+        if s.High[ch] != 0.0 || s.WetIn[ch] != 0.0 || s.WetOut[ch] != 0.0 { return false }
+        for j in 0..12 {
+            if s.Z1[ch][j] != 0.0 { return false }
+        }
+    }
+    return true
+}
+
+func tick(s: &mut StudioPhaserState, p: &StudioSweep) {
+    s.Frames = s.Frames+1
+    if !p.Flush || (s.Frames & p.SweepMask) != 0 { return }
+    for ch in 0..2 {
+        for j in 0..12 { s.Z1[ch][j] = math.FlushSubnormalF64(s.Z1[ch][j]) }
+        s.Feedback[ch] = math.FlushSubnormalF64(s.Feedback[ch])
+        s.Low[ch] = math.FlushSubnormalF64(s.Low[ch])
+        s.Input[ch] = math.FlushSubnormalF64(s.Input[ch])
+        s.Output[ch] = math.FlushSubnormalF64(s.Output[ch])
+        s.High[ch] = math.FlushSubnormalF64(s.High[ch])
+        s.WetIn[ch] = math.FlushSubnormalF64(s.WetIn[ch])
+        s.WetOut[ch] = math.FlushSubnormalF64(s.WetOut[ch])
+        s.FeedbackSat.Z1[ch] = math.FlushSubnormalF64(s.FeedbackSat.Z1[ch])
+        s.FeedbackSat.Z2[ch] = math.FlushSubnormalF64(s.FeedbackSat.Z2[ch])
+        s.WetSat.Z1[ch] = math.FlushSubnormalF64(s.WetSat.Z1[ch])
+        s.WetSat.Z2[ch] = math.FlushSubnormalF64(s.WetSat.Z2[ch])
+    }
+    s.Control.Warmth = math.FlushSubnormalF64(s.Control.Warmth)
+    s.Control.W4 = math.FlushSubnormalF64(s.Control.W4)
+    s.Control.W6 = math.FlushSubnormalF64(s.Control.W6)
+    s.Control.W8 = math.FlushSubnormalF64(s.Control.W8)
+    s.Control.W12 = math.FlushSubnormalF64(s.Control.W12)
+    s.Control.Stereo = math.FlushSubnormalF64(s.Control.Stereo)
+    s.Control.Warp = math.FlushSubnormalF64(s.Control.Warp)
+    s.Control.BiMix = math.FlushSubnormalF64(s.Control.BiMix)
+    for j in 0..12 { s.Control.Ratio[j] = math.FlushSubnormalF64(s.Control.Ratio[j]) }
+}
+
+func smooth(x: f64, target: f64, alpha: f64) -> f64 {
+    if x == target { return x }
+    return x + (target-x)*alpha
+}
+
+func move_controls(c: &mut SweepControls, target: &SweepControls, alpha: f64) {
+    c.Warmth = smooth(c.Warmth, target.Warmth, alpha)
+    c.W4 = smooth(c.W4, target.W4, alpha)
+    c.W6 = smooth(c.W6, target.W6, alpha)
+    c.W8 = smooth(c.W8, target.W8, alpha)
+    c.W12 = smooth(c.W12, target.W12, alpha)
+    c.Stereo = smooth(c.Stereo, target.Stereo, alpha)
+    c.Warp = smooth(c.Warp, target.Warp, alpha)
+    c.BiMix = smooth(c.BiMix, target.BiMix, alpha)
+    for j in 0..12 { c.Ratio[j] = smooth(c.Ratio[j], target.Ratio[j], alpha) }
+}
+
+func lfo(phase: f64, warp: f64) -> f64 {
+    let sv = math.SinF64(6.283185307179586 * phase)
+    if warp == 0.0 { return sv }
+    return sv - warp*(1.0-sv*sv)
+}
+
+func shaped(x: f64, drive: f64, bias: f64, zero: f64, norm: f64) -> f64 {
+    let u = math.max(-2.5, math.min(2.5, x))
+    return (math.TanhPadeF64(u*drive+bias)-zero)*norm - u
+}
+
+@requires(ch < 2)
+func feedback(s: &mut StudioPhaserState, p: &StudioSweep, ch: usize, warmth: f64) -> f64 {
+    let x = s.Feedback[ch]
+    let lp = s.Low[ch]+(x-s.Low[ch])*p.FeedbackLP
+    s.Low[ch] = lp
+    var y = x + warmth*0.65*(lp-x)
+    if math.abs(y) > 1.2 {
+        y = math.CopySignF64(1.2+0.8*math.TanhPadeF64((math.abs(y)-1.2)*1.25), y)
+    }
+    if warmth > 0.0 || filter_active(&s.FeedbackSat) {
+        let u = studio_filter(&mut s.FeedbackSat, y, ch)
+        if warmth > 0.0 {
+            y = y + warmth*shaped(u, 0.85, 0.36, p.FeedbackBias, p.FeedbackNorm)
+            if math.abs(y) > 1.8 {
+                y = math.CopySignF64(1.8+0.4*math.TanhPadeF64((math.abs(y)-1.8)*2.5), y)
+            }
+        }
+    }
+    let dc = y-s.Input[ch]+p.DC*s.Output[ch]
+    s.Input[ch] = y
+    s.Output[ch] = dc
+    return dc
+}
+
+// Blend the stage taps while a topology change is still smoothing.
+// Clear stages above the highest active tap before a later increase.
+@requires(ch < 2)
+func cascade(s: &mut StudioPhaserState, p: &PhaserParams, ch: usize, n: usize,
+             input: f64, low: f64, high: f64) -> f64 {
+    var x = input
+    var tap = 0.0
+    for j in 0..n {
+        var base = low
+        if j >= 6 { base = high }
+        let a = allpass(p, base*s.Control.Ratio[j])
+        let y = a*x + s.Z1[ch][j]
+        s.Z1[ch][j] = x - a*y
+        x = y
+        if j == 3 && s.Control.W4 > 0.0 { tap = tap+s.Control.W4*x }
+        if j == 5 && s.Control.W6 > 0.0 { tap = tap+s.Control.W6*x }
+        if j == 7 && s.Control.W8 > 0.0 { tap = tap+s.Control.W8*x }
+        if j == 11 && s.Control.W12 > 0.0 { tap = tap+s.Control.W12*x }
+    }
+    for j in n..12 { s.Z1[ch][j] = 0.0 }
+    s.Feedback[ch] = tap
+    return tap
+}
+
+@requires(ch < 2)
+func studio_channel(s: &mut StudioPhaserState, p: &PhaserParams, sweep: &StudioSweep,
+                    ch: usize, n: usize, input: f64, low: f64, high: f64) -> f64 {
+    let warmth = s.Control.Warmth
+    let fb = feedback(s, sweep, ch, warmth)
+    let tap = cascade(s, p, ch, n, input+p.Feedback*fb, low, high)
+    var wet = 0.5*(input+tap)
+    let polish = warmth*0.45
+    if polish > 0.0 || s.High[ch] != 0.0 {
+        let hf = s.High[ch] + (wet-s.High[ch])*sweep.HighLP
+        s.High[ch] = hf
+        wet = wet + polish*(hf-wet)
+    }
+    let amount = warmth*0.22
+    if amount > 0.0 || filter_active(&s.WetSat) || s.WetIn[ch] != 0.0 || s.WetOut[ch] != 0.0 {
+        let u = studio_filter(&mut s.WetSat, wet, ch)
+        var residual = 0.0
+        if amount > 0.0 {
+            residual = shaped(u, 0.72, 0.48, sweep.WetBias, sweep.WetNorm)*amount
+        }
+        let dc = residual-s.WetIn[ch]+sweep.DC*s.WetOut[ch]
+        s.WetIn[ch] = residual
+        s.WetOut[ch] = dc
+        wet = wet+dc
+    }
+    return wet
+}
+
+@assert_fact(allocates == none)
+@export("pro_studio_phaser")
+func StudioPhaser(s: &mut StudioPhaserState, p: &PhaserParams, sweep: &StudioSweep,
+                 left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len else { return 0 }
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) { return i }
+        if !p.Enabled { continue }
+        let phase = s.Phase
+        let phase_b = s.PhaseB
+        s.Phase = wrap(phase+p.PhaseInc)
+        s.PhaseB = wrap(phase_b+sweep.PhaseIncB)
+        move_controls(&mut s.Control, &sweep.Target, sweep.Smooth)
+        if p.Mix == 0.0 {
+            tick(s, sweep)
+            continue
+        }
+        if l == 0.0 && r == 0.0 && studio_silent(s) {
+            tick(s, sweep)
+            left[i] = 0
+            right[i] = 0
+            continue
+        }
+
+        var n: usize = 4
+        if s.Control.W12 > 0.0 { n = 12 } else if s.Control.W8 > 0.0 { n = 8 } else if s.Control.W6 > 0.0 { n = 6 }
+        let warp = s.Control.Warp
+        let a = lfo(phase, warp)*p.Octaves
+        var b = a
+        if s.Control.Stereo != 0.0 { b = lfo(wrap(phase+s.Control.Stereo), warp)*p.Octaves }
+        let low_l = p.Center*math.Exp2ChebyshevF64(a)
+        let low_r = p.Center*math.Exp2ChebyshevF64(b)
+        var high_l = low_l
+        var high_r = low_r
+        if n > 6 && s.Control.BiMix > 0.0 {
+            let c = lfo(phase_b, warp)*p.Octaves
+            let d = lfo(wrap(phase_b+0.375), warp)*p.Octaves
+            high_l = p.Center*math.Exp2ChebyshevF64(a+s.Control.BiMix*(c-a))
+            high_r = p.Center*math.Exp2ChebyshevF64(b+s.Control.BiMix*(d-b))
+        }
+
+        let wet_l = studio_channel(s, p, sweep, 0, n, l, low_l, high_l)
+        let wet_r = studio_channel(s, p, sweep, 1, n, r, low_r, high_r)
+        let out_l = (1.0-p.Mix)*l + p.Mix*wet_l
+        let out_r = (1.0-p.Mix)*r + p.Mix*wet_r
+        if !fits(out_l) || !fits(out_r) { return i }
+        tick(s, sweep)
+        left[i] = out_l as f32
+        right[i] = out_r as f32
+        if sweep.Flush {
+            left[i] = math.FlushSubnormalF32(left[i])
+            right[i] = math.FlushSubnormalF32(right[i])
+        }
+    }
+    return left.len
+}
+
+// Only active bands enter the signal chain. A zero dynamic range selects
+// the existing static coefficients. Kind 0 is peak, 1 low shelf, 2 high shelf.
+@repr(c)
+struct DynamicBand {
+    Filter: ProBiquad
+    Detector: ProBiquad
+    Sin: f64
+    Cos: f64
+    Alpha: f64
+    Static: f64
+    Threshold: f64
+    Range: f64
+    Gain: f64
+    Attack: f64
+    Release: f64
+    Env: f64
+    Kind: u32
+}
+
+@repr(c)
+struct DynamicKey {
+    Highpass: ProBiquad
+    Enabled: bool
+    Flush: bool
+}
+
+func quiet_key(s: &DynamicKey, bands: []DynamicBand) -> bool {
+    if s.Enabled && filter_active(&s.Highpass) { return false }
+    for i in 0..bands.len {
+        let b = &bands[i]
+        if filter_active(&b.Filter) { return false }
+        if b.Range != 0.0 && (b.Env != 0.0 || filter_active(&b.Detector)) { return false }
+    }
+    return true
+}
+
+// Redesign the five coefficients without resetting either delay history.
+func retune(b: &mut DynamicBand, target: f64) {
+    let a = math.PowF64(10.0, (target / 2.0) / 20.0)
+    let c = b.Cos
+    var b0 = 0.0
+    var b1 = 0.0
+    var b2 = 0.0
+    var a0 = 0.0
+    var a1 = 0.0
+    var a2 = 0.0
+    if b.Kind == 0 {
+        b0 = 1.0+b.Alpha*a
+        b1 = -2.0*c
+        b2 = 1.0-b.Alpha*a
+        a0 = 1.0+b.Alpha/a
+        a1 = -2.0*c
+        a2 = 1.0-b.Alpha/a
+    } else {
+        let beta = math.sqrt(2.0*a)*b.Sin
+        let plus = a+1.0
+        let minus = a-1.0
+        if b.Kind == 1 {
+            b0 = a*(plus-minus*c+beta)
+            b1 = 2.0*a*(minus-plus*c)
+            b2 = a*(plus-minus*c-beta)
+            a0 = plus+minus*c+beta
+            a1 = -2.0*(minus+plus*c)
+            a2 = plus+minus*c-beta
+        } else {
+            b0 = a*(plus+minus*c+beta)
+            b1 = -2.0*a*(minus+plus*c)
+            b2 = a*(plus+minus*c-beta)
+            a0 = plus-minus*c+beta
+            a1 = 2.0*(minus-plus*c)
+            a2 = plus-minus*c-beta
+        }
+    }
+    b.Filter.B0 = b0/a0
+    b.Filter.B1 = b1/a0
+    b.Filter.B2 = b2/a0
+    b.Filter.A1 = a1/a0
+    b.Filter.A2 = a2/a0
+    b.Gain = target
+}
+
+func track_gain(b: &mut DynamicBand, l: f64, r: f64, lower: f64, upper: f64) {
+    let a = biquad(&mut b.Detector, l, 0)
+    let c = biquad(&mut b.Detector, r, 1)
+    let peak = math.max(math.abs(a), math.abs(c))
+    var coeff = b.Release
+    if peak > b.Env { coeff = b.Attack }
+    b.Env = clean(coeff*b.Env+(1.0-coeff)*peak)
+    var delta = 0.0
+    if b.Env >= upper {
+        delta = b.Range
+    } else if b.Env > lower {
+        let over = 20.0*math.Log10F64(b.Env)-b.Threshold
+        if over > 0.0 {
+            delta = math.min(over*0.75, math.abs(b.Range))
+            if b.Range < 0.0 { delta = -delta }
+        }
+    }
+    let gain = math.max(-24.0, math.min(24.0, b.Static+delta))
+    if gain != b.Gain { retune(b, gain) }
+}
+
+@assert_fact(allocates == none)
+@export("pro_dynamic_eq")
+func DynamicEq(key: &mut DynamicKey, bands: []mut DynamicBand,
+               left: []mut f32, right: []mut f32, key_l: []f32, key_r: []f32) -> usize {
+    guard left.len == right.len && key_l.len == key_r.len else { return 0 }
+    guard key_l.len == 0 || key_l.len >= left.len else { return 0 }
+    guard bands.len <= 4 else { return 0 }
+    // Only the sloping part of the transfer function needs a logarithm.
+    // Widen it by 1e-10 on each side so threshold and gain-limit rounding
+    // always goes through the full decibel calculation.
+    var lower: [4]f64
+    var upper: [4]f64
+    for j in 0..bands.len {
+        let start = bands[j].Threshold
+        let end = start + math.abs(bands[j].Range)/0.75
+        lower[j] = math.PowF64(10.0, start/20.0)*(1.0-1.0e-10)
+        upper[j] = math.PowF64(10.0, end/20.0)*(1.0+1.0e-10)
+    }
+    for i in 0..left.len {
+        var l = left[i] as f64
+        var r = right[i] as f64
+        var kl = l
+        var kr = r
+        if key_l.len != 0 {
+            kl = key_l[i] as f64
+            kr = key_r[i] as f64
+        }
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) || !math.IsFiniteF64(kl) || !math.IsFiniteF64(kr) { return i }
+        if l == 0.0 && r == 0.0 && kl == 0.0 && kr == 0.0 && quiet_key(key, bands) {
+            left[i] = 0
+            right[i] = 0
+            continue
+        }
+        if key_l.len != 0 && key.Enabled {
+            kl = (biquad(&mut key.Highpass, kl, 0) as f32) as f64
+            kr = (biquad(&mut key.Highpass, kr, 1) as f32) as f64
+        }
+        for j in 0..bands.len {
+            let b = &mut bands[j]
+            if b.Range != 0.0 { track_gain(b, kl, kr, lower[j], upper[j]) }
+            l = biquad(&mut b.Filter, l, 0)
+            r = biquad(&mut b.Filter, r, 1)
+        }
+        if !fits(l) || !fits(r) { return i }
+        left[i] = l as f32
+        right[i] = r as f32
+        if key.Flush {
+            left[i] = math.FlushSubnormalF32(left[i])
+            right[i] = math.FlushSubnormalF32(right[i])
+        }
+    }
+    return left.len
+}
+
+@repr(c)
+struct MultibandParams {
+    Threshold: [3]f64
+    GainDB: [3]f64
+    Static: [3]f64
+    Attack: f64
+    Release: f64
+    Slope: f64
+    Upward: f64
+    Mix: f64
+    Enabled: bool
+}
+
+@repr(c)
+struct MultibandState {
+    LowPass: [2]ProBiquad
+    LowStop: [2]ProBiquad
+    HighPass: [2]ProBiquad
+    HighStop: [2]ProBiquad
+    Phase: ProBiquad
+    Env: [3]f64
+    LastEnv: [3]f64
+    LastGain: [3]f64
+}
+
+func multiband_silent(s: &MultibandState) -> bool {
+    for b in 0..3 {
+        if s.Env[b] != 0.0 { return false }
+    }
+    for j in 0..2 {
+        if filter_active(&s.LowPass[j]) || filter_active(&s.LowStop[j]) { return false }
+        if filter_active(&s.HighPass[j]) || filter_active(&s.HighStop[j]) { return false }
+    }
+    return !filter_active(&s.Phase)
+}
+
+struct SplitBands {
+    Low: f64
+    Mid: f64
+    High: f64
+}
+
+// Cascaded Butterworth pairs form two LR4 crossovers. Align the low
+// band with the second crossover before applying linked stereo gains.
+@requires(ch < 2)
+func split_bands(s: &mut MultibandState, x: f64, ch: usize) -> SplitBands {
+    let low = biquad(&mut s.LowPass[1], biquad(&mut s.LowPass[0], x, ch), ch)
+    let upper = biquad(&mut s.LowStop[1], biquad(&mut s.LowStop[0], x, ch), ch)
+    let mid = biquad(&mut s.HighStop[1], biquad(&mut s.HighStop[0], upper, ch), ch)
+    let high = biquad(&mut s.HighPass[1], biquad(&mut s.HighPass[0], upper, ch), ch)
+    var out: SplitBands
+    out.Low = biquad(&mut s.Phase, low, ch)
+    out.Mid = mid
+    out.High = high
+    return out
+}
+
+@requires(b < 3)
+func band_gain(s: &mut MultibandState, p: &MultibandParams, b: usize, l: f64, r: f64) -> f64 {
+    let peak = math.max(math.abs(l), math.abs(r))
+    let prev = s.Env[b]
+    var coeff = p.Release
+    if peak > prev { coeff = p.Attack }
+    let env = clean(prev+(peak-prev)*coeff)
+    s.Env[b] = env
+    if env <= 1.0e-12 { return p.Static[b] }
+    if env == s.LastEnv[b] { return s.LastGain[b] }
+    let db = 6.020599913279624 * math.Log2SeriesF64(env)
+    let target = p.Threshold[b]
+    var change = 0.0
+    if db > target {
+        change = (target-db)*p.Slope
+    } else if p.Upward > 0.0 && db > -80.0 {
+        change = math.min(24.0, (target-db)*p.Slope*p.Upward)
+        if db < -68.0 { change = change*((db+80.0)/12.0) }
+    }
+    let gain = math.Exp2ChebyshevF64((change+p.GainDB[b])*0.16609640474436813)
+    s.LastEnv[b] = env
+    s.LastGain[b] = gain
+    return gain
+}
+
+@assert_fact(allocates == none)
+@export("pro_multiband")
+func Multiband(s: &mut MultibandState, p: &MultibandParams, left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len else { return 0 }
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) { return i }
+        if !p.Enabled { continue }
+        if l == 0.0 && r == 0.0 && multiband_silent(s) {
+            left[i] = 0
+            right[i] = 0
+            continue
+        }
+        let a = split_bands(s, l, 0)
+        let b = split_bands(s, r, 1)
+        let low = band_gain(s, p, 0, a.Low, b.Low)
+        let mid = band_gain(s, p, 1, a.Mid, b.Mid)
+        let high = band_gain(s, p, 2, a.High, b.High)
+        if p.Mix == 0.0 { continue }
+        let wet_l = a.Low*low + a.Mid*mid + a.High*high
+        let wet_r = b.Low*low + b.Mid*mid + b.High*high
+        if !math.IsFiniteF64(wet_l) || !math.IsFiniteF64(wet_r) { return i }
+        left[i] = ((1.0-p.Mix)*l + p.Mix*wet_l) as f32
+        right[i] = ((1.0-p.Mix)*r + p.Mix*wet_r) as f32
+    }
+    return left.len
+}
+
+@repr(c)
+struct ClipParams {
+    Ceiling: f64
+    Knee: f64
+    Smooth: f64
+    Mix: f64
+    Margin: f64
+    Soft: bool
+    NoSkip: bool
+}
+
+@repr(c)
+struct ClipState {
+    Ceiling: f64
+    Knee: f64
+    Reduction: f64
+    Quiet: [2]i64
+    Up: u32
+    Down: u32
+    Position: u32
+    Limited: bool
+}
+
+func clip_curve(s: &ClipState, p: &ClipParams, x: f64) -> f64 {
+    let a = math.abs(x)
+    let span = s.Ceiling-s.Knee
+    if !p.Soft || span <= 0.0 {
+        if a <= s.Ceiling { return x }
+        return math.CopySignF64(s.Ceiling, x)
+    }
+    if a <= s.Knee { return x }
+    let y = s.Knee + span*math.TanhPadeF64((a-s.Knee)/span)
+    return math.CopySignF64(y, x)
+}
+
+// Round toward zero by one binary32 step if a nearest rounding crosses
+// the ceiling. The positive limit applies equally to both signs.
+func below_limit(x: f64, limit: f64) -> f32 {
+    let y = x as f32
+    if math.abs(y as f64) > limit {
+        return math.f32_from_bits(math.f32_bits(y)-1)
+    }
+    return y
+}
+
+// The meter exposes the last frame processed. A rejected input leaves
+// the previous reading intact, including a fault on the first frame.
+func clip_meter(s: &mut ClipState, peak: f64) {
+    s.Reduction = 0.0
+    if peak > s.Ceiling {
+        s.Reduction = 6.020599913279624*math.Log2SeriesF64(peak/s.Ceiling)
+    }
+}
+
+@assert_fact(allocates == none)
+@export("pro_clip")
+func Clip(s: &mut ClipState, p: &ClipParams, left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len else { return 0 }
+    var peak = 0.0
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) {
+            if i != 0 { clip_meter(s, peak) }
+            return i
+        }
+        s.Ceiling = s.Ceiling + (p.Ceiling-s.Ceiling)*p.Smooth
+        s.Knee = s.Knee + (p.Knee-s.Knee)*p.Smooth
+        peak = math.max(math.abs(l), math.abs(r))
+        if p.Mix == 0.0 { continue }
+        let a = clip_curve(s, p, l)
+        let b = clip_curve(s, p, r)
+        if p.Mix == 1.0 {
+            left[i] = below_limit(a, s.Ceiling)
+            right[i] = below_limit(b, s.Ceiling)
+        } else {
+            left[i] = (l-p.Mix*(l-a)) as f32
+            right[i] = (r-p.Mix*(r-b)) as f32
+        }
+    }
+    if left.len != 0 { clip_meter(s, peak) }
+    return left.len
+}
+
+// At twice the rate the filters operate on the removed signal. A quiet
+// cut leaves the original dry samples intact after the 31-frame delay.
+@assert_fact(allocates == none)
+@export("pro_clip_2x")
+func Clip2x(s: &mut ClipState, p: &ClipParams, left: []mut f32, right: []mut f32,
+            dry: &mut [31][2]f32, up_l: &mut [64]f64, up_r: &mut [64]f64,
+            down_l: &mut [126]f64, down_r: &mut [126]f64,
+            even: &[32]f64, odd: &[32]f64, taps: &[63]f64) -> usize {
+    guard left.len == right.len && left.len != 0 else { return 0 }
+    guard s.Up < 32 && s.Down < 63 && s.Position < 31 else { return 0 }
+    var samples: [62]f32
+    for i in 0..31 {
+        samples[2*i] = dry[i][0]
+        samples[2*i+1] = dry[i][1]
+    }
+    let valid = Clip2xInterleaved(s, p, left, right, samples[..], up_l[..], up_r[..],
+        down_l[..], down_r[..], even[..], odd[..], taps[..])
+    for i in 0..31 {
+        dry[i][0] = samples[2*i]
+        dry[i][1] = samples[2*i+1]
+    }
+    return valid
+}
+
+// Stereo dry frames alternate L/R. A caller that retains this flat
+// history can pass slices directly, including on native targets.
+@assert_fact(allocates == none)
+@export("pro_clip_2x_interleaved")
+func Clip2xInterleaved(s: &mut ClipState, p: &ClipParams, left: []mut f32, right: []mut f32,
+                       dry: []mut f32, up_l: []mut f64, up_r: []mut f64,
+                       down_l: []mut f64, down_r: []mut f64,
+                       even: []f64, odd: []f64, taps: []f64) -> usize {
+    guard dry.len >= 62 && up_l.len >= 64 && up_r.len >= 64 else { return 0 }
+    guard down_l.len >= 126 && down_r.len >= 126 else { return 0 }
+    guard even.len >= 32 && odd.len >= 31 && taps.len >= 63 else { return 0 }
+    guard left.len == right.len else { return 0 }
+    guard s.Up < 32 && s.Down < 63 && s.Position < 31 else { return 0 }
+    var peak = 0.0
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) {
+            if i != 0 { clip_meter(s, peak) }
+            return i
+        }
+        s.Ceiling = s.Ceiling + (p.Ceiling-s.Ceiling)*p.Smooth
+        s.Knee = s.Knee + (p.Knee-s.Knee)*p.Smooth
+        peak = math.max(math.abs(l), math.abs(r))
+        let slot = s.Position as usize
+        let dl = dry[2*slot]
+        let dr = dry[2*slot+1]
+        dry[2*slot] = left[i]
+        dry[2*slot+1] = right[i]
+        s.Position = s.Position+1
+        if s.Position == 31 { s.Position = 0 }
+
+        // Both channels advance in lockstep. Read each pair of taps once
+        // and keep four independent sums in the original tap order.
+        let u = s.Up as usize
+        up_l[u] = l
+        up_l[u+32] = l
+        up_r[u] = r
+        up_r[u+32] = r
+        s.Up = (s.Up+1) & 31
+        var a = 0.0
+        var b = 0.0
+        var c = 0.0
+        var d = 0.0
+        for j in 0..31 {
+            let x = up_l[u+32-j]
+            let y = up_r[u+32-j]
+            a = a+even[j]*x
+            b = b+odd[j]*x
+            c = c+even[j]*y
+            d = d+odd[j]*y
+        }
+        a = a+even[31]*up_l[u+1]
+        c = c+even[31]*up_r[u+1]
+        a = a-clip_curve(s, p, a)
+        b = b-clip_curve(s, p, b)
+        c = c-clip_curve(s, p, c)
+        d = d-clip_curve(s, p, d)
+        if a == 0.0 && b == 0.0 { s.Quiet[0] = s.Quiet[0]+1 } else { s.Quiet[0] = 0 }
+        if c == 0.0 && d == 0.0 { s.Quiet[1] = s.Quiet[1]+1 } else { s.Quiet[1] = 0 }
+        let v = s.Down as usize
+        down_l[v] = a
+        down_l[v+63] = a
+        down_r[v] = c
+        down_r[v+63] = c
+        var cut_l = 0.0
+        var cut_r = 0.0
+        if s.Quiet[0] < 32 || s.Quiet[1] < 32 || p.NoSkip {
+            for j in 0..63 {
+                cut_l = cut_l+taps[j]*down_l[v+63-j]
+                cut_r = cut_r+taps[j]*down_r[v+63-j]
+            }
+        }
+        var next = v+1
+        if next == 63 { next = 0 }
+        down_l[next] = b
+        down_l[next+63] = b
+        down_r[next] = d
+        down_r[next+63] = d
+        s.Down = (next+1) as u32
+        if s.Down == 63 { s.Down = 0 }
+        if p.Mix == 0.0 {
+            left[i] = dl
+            right[i] = dr
+            continue
+        }
+        let lim = s.Ceiling*p.Margin
+        let x = dl as f64
+        let y = dr as f64
+        let wet_l = x-cut_l
+        let wet_r = y-cut_r
+        let bounded_l = math.abs(wet_l) > lim
+        let bounded_r = math.abs(wet_r) > lim
+        if bounded_l { cut_l = x-math.CopySignF64(lim, wet_l) }
+        if bounded_r { cut_r = y-math.CopySignF64(lim, wet_r) }
+        let out_l = x-p.Mix*cut_l
+        let out_r = y-p.Mix*cut_r
+        if !fits(out_l) || !fits(out_r) {
+            clip_meter(s, peak)
+            return i
+        }
+        s.Limited = s.Limited || bounded_l || bounded_r
+        if p.Mix == 1.0 {
+            left[i] = below_limit(out_l, lim)
+            right[i] = below_limit(out_r, lim)
+        } else {
+            left[i] = out_l as f32
+            right[i] = out_r as f32
+        }
+    }
+    if left.len != 0 { clip_meter(s, peak) }
+    return left.len
+}
+
+@repr(c)
+struct GuardWidth {
+    Highpass: ProBiquad
+    Amount: f64
+    Ratio: f64
+    Average: f64
+    Attack: f64
+    Release: f64
+    MidPower: f64
+    SidePower: f64
+    Gain: f64
+    Bass: bool
+}
+
+// Preserve the mid signal. Limit the ratio of side power to mid power,
+// retaining at least half of an entirely anti-phase signal.
+@assert_fact(allocates == none)
+@export("pro_guard_width")
+func GuardedWidth(s: &mut GuardWidth, left: []mut f32, right: []mut f32) {
+    guard left.len == right.len else { return }
+    var mid_power = s.MidPower
+    var side_power = s.SidePower
+    var gain = s.Gain
+    var z1 = s.Highpass.Z1[0]
+    var z2 = s.Highpass.Z2[0]
+    for i in 0..left.len {
+        let l = left[i] as f64
+        let r = right[i] as f64
+        let mid = (l+r)*0.5
+        var side = (l-r)*0.5
+        if s.Bass {
+            let y = s.Highpass.B0*side + z1
+            z1 = clean(s.Highpass.B1*side - s.Highpass.A1*y + z2)
+            z2 = clean(s.Highpass.B2*side - s.Highpass.A2*y)
+            side = y
+        }
+        side = side*s.Amount
+        mid_power = mid_power + s.Average*(mid*mid-mid_power)
+        side_power = side_power + s.Average*(side*side-side_power)
+        // Powers normally remain nonnegative. Keep the signed bound for
+        // state restored by a caller at a block boundary.
+        if mid_power < 1.0e-30 && mid_power > -1.0e-30 { mid_power = 0.0 }
+        if side_power < 1.0e-30 && side_power > -1.0e-30 { side_power = 0.0 }
+        let limit = s.Ratio*mid_power
+        var target = 1.0
+        if side_power > limit && side_power > 1.0e-12 {
+            // The power is normal here, so scaling by a quarter is exact.
+            if limit <= 0.25*side_power {
+                target = 0.5
+            } else {
+                target = math.sqrt(limit/side_power)
+            }
+        }
+        var speed = s.Release
+        if target < gain { speed = s.Attack }
+        gain = gain + speed*(target-gain)
+        side = side*gain
+        left[i] = (mid+side) as f32
+        right[i] = (mid-side) as f32
+    }
+    s.MidPower = mid_power
+    s.SidePower = side_power
+    s.Gain = gain
+    s.Highpass.Z1[0] = z1
+    s.Highpass.Z2[0] = z2
+}
+
+@repr(c)
+struct EqControls {
+    Air: f64
+    Bloom: f64
+    Dip: f64
+    Sheen: f64
+    LowCut: f64
+    HiBoost: f64
+    Warmth: f64
+    Bias: f64
+}
+
+@repr(c)
+struct EqShelf {
+    B0: f64
+    B1: f64
+    A1: f64
+    Z1: [2]f64
+}
+
+@repr(c)
+struct EqParams {
+    Target: EqControls
+    Bands: [4]ProBiquad
+    Smooth: f64
+    Drive: f64
+    DC: f64
+    SweepMask: u32
+    Active: [4]bool
+    Flush: bool
+}
+
+@repr(c)
+struct EqState {
+    Control: EqControls
+    Bands: [4]ProBiquad
+    Bloom: ProBiquad
+    Dip: ProBiquad
+    LowCut: ProBiquad
+    HiBoost: ProBiquad
+    Sheen: EqShelf
+    Air: EqShelf
+    Saturation: ProBiquad
+    Input: [2]f64
+    Output: [2]f64
+    Frames: u32
+}
+
+func controls_moving(c: &EqControls, t: &EqControls) -> bool {
+    if c.Air != t.Air || c.Bloom != t.Bloom || c.Dip != t.Dip || c.Sheen != t.Sheen { return true }
+    return c.LowCut != t.LowCut || c.HiBoost != t.HiBoost || c.Warmth != t.Warmth || c.Bias != t.Bias
+}
+
+func bands_moving(s: &EqState, p: &EqParams) -> bool {
+    for j in 0..4 {
+        if p.Active[j] {
+            let f = &s.Bands[j]
+            let t = &p.Bands[j]
+            if f.B0 != t.B0 || f.B1 != t.B1 || f.B2 != t.B2 || f.A1 != t.A1 || f.A2 != t.A2 { return true }
+        }
+    }
+    return false
+}
+
+func eq_move(c: &mut EqControls, t: &EqControls, speed: f64) {
+    c.Air = smooth(c.Air, t.Air, speed)
+    c.Bloom = smooth(c.Bloom, t.Bloom, speed)
+    c.Dip = smooth(c.Dip, t.Dip, speed)
+    c.Sheen = smooth(c.Sheen, t.Sheen, speed)
+    c.LowCut = smooth(c.LowCut, t.LowCut, speed)
+    c.HiBoost = smooth(c.HiBoost, t.HiBoost, speed)
+    c.Warmth = smooth(c.Warmth, t.Warmth, speed)
+    c.Bias = smooth(c.Bias, t.Bias, speed)
+}
+
+func eq_tune(f: &mut ProBiquad, t: &ProBiquad, speed: f64) {
+    f.B0 = smooth(f.B0, t.B0, speed)
+    f.B1 = smooth(f.B1, t.B1, speed)
+    f.B2 = smooth(f.B2, t.B2, speed)
+    f.A1 = smooth(f.A1, t.A1, speed)
+    f.A2 = smooth(f.A2, t.A2, speed)
+}
+
+func eq_sweep(f: &mut ProBiquad) {
+    f.B0 = math.FlushSubnormalF64(f.B0)
+    f.B1 = math.FlushSubnormalF64(f.B1)
+    f.B2 = math.FlushSubnormalF64(f.B2)
+    f.A1 = math.FlushSubnormalF64(f.A1)
+    f.A2 = math.FlushSubnormalF64(f.A2)
+    for ch in 0..2 {
+        f.Z1[ch] = math.FlushSubnormalF64(f.Z1[ch])
+        f.Z2[ch] = math.FlushSubnormalF64(f.Z2[ch])
+    }
+}
+
+func eq_flush(s: &mut EqState) {
+    for j in 0..4 { eq_sweep(&mut s.Bands[j]) }
+    eq_sweep(&mut s.Bloom)
+    eq_sweep(&mut s.Dip)
+    eq_sweep(&mut s.LowCut)
+    eq_sweep(&mut s.HiBoost)
+    eq_sweep(&mut s.Saturation)
+    for ch in 0..2 {
+        s.Sheen.Z1[ch] = math.FlushSubnormalF64(s.Sheen.Z1[ch])
+        s.Air.Z1[ch] = math.FlushSubnormalF64(s.Air.Z1[ch])
+        s.Input[ch] = math.FlushSubnormalF64(s.Input[ch])
+        s.Output[ch] = math.FlushSubnormalF64(s.Output[ch])
+    }
+    s.Control.Air = math.FlushSubnormalF64(s.Control.Air)
+    s.Control.Bloom = math.FlushSubnormalF64(s.Control.Bloom)
+    s.Control.Dip = math.FlushSubnormalF64(s.Control.Dip)
+    s.Control.Sheen = math.FlushSubnormalF64(s.Control.Sheen)
+    s.Control.LowCut = math.FlushSubnormalF64(s.Control.LowCut)
+    s.Control.HiBoost = math.FlushSubnormalF64(s.Control.HiBoost)
+    s.Control.Warmth = math.FlushSubnormalF64(s.Control.Warmth)
+    s.Control.Bias = math.FlushSubnormalF64(s.Control.Bias)
+}
+
+func shelf_active(f: &EqShelf) -> bool {
+    return f.Z1[0] != 0.0 || f.Z1[1] != 0.0
+}
+
+@requires(ch < 2)
+func shelf(f: &mut EqShelf, x: f64, ch: usize) -> f64 {
+    let y = f.B0*x + f.Z1[ch]
+    f.Z1[ch] = f.B1*x - f.A1*y
+    return y
+}
+
+func warmth_tail(s: &EqState) -> bool {
+    return filter_active(&s.Saturation) || s.Input[0] != 0.0 || s.Input[1] != 0.0 || s.Output[0] != 0.0 || s.Output[1] != 0.0
+}
+
+func eq_silent(s: &EqState, p: &EqParams) -> bool {
+    for j in 0..4 {
+        if p.Active[j] && filter_active(&s.Bands[j]) { return false }
+    }
+    if filter_active(&s.Bloom) || filter_active(&s.Dip) { return false }
+    if filter_active(&s.LowCut) || filter_active(&s.HiBoost) { return false }
+    return !shelf_active(&s.Sheen) && !shelf_active(&s.Air) && !warmth_tail(s)
+}
+
+// Controls glide on every frame, including a rejected input. Only valid
+// input advances band coefficients, histories and the subnormal sweep.
+@assert_fact(allocates == none)
+@export("pro_studio_eq")
+func StudioEq(s: &mut EqState, p: &EqParams, left: []mut f32, right: []mut f32) {
+    guard left.len == right.len else { return }
+    // A fixed control or band remains stationary until a subnormal sweep.
+    var moving = controls_moving(&s.Control, &p.Target)
+    var tuning = bands_moving(s, p)
+    var bias = 0.0
+    var zero = 0.0
+    var norm = p.Drive
+    for i in 0..left.len {
+        if moving { eq_move(&mut s.Control, &p.Target, p.Smooth) }
+        var l = left[i] as f64
+        var r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) {
+            left[i] = 0
+            right[i] = 0
+            continue
+        }
+        let silent = l == 0.0 && r == 0.0 && eq_silent(s, p)
+        for j in 0..4 {
+            if p.Active[j] {
+                let f = &mut s.Bands[j]
+                if tuning { eq_tune(f, &p.Bands[j], p.Smooth) }
+                if !silent {
+                    l = studio_filter(f, l, 0)
+                    r = studio_filter(f, r, 1)
+                }
+            }
+        }
+        if silent {
+            l = 0.0
+            r = 0.0
+        } else {
+            if s.Control.Bloom > 0.0 || p.Target.Bloom > 0.0 || filter_active(&s.Bloom) {
+                l = l + studio_filter(&mut s.Bloom, l, 0)*s.Control.Bloom
+                r = r + studio_filter(&mut s.Bloom, r, 1)*s.Control.Bloom
+            }
+            if s.Control.Dip > 0.0 || p.Target.Dip > 0.0 || filter_active(&s.Dip) {
+                l = l - studio_filter(&mut s.Dip, l, 0)*s.Control.Dip
+                r = r - studio_filter(&mut s.Dip, r, 1)*s.Control.Dip
+            }
+            if s.Control.LowCut > 0.0 || p.Target.LowCut > 0.0 || filter_active(&s.LowCut) {
+                l = l - studio_filter(&mut s.LowCut, l, 0)*s.Control.LowCut
+                r = r - studio_filter(&mut s.LowCut, r, 1)*s.Control.LowCut
+            }
+            if s.Control.HiBoost > 0.0 || p.Target.HiBoost > 0.0 || filter_active(&s.HiBoost) {
+                l = l + studio_filter(&mut s.HiBoost, l, 0)*s.Control.HiBoost
+                r = r + studio_filter(&mut s.HiBoost, r, 1)*s.Control.HiBoost
+            }
+            if s.Control.Sheen > 0.0 || p.Target.Sheen > 0.0 || shelf_active(&s.Sheen) {
+                l = l + shelf(&mut s.Sheen, l, 0)*s.Control.Sheen
+                r = r + shelf(&mut s.Sheen, r, 1)*s.Control.Sheen
+            }
+            if s.Control.Air > 0.0 || p.Target.Air > 0.0 || shelf_active(&s.Air) {
+                l = l + shelf(&mut s.Air, l, 0)*s.Control.Air
+                r = r + shelf(&mut s.Air, r, 1)*s.Control.Air
+            }
+            if s.Control.Warmth > 0.0 || p.Target.Warmth > 0.0 || warmth_tail(s) {
+                let u = studio_filter(&mut s.Saturation, l, 0)
+                let v = studio_filter(&mut s.Saturation, r, 1)
+                var a = 0.0
+                var b = 0.0
+                if s.Control.Warmth > 0.0 {
+                    if bias != s.Control.Bias {
+                        bias = s.Control.Bias
+                        zero = math.TanhPadeF64(bias)
+                        norm = p.Drive*(1.0-zero*zero)
+                    }
+                    let x = (math.TanhPadeF64(u*p.Drive+bias)-zero)/norm
+                    let y = (math.TanhPadeF64(v*p.Drive+bias)-zero)/norm
+                    a = (x-u)*s.Control.Warmth
+                    b = (y-v)*s.Control.Warmth
+                }
+                s.Output[0] = a-s.Input[0]+p.DC*s.Output[0]
+                s.Output[1] = b-s.Input[1]+p.DC*s.Output[1]
+                s.Input[0] = a
+                s.Input[1] = b
+                l = l+s.Output[0]
+                r = r+s.Output[1]
+            }
+        }
+        s.Frames = s.Frames+1
+        if p.Flush && (s.Frames & p.SweepMask) == 0 {
+            eq_flush(s)
+            moving = controls_moving(&s.Control, &p.Target)
+            tuning = bands_moving(s, p)
+        }
+        if !fits(l) || !fits(r) {
+            left[i] = 0
+            right[i] = 0
+        } else if p.Flush {
+            left[i] = math.FlushSubnormalF32(l as f32)
+            right[i] = math.FlushSubnormalF32(r as f32)
+        } else {
+            left[i] = l as f32
+            right[i] = r as f32
+        }
+    }
+}
+
+@repr(c)
+struct LimitPoint {
+    Frame: i64
+    Value: f64
+}
+
+@repr(c)
+struct LimitCursor {
+    Head: u32
+    Count: u32
+}
+
+@repr(c)
+struct LimitEnvelope {
+    Minimum: LimitCursor
+    Upper: LimitCursor
+    Lower: LimitCursor
+    Sum: f64
+    Correction: f64
+    Sequence: i64
+    Position: u32
+    Since: u32
+}
+
+@repr(c)
+struct LimitControls {
+    Clip: f64
+    Knee: f64
+    Cap: f64
+    Link: f64
+    Warmth: f64
+    FastRelease: f64
+    SlowAttack: f64
+    SlowRelease: f64
+}
+
+@repr(c)
+struct LimitParams {
+    Target: LimitControls
+    Ceiling: f64
+    Release: f64
+    Inverse: f64
+    Smooth: f64
+    Drive: f64
+    Bias: f64
+    Bound: f64
+    Zero: f64
+    Norm: f64
+    DC: f64
+    SweepMask: u32
+    Flush: bool
+    Studio: bool
+}
+
+@repr(c)
+struct LimitState {
+    Control: LimitControls
+    Envelope: LimitEnvelope
+    Other: LimitEnvelope
+    Saturation: ProBiquad
+    Input: [2]f64
+    Output: [2]f64
+    Previous: [2]f64
+    Fast: [2]f64
+    Slow: [2]f64
+    Applied: [2]f64
+    Frames: i64
+    Gain: f64
+    Reduction: f64
+    ReductionBits: u64
+    StudioFrames: u32
+    Nonzero: i32
+    Write: u32
+    ReductionValid: bool
+}
+
+// Capacity includes the slot used for the incoming point before expiry.
+func valid_queue(c: &LimitCursor, n: usize, required: usize) -> bool {
+    return n >= required && (n & (n-1)) == 0 && (c.Head as usize) < n && (c.Count as usize) <= n
+}
+
+func valid_envelope(s: &LimitEnvelope, m: usize, x: usize, y: usize, w: usize) -> bool {
+    if w == 0 || w > 960 || (s.Position as usize) >= w || (s.Since as usize) >= w { return false }
+    if !valid_queue(&s.Minimum, m, w+66) { return false }
+    return valid_queue(&s.Upper, x, w+1) && valid_queue(&s.Lower, y, w+1)
+}
+
+func push_point(c: &mut LimitCursor, q: []mut LimitPoint, frame: i64, value: f64, largest: bool) {
+    let mask = q.len-1
+    var count = c.Count as usize
+    let head = c.Head as usize
+    while count > 0 {
+        let prev = q[(head+count-1) & mask].Value
+        if largest {
+            if prev > value { break }
+        } else if prev < value { break }
+        count = count-1
+    }
+    let slot = (head+count) & mask
+    q[slot].Frame = frame
+    q[slot].Value = value
+    c.Count = (count+1) as u32
+}
+
+func expire_points(c: &mut LimitCursor, q: []LimitPoint, oldest: i64) {
+    while c.Count > 0 {
+        let head = c.Head as usize
+        if q[head].Frame >= oldest { break }
+        c.Head = ((head+1) & (q.len-1)) as u32
+        c.Count = c.Count-1
+    }
+}
+
+func add_minimum(s: &mut LimitEnvelope, x: f64) {
+    let t = s.Sum+x
+    if math.abs(s.Sum) >= math.abs(x) {
+        s.Correction = s.Correction + ((s.Sum-t)+x)
+    } else {
+        s.Correction = s.Correction + ((x-t)+s.Sum)
+    }
+    s.Sum = t
+}
+
+// Read the mean before replacing its oldest sample. The two extrema
+// bound the compensated sum even when a tiny requirement replaces unity.
+func limit_target(s: &mut LimitEnvelope, minima: []mut LimitPoint, upper: []mut LimitPoint,
+                  lower: []mut LimitPoint, avg: []mut f64, need: f64, center: i64, out: i64) -> f64 {
+    guard avg.len != 0 else { return 0.0 }
+    push_point(&mut s.Minimum, minima, center, need, false)
+    expire_points(&mut s.Minimum, minima, out-32)
+    let m = minima[s.Minimum.Head as usize].Value
+    let oldest = s.Sequence-(avg.len as i64)
+    expire_points(&mut s.Upper, upper, oldest)
+    expire_points(&mut s.Lower, lower, oldest)
+    var target = (s.Sum+s.Correction)/(avg.len as f64)
+    if s.Upper.Count > 0 {
+        let hi = upper[s.Upper.Head as usize].Value
+        if target > hi { target = hi }
+    }
+    if s.Lower.Count > 0 {
+        let lo = lower[s.Lower.Head as usize].Value
+        if target < lo { target = lo }
+    }
+    if target > 1.0 { target = 1.0 }
+    if target < 0.0 { target = 0.0 }
+    add_minimum(s, m)
+    add_minimum(s, -avg[s.Position as usize])
+    avg[s.Position as usize] = m
+    push_point(&mut s.Upper, upper, s.Sequence, m, true)
+    push_point(&mut s.Lower, lower, s.Sequence, m, false)
+    s.Sequence = s.Sequence+1
+    s.Position = s.Position+1
+    if (s.Position as usize) == avg.len { s.Position = 0 }
+    s.Since = s.Since+1
+    if (s.Since as usize) == avg.len {
+        s.Since = 0
+        s.Sum = 0.0
+        s.Correction = 0.0
+        for j in 0..avg.len { add_minimum(s, avg[j]) }
+    }
+    return target
+}
+
+struct PeakPair {
+    Left: f64
+    Right: f64
+}
+
+// One exact center and seven interpolated phases per channel. Keep
+// independent accumulators so all phases reuse the same stereo loads.
+// Persistent stereo peak detector with seven interpolation phases.
+@repr(c)
+struct LimitDetector {
+    Ring: [2][128]f64
+    Taps: [64][7]f64
+}
+
+func detect_peak(s: &mut LimitState, bank: &mut LimitDetector,
+                 l: f64, r: f64) -> PeakPair {
+    let slot = (s.Frames as usize) & 63
+    if bank.Ring[0][slot] != 0.0 { s.Nonzero = s.Nonzero-1 }
+    if bank.Ring[1][slot] != 0.0 { s.Nonzero = s.Nonzero-1 }
+    if l != 0.0 { s.Nonzero = s.Nonzero+1 }
+    if r != 0.0 { s.Nonzero = s.Nonzero+1 }
+    bank.Ring[0][slot] = l
+    bank.Ring[1][slot] = r
+    bank.Ring[0][slot+64] = l
+    bank.Ring[1][slot+64] = r
+    var peak: PeakPair
+    peak.Left = 0.0
+    peak.Right = 0.0
+    if s.Nonzero == 0 { return peak }
+    let center = (slot+32) & 63
+    peak.Left = math.abs(bank.Ring[0][center])
+    peak.Right = math.abs(bank.Ring[1][center])
+    let start = (slot+1) & 63
+    var a0 = 0.0
+    var a1 = 0.0
+    var a2 = 0.0
+    var a3 = 0.0
+    var a4 = 0.0
+    var a5 = 0.0
+    var a6 = 0.0
+    var b0 = 0.0
+    var b1 = 0.0
+    var b2 = 0.0
+    var b3 = 0.0
+    var b4 = 0.0
+    var b5 = 0.0
+    var b6 = 0.0
+    for j in 0..64 {
+        let x = bank.Ring[0][start+j]
+        let y = bank.Ring[1][start+j]
+        a0 = a0 + bank.Taps[j][0]*x
+        a1 = a1 + bank.Taps[j][1]*x
+        a2 = a2 + bank.Taps[j][2]*x
+        a3 = a3 + bank.Taps[j][3]*x
+        a4 = a4 + bank.Taps[j][4]*x
+        a5 = a5 + bank.Taps[j][5]*x
+        a6 = a6 + bank.Taps[j][6]*x
+        b0 = b0 + bank.Taps[j][0]*y
+        b1 = b1 + bank.Taps[j][1]*y
+        b2 = b2 + bank.Taps[j][2]*y
+        b3 = b3 + bank.Taps[j][3]*y
+        b4 = b4 + bank.Taps[j][4]*y
+        b5 = b5 + bank.Taps[j][5]*y
+        b6 = b6 + bank.Taps[j][6]*y
+    }
+    if math.abs(a0) > peak.Left { peak.Left = math.abs(a0) }
+    if math.abs(a1) > peak.Left { peak.Left = math.abs(a1) }
+    if math.abs(a2) > peak.Left { peak.Left = math.abs(a2) }
+    if math.abs(a3) > peak.Left { peak.Left = math.abs(a3) }
+    if math.abs(a4) > peak.Left { peak.Left = math.abs(a4) }
+    if math.abs(a5) > peak.Left { peak.Left = math.abs(a5) }
+    if math.abs(a6) > peak.Left { peak.Left = math.abs(a6) }
+    if math.abs(b0) > peak.Right { peak.Right = math.abs(b0) }
+    if math.abs(b1) > peak.Right { peak.Right = math.abs(b1) }
+    if math.abs(b2) > peak.Right { peak.Right = math.abs(b2) }
+    if math.abs(b3) > peak.Right { peak.Right = math.abs(b3) }
+    if math.abs(b4) > peak.Right { peak.Right = math.abs(b4) }
+    if math.abs(b5) > peak.Right { peak.Right = math.abs(b5) }
+    if math.abs(b6) > peak.Right { peak.Right = math.abs(b6) }
+    return peak
+}
+
+func limit_move(c: &mut LimitControls, t: &LimitControls, speed: f64) {
+    c.Clip = smooth(c.Clip, t.Clip, speed)
+    c.Knee = smooth(c.Knee, t.Knee, speed)
+    c.Cap = smooth(c.Cap, t.Cap, speed)
+    c.Link = smooth(c.Link, t.Link, speed)
+    c.Warmth = smooth(c.Warmth, t.Warmth, speed)
+    c.FastRelease = smooth(c.FastRelease, t.FastRelease, speed)
+    c.SlowRelease = smooth(c.SlowRelease, t.SlowRelease, speed)
+    c.SlowAttack = smooth(c.SlowAttack, t.SlowAttack, speed)
+}
+
+func limit_flush(s: &mut LimitState) {
+    for j in 0..2 {
+        s.Saturation.Z1[j] = math.FlushSubnormalF64(s.Saturation.Z1[j])
+        s.Saturation.Z2[j] = math.FlushSubnormalF64(s.Saturation.Z2[j])
+        s.Input[j] = math.FlushSubnormalF64(s.Input[j])
+        s.Output[j] = math.FlushSubnormalF64(s.Output[j])
+        s.Previous[j] = math.FlushSubnormalF64(s.Previous[j])
+        s.Fast[j] = math.FlushSubnormalF64(s.Fast[j])
+        s.Slow[j] = math.FlushSubnormalF64(s.Slow[j])
+        s.Applied[j] = math.FlushSubnormalF64(s.Applied[j])
+    }
+    s.Control.Clip = math.FlushSubnormalF64(s.Control.Clip)
+    s.Control.Knee = math.FlushSubnormalF64(s.Control.Knee)
+    s.Control.Cap = math.FlushSubnormalF64(s.Control.Cap)
+    s.Control.Link = math.FlushSubnormalF64(s.Control.Link)
+    s.Control.Warmth = math.FlushSubnormalF64(s.Control.Warmth)
+    s.Control.FastRelease = math.FlushSubnormalF64(s.Control.FastRelease)
+    s.Control.SlowRelease = math.FlushSubnormalF64(s.Control.SlowRelease)
+    s.Control.SlowAttack = math.FlushSubnormalF64(s.Control.SlowAttack)
+}
+
+// Alternating near-Nyquist peaks reduce the contribution of the soft
+// clipper. The detector below still measures the resulting sample.
+func shave_peak(x: f64, prev: f64, knee: f64, cap: f64, amount: f64) -> f64 {
+    let ax = math.abs(x)
+    if ax <= knee { return x }
+    let d = ax+math.abs(prev)
+    var coherence = 1.0
+    if d > 0.0 { coherence = math.abs(x+prev)/d }
+    let strength = amount*(coherence*coherence)
+    let span = cap-knee
+    let clipped = math.CopySignF64(knee+span*math.TanhPadeF64((ax-knee)/span), x)
+    return x+strength*(clipped-x)
+}
+
+func limit_warmth(x: f64, p: &LimitParams, gain: f64) -> f64 {
+    let u = math.max(-p.Bound, math.min(p.Bound, x*p.Inverse))
+    let y = (math.TanhPadeF64(u*p.Drive+p.Bias)-p.Zero)*p.Norm
+    return (y-u)*p.Ceiling*gain
+}
+
+func limit_input(s: &mut LimitState, p: &LimitParams, l: f64, r: f64) -> PeakPair {
+    limit_move(&mut s.Control, &p.Target, p.Smooth)
+    var pair: PeakPair
+    pair.Left = l
+    pair.Right = r
+    if s.Control.Clip > 0.0 {
+        let knee = p.Ceiling*s.Control.Knee
+        let top = p.Ceiling*s.Control.Cap
+        pair.Left = shave_peak(l, s.Previous[0], knee, top, s.Control.Clip)
+        pair.Right = shave_peak(r, s.Previous[1], knee, top, s.Control.Clip)
+    }
+    s.Previous[0] = l
+    s.Previous[1] = r
+    if s.Control.Warmth > 0.0 || p.Target.Warmth > 0.0 || filter_active(&s.Saturation) ||
+       s.Input[0] != 0.0 || s.Input[1] != 0.0 || s.Output[0] != 0.0 || s.Output[1] != 0.0 {
+        let x = studio_filter(&mut s.Saturation, pair.Left, 0)
+        let y = studio_filter(&mut s.Saturation, pair.Right, 1)
+        var a = 0.0
+        var b = 0.0
+        if s.Control.Warmth > 0.0 {
+            a = limit_warmth(x, p, s.Control.Warmth)
+            b = limit_warmth(y, p, s.Control.Warmth)
+        }
+        s.Output[0] = a-s.Input[0]+p.DC*s.Output[0]
+        s.Output[1] = b-s.Input[1]+p.DC*s.Output[1]
+        s.Input[0] = a
+        s.Input[1] = b
+        pair.Left = pair.Left+s.Output[0]
+        pair.Right = pair.Right+s.Output[1]
+    }
+    return pair
+}
+
+@requires(ch < 2)
+func limit_release(s: &mut LimitState, ch: usize, target: f64) -> f64 {
+    let fast = s.Fast[ch]
+    let slow = s.Slow[ch]
+    if target < fast {
+        s.Fast[ch] = target
+    } else {
+        s.Fast[ch] = fast+(target-fast)*s.Control.FastRelease
+    }
+    var rate = s.Control.SlowRelease
+    if target < slow { rate = s.Control.SlowAttack }
+    s.Slow[ch] = slow+(target-slow)*rate
+    s.Applied[ch] = math.min(s.Fast[ch], s.Slow[ch])
+    return s.Applied[ch]
+}
+
+func limit_reduction(s: &mut LimitState) -> f64 {
+    let bits = math.f64_bits(s.Gain)
+    if !s.ReductionValid || bits != s.ReductionBits {
+        var g = s.Gain
+        if g == 0.0 { g = math.f64_from_bits(1) }
+        s.Reduction = -20.0*math.Log10F64(g)
+        s.ReductionBits = bits
+        s.ReductionValid = true
+    }
+    return s.Reduction
+}
+
+// Quantize the studio signal once. The detector and delay must see the
+// same samples. An empty meter skips all per-frame logarithms.
+@assert_fact(allocates == none)
+@export("pro_limiter")
+func StudioLimiter(s: &mut LimitState, p: &LimitParams, left: []mut f32, right: []mut f32,
+           ring: &mut [2][128]f64, taps: &[64][7]f64, audio_l: []mut f32, audio_r: []mut f32,
+           minima: []mut LimitPoint, upper: []mut LimitPoint, lower: []mut LimitPoint, avg: []mut f64,
+           other_min: []mut LimitPoint, other_hi: []mut LimitPoint, other_lo: []mut LimitPoint,
+           other_avg: []mut f64, meter: []mut f64) -> usize {
+    guard left.len == right.len && (meter.len == 0 || meter.len == left.len) else { return 0 }
+    var bank = LimitDetector.{ Ring: *ring, Taps: *taps }
+    let n = StudioLimiterBank(s, p, left, right, &mut bank, audio_l, audio_r, minima, upper, lower, avg,
+        other_min, other_hi, other_lo, other_avg, meter);
+    *ring = bank.Ring
+    return n
+}
+
+// Native callers can retain both arrays in one typed detector.
+@assert_fact(allocates == none)
+@export("pro_limiter_bank")
+func StudioLimiterBank(s: &mut LimitState, p: &LimitParams, left: []mut f32, right: []mut f32,
+           bank: &mut LimitDetector, audio_l: []mut f32, audio_r: []mut f32,
+           minima: []mut LimitPoint, upper: []mut LimitPoint, lower: []mut LimitPoint, avg: []mut f64,
+           other_min: []mut LimitPoint, other_hi: []mut LimitPoint, other_lo: []mut LimitPoint,
+           other_avg: []mut f64, meter: []mut f64) -> usize {
+    guard left.len == right.len && (meter.len == 0 || meter.len == left.len) else { return 0 }
+    guard valid_envelope(&s.Envelope, minima.len, upper.len, lower.len, avg.len) else { return 0 }
+    guard audio_l.len == avg.len+65 && audio_r.len == audio_l.len && (s.Write as usize) < audio_l.len else { return 0 }
+    if p.Studio {
+        guard avg.len == other_avg.len else { return 0 }
+        guard valid_envelope(&s.Other, other_min.len, other_hi.len, other_lo.len, other_avg.len) else { return 0 }
+    }
+    for i in 0..left.len {
+        var l = left[i]
+        var r = right[i]
+        if !math.IsFiniteF32(l) || !math.IsFiniteF32(r) { return i }
+        if p.Studio {
+            let input = limit_input(s, p, l as f64, r as f64)
+            if !fits(input.Left) || !fits(input.Right) { return i }
+            l = input.Left as f32
+            r = input.Right as f32
+            if p.Flush {
+                l = math.FlushSubnormalF32(l)
+                r = math.FlushSubnormalF32(r)
+            }
+        }
+        let peak = detect_peak(s, bank, l as f64, r as f64)
+        let center = s.Frames-32
+        let out = s.Frames-((audio_l.len-1) as i64)
+        var gain_l = 1.0
+        var gain_r = 1.0
+        if p.Studio {
+            var a = 1.0
+            var b = 1.0
+            if peak.Left > p.Ceiling { a = p.Ceiling/peak.Left }
+            if peak.Right > p.Ceiling { b = p.Ceiling/peak.Right }
+            let linked = math.min(a, b)
+            if s.Control.Link >= 1.0 {
+                a = linked
+                b = linked
+            } else if s.Control.Link > 0.0 {
+                a = a-s.Control.Link*(a-linked)
+                b = b-s.Control.Link*(b-linked)
+            }
+            let x = limit_target(&mut s.Envelope, minima, upper, lower, avg, a, center, out)
+            let y = limit_target(&mut s.Other, other_min, other_hi, other_lo, other_avg, b, center, out)
+            gain_l = limit_release(s, 0, x)
+            gain_r = limit_release(s, 1, y)
+            s.Gain = math.min(gain_l, gain_r)
+        } else {
+            let level = math.max(peak.Left, peak.Right)
+            var need = 1.0
+            if level > p.Ceiling { need = p.Ceiling/level }
+            let target = limit_target(&mut s.Envelope, minima, upper, lower, avg, need, center, out)
+            if target < s.Gain {
+                s.Gain = target
+            } else {
+                s.Gain = s.Gain+(target-s.Gain)*p.Release
+            }
+            gain_l = s.Gain
+            gain_r = s.Gain
+        }
+        let pos = s.Write as usize
+        audio_l[pos] = l
+        audio_r[pos] = r
+        var next = pos+1
+        if next == audio_l.len { next = 0 }
+        left[i] = ((audio_l[next] as f64)*gain_l) as f32
+        right[i] = ((audio_r[next] as f64)*gain_r) as f32
+        s.Write = next as u32
+        s.Frames = s.Frames+1
+        if p.Studio {
+            s.StudioFrames = s.StudioFrames+1
+            if p.Flush {
+                left[i] = math.FlushSubnormalF32(left[i])
+                right[i] = math.FlushSubnormalF32(right[i])
+                if (s.StudioFrames & p.SweepMask) == 0 { limit_flush(s) }
+            }
+        }
+        if meter.len != 0 { meter[i] = limit_reduction(s) }
+    }
+    return left.len
+}
+
+// A chain latches on the first nonfinite input or output. For an output
+// overflow the current frame has already advanced all active filters.
+@assert_fact(allocates == none)
+@export("pro_eq")
+func StereoEq(filters: []mut ProBiquad, left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len else { return 0 }
+    for i in 0..left.len {
+        var l = left[i] as f64
+        var r = right[i] as f64
+        if !math.IsFiniteF64(l) || !math.IsFiniteF64(r) { return i }
+        if l == 0.0 && r == 0.0 {
+            var silent = true
+            for j in 0..filters.len {
+                if filter_active(&filters[j]) { silent = false }
+            }
+            if silent {
+                left[i] = 0
+                right[i] = 0
+                continue
+            }
+        }
+        for j in 0..filters.len {
+            let f = &mut filters[j]
+            l = biquad(f, l, 0)
+            r = biquad(f, r, 1)
+        }
+        if !fits(l) || !fits(r) { return i }
+        left[i] = l as f32
+        right[i] = r as f32
+    }
+    return left.len
+}
