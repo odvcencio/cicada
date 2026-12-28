@@ -16,6 +16,34 @@ func wave(path: []u8, expected: []u8) -> bool uses /net:rw {
 }
 
 func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str) -> bool uses /net:rw {
+    let parts: [1][]u8 = [expected]
+    return wave_parts(path, parts[..], requested, content_range)
+}
+
+// A socket read may straddle two or more chunks. Compare each piece
+// directly to its mapped bytes, even when the chunks are out of file order.
+func matches(parts: [][]u8, offset: usize, data: []u8) -> bool {
+    var skip = offset
+    var used = 0usize
+    for i in 0..parts.len {
+        let part = parts[i]
+        if skip >= part.len {
+            skip -= part.len
+            continue
+        }
+        var n = part.len - skip
+        if n > data.len - used { n = data.len - used }
+        if !text.Equal(data[used..used + n], part[skip..skip + n]) { return false }
+        used += n
+        if used == data.len { return true }
+        skip = 0
+    }
+    return used == data.len
+}
+
+func wave_parts(path: []u8, parts: [][]u8, requested: []u8, content_range: str) -> bool uses /net:rw {
+    var length = 0usize
+    for i in 0..parts.len { length += parts[i].len }
     let host = address[..size]
     let socket = net.dial_timeout(host.as_str(), 2000)
     if socket.err != 0 { return false }
@@ -30,7 +58,7 @@ func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str)
         n = text.Put(req[..], n, b"\r\nRange: bytes=")
         n = text.Put(req[..], n, requested)
         status = 206
-        if expected.len == 0 { status = 416 }
+        if length == 0 { status = 416 }
     }
     n = text.Put(req[..], n, b"\r\nConnection: close\r\n\r\n")
     if n > req.len || !studio.Send(socket.val, req[..n]) { return false }
@@ -38,7 +66,7 @@ func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str)
     var pending = 0usize
     var compared = 0usize
     var header = true
-    while header || compared < expected.len {
+    while header || compared < length {
         if pending == chunk.len { return false }
         let got = net.read_timeout(socket.val, chunk[pending..], 120000)
         if got.err != 0 || got.val == 0 { return false }
@@ -47,7 +75,7 @@ func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str)
         if header {
             let head = web.Parse(chunk[..pending], true)
             if head.state == 0 { continue }
-            if head.state != 1 || head.status != status || head.chunked || head.length != expected.len ||
+            if head.state != 1 || head.status != status || head.chunked || head.length != length ||
                 web.Header(chunk[..pending], head.headers, b"Content-Range").as_str() != content_range ||
                 web.Header(chunk[..pending], head.headers, b"Content-Type").as_str() != "audio/wav" {
                 return false
@@ -56,7 +84,7 @@ func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str)
             header = false
         }
         let count = pending - start
-        if count > expected.len - compared || !text.Equal(chunk[start..pending], expected[compared..compared + count]) {
+        if count > length - compared || !matches(parts, compared, chunk[start..pending]) {
             return false
         }
         compared += count
@@ -95,5 +123,12 @@ func snapshot(file: str) -> !i32 uses /net:rw, /fs:ro {
     }
     if !send(b"/play.wav?r=1&start=1024&end=2048", b"", 206) || !text.Equal(body(), song[6188..12332]) { return 53 }
     if !wave(b"/export.wav?r=1", song) { return 54 }
+    // Playback moves the complete cica chunk in front of the data tag.
+    // Its length depends on the score's meter and tempo changes.
+    let data = layout.DataOffset - 8
+    let timing = layout.DataOffset + layout.Frames * 6
+    if song.len - timing < 8 || song[timing..timing + 4].as_str() != "cica" { return 59 }
+    let playback: [3][]u8 = [song[..data], song[timing..], song[data..timing]]
+    if !wave_parts(b"/play.wav?r=1", playback[..], b"", "") { return 60 }
     return 0
 }

@@ -418,10 +418,12 @@ RIFF fields. They compare a seek with continuous playback at 44100, 48000
 and 96000 Hz.
 
 Use `make test-kuda-native-scores` for a full float32 signal check with
-just the native Kuda compiler. To compare the complete 24-bit Studio
-preview and download with the CLI, use `make test-kuda-native-studio-scores`.
-The test reads each response in blocks, checks the monitor assets and
-compares a seek at frame 1024. For a quick run on one score, try
+just the native Kuda compiler. Use `make test-kuda-native-studio-scores`
+to compare Studio's full 24-bit preview, download and browser playback
+with the CLI. The test reads each response in blocks. It compares playback
+against the same WAV with its timing chunk before the samples. It also
+checks the monitor assets and byte ranges, including a seek at frame 1024.
+For a quick run on one score, try
 
 ```sh
 make test-kuda-native-studio-scores KUDA_SCORE_GLOB=examples/first-song/main.cicada
