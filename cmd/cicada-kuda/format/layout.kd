@@ -1,0 +1,345 @@
+pkg cicada.format
+
+import std.text
+
+// Read only anonymous punctuation between syntax spans. A grid cell
+// can contain several tokens, including octave marks and modifiers.
+const WORD: u32 = 0
+
+const OPEN: u32 = 1
+
+const CLOSE: u32 = 2
+
+const LEFT: u32 = 3
+
+const RIGHT: u32 = 4
+
+const COMMA: u32 = 5
+
+const COLON: u32 = 6
+
+const SEMI: u32 = 7
+
+const COMMENT: u32 = 8
+
+const STEP: u32 = 9
+
+const HIT: u32 = 10
+
+const COMPACT: u32 = 11
+
+const CALL: u32 = 12
+
+const OP: u32 = 13
+
+const DOT: u32 = 14
+
+const PREFIX: u32 = 15
+
+const LABEL: u32 = 16
+
+struct Token {
+    Start: usize,
+    End: usize,
+    Kind: u32,
+    Section: bool,
+    Line: bool,
+}
+
+struct Layout {
+    Index: usize,
+    Indent: usize,
+    ExpressionEnd: usize,
+    StingerEnd: usize,
+    PhraseEnd: usize,
+    Hits: usize,
+    Last: u32,
+    Heading: bool,
+}
+
+func own_line(name: str) -> bool {
+    return name == "mix_setting" || name == "param_decl" || name == "chain_decl" || name == "send_decl" || name == "kit_binding" || name == "voice_decl" || name == "let_stmt" || name == "out_stmt" || name == "scene_assignment" || name == "song_entry" || name == "pattern_attr" || name == "phrase_use" || name == "velocity_row" || name == "expression_row" || name == "drum_lane" || name == "automation_point" || name == "automation_recall" || name == "contour_point" || name == "place_decl" || name == "marker_decl" || name == "arrangement_tempo" || name.starts_with("performed_") || name.starts_with("instrument_") || name.starts_with("live_") || name.starts_with("midi_")
+}
+
+func punctuation(c: u8) -> u32 {
+    if c == 123 {
+        return OPEN
+    }
+    if c == 125 {
+        return CLOSE
+    }
+    if c == 40 {
+        return LEFT
+    }
+    if c == 41 {
+        return RIGHT
+    }
+    if c == 44 {
+        return COMMA
+    }
+    if c == 58 {
+        return COLON
+    }
+    if c == 59 {
+        return SEMI
+    }
+    if c == 61 || c == 124 {
+        return OP
+    }
+    return WORD
+}
+
+func token(src: []u8, start: usize, s: &mut Layout) -> Token {
+    var t = Token.{ Start: start, End: start + 1 }
+    var atom = false
+    var label = false
+    while s.Index < total && (spans[s.Index].Start as usize) <= start {
+        let a = spans[s.Index]
+        s.Index += 1
+        if (a.Start as usize) != start || a.End == a.Start {
+            continue
+        }
+        let name = symbol(a.Name)
+        if a.Depth == 1 && name != "comment" && name != "integer" {
+            t.Section = true
+        }
+        if s.Indent != 0 && own_line(name) {
+            t.Line = true
+        }
+        let end = a.End as usize
+        if name == "drum_lane" {
+            s.Hits = 0
+        }
+        if name == "drum_lane" || name == "expression_row" {
+            label = true
+        }
+        if name == "live_stinger" {
+            s.StingerEnd = end
+        }
+        if name == "phrase_use" {
+            s.PhraseEnd = end
+        }
+        if name == "expression" && end > s.ExpressionEnd {
+            s.ExpressionEnd = end
+        }
+        if atom || (t.Kind != WORD && t.Kind != CALL) {
+            continue
+        }
+        if name == "acid_step" {
+            t.Kind = STEP
+            t.End = end
+        } else if name == "drum_hit" {
+            t.Kind = HIT
+            t.End = end
+        } else if name == "song_entry" || name == "kit_target" || name == "qualified_name" {
+            t.Kind = COMPACT
+            t.End = end
+        } else if name == "call_expr" {
+            t.Kind = CALL
+        } else if name == "string" || name == "number" || name == "identifier" || name == "expression_number" || name == "fraction" || name == "drum_lane_label" || name == "expression_row_label" || name == "parameter_path" {
+            t.End = end
+            if label && name == "identifier" {
+                t.Kind = LABEL
+            }
+            atom = true
+        }
+    }
+    let c = src[start]
+    if c == 47 && start + 1 < src.len && src[start + 1] == 47 {
+        t.Kind = COMMENT
+        t.End = start + 2
+        while t.End < src.len && src[t.End] != 10 {
+            t.End += 1
+        }
+        if src[t.End - 1] == 13 {
+            t.End -= 1
+        }
+        return t
+    }
+    if atom || t.Kind == HIT || t.Kind == STEP || t.Kind == COMPACT {
+        return t
+    }
+    if start < s.StingerEnd && c == 46 {
+        t.Kind = DOT
+        return t
+    }
+    if start < s.PhraseEnd && c == 43 {
+        t.Kind = PREFIX
+        return t
+    }
+    if start + 1 < src.len && ((c == 45 && src[start + 1] == 62) || (c == 62 && src[start + 1] == 61)) {
+        t.Kind = OP
+        t.End += 1
+        return t
+    }
+    if start < s.ExpressionEnd && (c == 43 || c == 45 || c == 42 || c == 47) {
+        t.Kind = OP
+        return t
+    }
+    let kind = punctuation(c)
+    if kind != WORD {
+        t.Kind = kind
+        return t
+    }
+    // Keywords and unnamed tokens between named children.
+    var stop = src.len
+    if s.Index < total {
+        stop = spans[s.Index].Start as usize
+    }
+    while t.End < stop {
+        let next = src[t.End]
+        if space(next) || punctuation(next) != WORD {
+            break
+        }
+        if next == 47 && t.End + 1 < src.len && src[t.End + 1] == 47 {
+            break
+        }
+        t.End += 1
+    }
+    return t
+}
+
+// A step is one cell even when its notation uses a comma or a chord.
+// Retain spaces between chord pitches. Never strip text in an embedded
+// comment, which may contain any of the notation's delimiters.
+func cell(dst: []mut u8, at: usize, bytes: []u8) -> usize {
+    if bytes.as_str().contains("//") {
+        return text.Put(dst, at, bytes)
+    }
+    var pos = at
+    var chord = false
+    var pitch = false
+    var separate = false
+    for i in 0..bytes.len {
+        let c = bytes[i]
+        if space(c) {
+            if chord && pitch {
+                separate = true
+            }
+            continue
+        }
+        if separate && c != 93 && c != 44 && c != 39 {
+            pos = text.Byte(dst, pos, 32)
+        }
+        separate = false
+        if chord {
+            pitch = true
+        }
+        if c == 91 {
+            chord = true
+        }
+        if c == 93 {
+            chord = false
+        }
+        pos = text.Byte(dst, pos, c)
+    }
+    return pos
+}
+
+func gap(s: &Layout, t: &Token, breaks: usize) -> usize {
+    if t.Section {
+        if s.Last == COMMENT && s.Heading && breaks < 2 {
+            return 1
+        }
+        return 2
+    }
+    if t.Kind == COMMENT {
+        if breaks == 0 && s.Last != OPEN {
+            return 0
+        }
+        if s.Indent == 0 && (s.Last != COMMENT || breaks > 1) {
+            return 2
+        }
+        return 1
+    }
+    if t.Kind == CLOSE && s.Last == OPEN {
+        return 0
+    }
+    if s.Last == OPEN || s.Last == SEMI || s.Last == CLOSE || s.Last == COMMENT || t.Kind == CLOSE || t.Line {
+        return 1
+    }
+    if t.Kind == STEP && (s.Last != STEP || breaks != 0) {
+        return 1
+    }
+    return 0
+}
+
+func spaced(s: &Layout, t: &Token) -> bool {
+    if s.Last == OPEN || s.Last == LEFT || (t.Kind == LEFT && s.Last == CALL) {
+        return false
+    }
+    if t.Kind == DOT || s.Last == DOT || s.Last == PREFIX {
+        return false
+    }
+    // A separated legacy row label has a different syntax type from
+    // a joined label. Keep that space so the same nodes reparse.
+    if t.Kind == COLON && s.Last == LABEL {
+        return true
+    }
+    if t.Kind == HIT && s.Last == HIT {
+        return s.Hits % 4 == 0
+    }
+    return t.Kind != COMMA && t.Kind != COLON && t.Kind != RIGHT && t.Kind != SEMI
+}
+
+func write_score(src: []u8, dst: []mut u8) -> usize {
+    var s: Layout
+    var at = 0usize
+    var pos = 0usize
+    while at < src.len {
+        var breaks = 0usize
+        while at < src.len && space(src[at]) {
+            if src[at] == 10 {
+                breaks += 1
+            }
+            at += 1
+        }
+        if at == src.len {
+            break
+        }
+        let t = token(src, at, &mut s)
+        if t.End <= at || t.End > src.len {
+            return 0
+        }
+        if t.Kind == CLOSE {
+            if s.Indent == 0 {
+                return 0
+            }
+            s.Indent -= 1
+        }
+        let lines = gap(&s, &t, breaks)
+        s.Heading = t.Kind == COMMENT && (pos == 0 || lines != 0)
+        if pos != 0 {
+            if lines != 0 {
+                for i in 0..lines {
+                    pos = text.Byte(dst, pos, 10)
+                }
+                for i in 0..s.Indent {
+                    pos = text.Put(dst, pos, b"  ")
+                }
+            } else if spaced(&s, &t) {
+                pos = text.Byte(dst, pos, 32)
+            }
+        }
+        if t.Kind == STEP || t.Kind == HIT || t.Kind == COMPACT {
+            pos = cell(dst, pos, src[at..t.End])
+        } else {
+            pos = text.Put(dst, pos, src[at..t.End])
+        }
+        if pos > dst.len {
+            return pos
+        }
+        if t.Kind == HIT {
+            s.Hits += 1
+        }
+        if t.Kind == OPEN {
+            s.Indent += 1
+        }
+        s.Last = t.Kind
+        at = t.End
+    }
+    if s.Indent != 0 {
+        return 0
+    }
+    return text.Byte(dst, pos, 10)
+}

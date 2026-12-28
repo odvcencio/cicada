@@ -115,6 +115,9 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"save") {
                     action.Op = 4
                 }
+                if text.Equal(digits[..n], b"format") {
+                    action.Op = 5
+                }
                 if action.Op == 0 {
                     return 400
                 }
@@ -130,7 +133,7 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
         }
         pos = end + 1
     }
-    if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1) {
+    if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1 || action.Op == 5) {
         return 400
     }
     return 200

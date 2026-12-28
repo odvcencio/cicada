@@ -74,6 +74,7 @@ func EditorPage(fd: i32, name: str, draft: []u8, status: usize, reason: str, wri
         )
     } else {
         http.Write(&mut w, b"<button name='action' value='apply'>Apply changes</button>")
+        http.Write(&mut w, b"<button name='action' value='format'>Format &amp; apply</button>")
         if writable {
             http.Write(
                 &mut w,

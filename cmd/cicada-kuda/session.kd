@@ -5,6 +5,7 @@ pkg cicada
 import (
     cicada.editor
     cicada.engine
+    cicada.format
     cicada.studio
     kudac
     request
@@ -48,14 +49,40 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
     return studio.Describe(src, blob, root, size, reason)
 }
 
-func prepare_edit(action: &studio.Action, draft: []u8) -> bool {
-    if action.Op == 1 {
-        return editor.Replace(action.Revision, draft)
-    }
+func prepare_edit(action: &studio.Action, draft: []u8, session: &mut Session) -> str {
     if action.Op == 2 {
-        return editor.Undo(action.Revision)
+        if editor.Undo(action.Revision) {
+            return ""
+        }
+        return editor.Error()
     }
-    return editor.Redo(action.Revision)
+    if action.Op == 3 {
+        if editor.Redo(action.Revision) {
+            return ""
+        }
+        return editor.Error()
+    }
+    if !editor.Replace(action.Revision, draft) {
+        return editor.Error()
+    }
+    if action.Op == 5 {
+        // The request is decoded. Reuse its storage without touching the
+        // submitted draft, which the editor needs on rejection.
+        let n = format.Score(editor.Candidate(), session.File.Blob, source[..editor.MaxBytes])
+        editor.Cancel()
+        // The formatter uses the parser arena. Even a no-op or refusal
+        // must leave the active declaration index pointing at its own tree.
+        if session.File.Root != 0 {
+            session.File.Root = kudac.GtsParse(session.File.Blob, editor.Source())
+        }
+        if n == 0 {
+            return format.Error()
+        }
+        if !editor.Replace(action.Revision, source[..n]) {
+            return editor.Error()
+        }
+    }
+    return ""
 }
 
 struct Session {
@@ -66,12 +93,12 @@ struct Session {
 
 func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
     var status = 200usize
-    var reason = ""
+    let has_draft = action.Op == 1 || action.Op == 5
+    var reason = prepare_edit(action, draft, session)
     var saved: [512]u8
-    if !prepare_edit(action, draft) {
-        reason = editor.Error()
+    if reason != "" {
         status = 422
-        if action.Revision != editor.Revision() || action.Op != 1 {
+        if action.Revision != editor.Revision() || !has_draft {
             status = 409
         }
         if reason == "score exceeds 1 MiB" {
@@ -82,7 +109,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
             let candidate = activate(editor.Candidate(), session.Path, true)
             // Undo may restore an initially broken score after a repair.
             // Only a newly submitted draft has to pass playback checks.
-            if candidate.Size == 0 && action.Op == 1 {
+            if candidate.Size == 0 && has_draft {
                 // Compilation replaces shared state, including diagnostics.
                 // Preserve the rejection before restoring the playing score.
                 let n = text.Put(saved[..], 0, candidate.Reason.bytes())
@@ -108,7 +135,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
     if status == 200 {
         return studio.Redirect(fd)
     }
-    if action.Op != 1 {
+    if !has_draft {
         return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason, session.Writable)
     }
     return studio.EditorPage(fd, basename(session.Path), draft, status, reason, session.Writable)

@@ -195,5 +195,24 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !send(b"/play.wav?r=3", b"", 206) || !text.Equal(body(), saved[..]) {
         return 17
     }
+    if !state(b"revision=3&action=format&source=track+x+%7B", 422, b"3", b"false", b"true") {
+        return 25
+    }
+    if !preview(b"/preview.wav?r=3", true) || !text.Equal(body(), saved[..]) {
+        return 26
+    }
+    let compact = b"revision=3&action=format&source=track+t+drums+%7B%7D+scene+a+%7B+t+%3D+off+%7D+song+%7B+a+%7D"
+    if !state(compact, 200, b"4", b"true", b"false") || !preview(b"/preview.wav?r=4", false) {
+        return 27
+    }
+    if !send(b"/score.cicada", b"", 200) || !body().as_str().contains("\nscene a") {
+        return 28
+    }
+    if !state(b"revision=4&action=undo", 200, b"5", b"false", b"true") {
+        return 29
+    }
+    if !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 30
+    }
     return 0
 }

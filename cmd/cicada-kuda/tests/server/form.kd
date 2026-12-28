@@ -116,6 +116,10 @@ func valid_forms() -> i32 {
     if api.Status != 200 || !api.JSON || api.Op != 1 || api.Revision != 0xffffffffffffffffu64 || api.Size != 2 || !text.Equal(dst[..2], b"ok") {
         return 53
     }
+    let fmt = form_post(b"/edit", form, b"action=format&revision=2&source=ok", dst[..])
+    if fmt.Status != 200 || fmt.Op != 5 || fmt.Size != 2 || !bad_form(b"action=format&revision=1") {
+        return 56
+    }
     let undo = form_post(b"/edit", form, b"action=undo&revision=2", dst[..0])
     if undo.Status != 200 || undo.JSON || undo.Op != 2 || undo.Revision != 2 || undo.Size != 0 {
         return 54

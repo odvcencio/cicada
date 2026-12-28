@@ -25,6 +25,7 @@ func usage() -> i32 uses /io/stdout:wo, /io/stderr:wo {
 
 func show_help() -> i32 uses /io/stdout:wo {
     println("usage: cicada-kuda new <directory> [--json]")
+    println("       cicada-kuda fmt [score.cicada|project] [--check|-w] [--json]")
     println("       cicada-kuda parse [score.cicada|project] [--json]")
     println("       cicada-kuda check [score.cicada|project] [--rate N] [--json]")
     println(
@@ -103,6 +104,9 @@ func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw
             return usage()
         }
         return show_help()
+    }
+    if command == "fmt" {
+        return fmt_command()
     }
     if command == "new" {
         return new_command()

@@ -1,0 +1,200 @@
+// Parse and format every requested member before replacing any file.
+// The renderer's large source and result buffers are idle in this command.
+pkg cicada
+
+import (
+    cicada.format
+    fileedit
+    kudac
+    std.text
+)
+
+struct FormatEdit {
+    Name: usize,
+    Start: usize,
+    End: usize,
+    First: usize,
+    Last: usize,
+    Changed: bool,
+}
+
+var format_names: [128][4096]u8
+
+var edits: [128]FormatEdit
+
+func edit_path(i: usize) -> str {
+    return format_names[i][..edits[i].Name].as_str()
+}
+
+func format_members(spec: str, all: bool) -> !usize uses /fs:ro {
+    if all && !spec.ends_with(".cicada") {
+        var path: [4096]u8
+        let prefix = directory_prefix(spec, path[..])
+        let n = text.Put(path[..], prefix, b"cicada.mod")
+        if n >= path.len {
+            return 0
+        }
+        let name = path[..n].as_str()
+        if fs.exists(name) {
+            let raw = fs.mmap_ro(name)?
+            defer fs.munmap(raw)
+            var m: manifest
+            if !parse_manifest(raw, &mut m) {
+                return 0
+            }
+            var count = 0usize
+            for i in 0..m.Count {
+                let member = raw[m.Starts[i]..m.Ends[i]].as_str()
+                let len = file_name(path[..prefix].as_str(), member, format_names[count][..])
+                if len == 0 || len >= path.len {
+                    return 0
+                }
+                edits[count].Name = len
+                // An entry may also appear in the list of sources.
+                var duplicate = false
+                for j in 0..count {
+                    if edit_path(j) == edit_path(count) {
+                        duplicate = true
+                    }
+                }
+                if !duplicate {
+                    count += 1
+                }
+            }
+            if count > 0 {
+                return count
+            }
+        }
+    }
+    let size = entry_path(spec, format_names[0][..])?
+    if size == 0 || size >= format_names[0].len {
+        return 0
+    }
+    edits[0].Name = size
+    return 1
+}
+
+func prepare_format(i: usize, start: usize, first: usize) -> !str uses /fs:ro {
+    let raw = fs.mmap_ro(edit_path(i))?
+    defer fs.munmap(raw)
+    if raw.len > assembled.len - start {
+        return "score input exceeds 1 MiB"
+    }
+    let end = text.Put(source[..], start, raw)
+    let original = source[start..end]
+    let blob = kudac.GrammarTables()
+    let n = format.Score(original, blob, result[first..assembled.len])
+    if n == 0 {
+        return format.Error()
+    }
+    let formatted = result[first..first + n]
+    let again = format.Score(formatted, blob, assembled[..])
+    if again != n || !text.Equal(formatted, assembled[..again]) {
+        return "formatting did not converge"
+    }
+    edits[i].Start = start
+    edits[i].End = end
+    edits[i].First = first
+    edits[i].Last = first + n
+    edits[i].Changed = !text.Equal(original, formatted)
+    return ""
+}
+
+func format_error(i: usize, reason: str, json: bool) -> i32 uses /io/stdout:wo, /io/stderr:wo {
+    if !json {
+        eprintln("{}", edit_path(i))
+    }
+    return failure("format", reason, 1)
+}
+
+func fmt_command() -> i32 uses /fs:rw, /clock:ro, /io/stdout:wo, /io/stderr:wo {
+    var check = false
+    var write = false
+    var json = false
+    var spec = ""
+    for i in 2..os.argc() {
+        let arg = os.argv(i)
+        if arg == "--check" && !write && !check {
+            check = true
+        } else if arg == "-w" && !write && !check {
+            write = true
+        } else if arg == "--json" && !json {
+            json = true
+        } else if spec == "" && arg.len > 0 && !arg.starts_with("-") {
+            spec = arg
+        } else {
+            return usage()
+        }
+    }
+    if spec == "" {
+        spec = "."
+    }
+    let batch = check || write || json
+    let count = format_members(spec, batch) ?? 0usize
+    if count == 0 {
+        return failure("project", "invalid score path or project manifest", 1)
+    }
+    var changed = 0usize
+    var written = 0usize
+    var start = 0usize
+    var first = 0usize
+    for i in 0..count {
+        let reason = prepare_format(i, start, first) ?? "could not read score"
+        if reason != "" {
+            return format_error(i, reason, json)
+        }
+        start = edits[i].End
+        first = edits[i].Last
+        if edits[i].Changed {
+            changed += 1
+        }
+    }
+    if !batch {
+        print(result[..first])
+        return 0
+    }
+    if write && changed > 0 {
+        for i in 0..count {
+            let edit = edits[i]
+            if !fileedit.Matches(edit_path(i), source[edit.Start..edit.End]) {
+                return format_error(
+                    i,
+                    "cannot verify the source on disk. Check for edits or unavailable positional reads",
+                    json,
+                )
+            }
+        }
+    }
+    for i in 0..count {
+        let edit = edits[i]
+        if !edit.Changed {
+            continue
+        }
+        let path = edit_path(i)
+        if write {
+            let status = fileedit.Replace(path, source[edit.Start..edit.End], result[edit.First..edit.Last])
+            if status == fileedit.Conflict {
+                return format_error(i, "source changed during formatting", json)
+            }
+            if status == fileedit.SyncFailed {
+                return format_error(i, "score written but the directory could not be synced", json)
+            }
+            if status != fileedit.Saved {
+                return format_error(i, "could not replace score file", json)
+            }
+            written += 1
+        }
+        if !json {
+            println("{}", path)
+        }
+    }
+    if json {
+        print("{\"schema\":\"{}\",\"version\":1,", schema())
+        print("\"files\":{},\"changed\":{},\"written\":{}", count, changed, written)
+        println("}")
+    }
+    if check && changed > 0 {
+        return 1
+    }
+    return 0
+}

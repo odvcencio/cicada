@@ -1,0 +1,184 @@
+// Format syntax alone. A score need not link or play to be editable.
+// Like the parser, this package owns one reusable workspace per process.
+pkg cicada.format
+
+import (
+    kudac
+    std.text
+)
+
+// Match the parser's maximum number of nodes and symbol names. Spans
+// retain a name index instead of borrowing the caller's grammar blob.
+struct Span {
+    Name: usize,
+    Start: u32,
+    End: u32,
+    Depth: u32,
+}
+
+var spans: [131072]Span
+
+var total: usize
+
+var problem: [128]u8
+
+var problem_size: usize
+
+func Error() -> str {
+    return problem[..problem_size].as_str()
+}
+
+func refuse(reason: str) -> usize {
+    problem_size = text.Put(problem[..], 0, reason.bytes())
+    return 0
+}
+
+var names: [512][64]u8
+
+var lengths: [512]usize
+
+func symbol(id: usize) -> str {
+    return names[id][..lengths[id]].as_str()
+}
+
+func intern(name: str) -> usize {
+    if name.len == 0 || name.len > names[0].len {
+        return names.len
+    }
+    var id = (name.len * 31 + (name[0] as usize)) % names.len
+    for i in 0..names.len {
+        if lengths[id] == 0 {
+            lengths[id] = text.Put(names[id][..], 0, name.bytes())
+            return id
+        }
+        if symbol(id) == name {
+            return id
+        }
+        id = (id + 1) % names.len
+    }
+    return names.len
+}
+
+func space(c: u8) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+func same_text(a: []u8, b: []u8) -> bool {
+    var i = 0usize
+    var j = 0usize
+    while i < a.len || j < b.len {
+        while i < a.len && space(a[i]) {
+            i += 1
+        }
+        while j < b.len && space(b[j]) {
+            j += 1
+        }
+        if i == a.len || j == b.len {
+            break
+        }
+        if a[i] != b[j] {
+            return false
+        }
+        i += 1
+        j += 1
+    }
+    return i == a.len && j == b.len
+}
+
+func walk_tree(blob: []u8, root: u32, src: []u8, original: []u8, check: bool) -> bool {
+    var walk = kudac.GtsBegin(root)
+    var index = 0usize
+    var depth = 0u32
+    while kudac.GtsNext(blob, &mut walk) {
+        if walk.Closing {
+            if depth == 0 {
+                return false
+            }
+            depth -= 1
+            continue
+        }
+        if walk.Start > walk.End || walk.End > src.len || index == spans.len {
+            return false
+        }
+        if check {
+            if index >= total {
+                return false
+            }
+            let before = spans[index]
+            if symbol(before.Name) != walk.Name || before.Depth != depth {
+                return false
+            }
+            // A new token split can change meaning even with the same
+            // sequence of node names. Check every named leaf as well.
+            if index + 1 == total || spans[index + 1].Depth <= depth {
+                let old = original[before.Start as usize..before.End as usize]
+                let now = src[walk.Start..walk.End]
+                if walk.Name == "string" {
+                    if !text.Equal(old, now) {
+                        return false
+                    }
+                } else if !same_text(old, now) {
+                    return false
+                }
+            }
+        } else {
+            if index == 0 && walk.Name != "source_file" {
+                return false
+            }
+            if index != 0 && walk.Start < spans[index - 1].Start as usize {
+                return false
+            }
+            let id = intern(walk.Name)
+            if id == names.len {
+                return false
+            }
+            spans[index] = Span.{ Name: id, Start: walk.Start as u32, End: walk.End as u32, Depth: depth }
+        }
+        index += 1
+        depth += 1
+    }
+    if walk.Failed || depth != 0 || index == 0 {
+        return false
+    }
+    if check {
+        return index == total
+    }
+    total = index
+    return true
+}
+
+// Pass disjoint input and output buffers. A positive result is the
+// complete length, including a final LF. On failure discard the output
+// and consult Error. The parser's previous tree is invalidated.
+func Score(src: []u8, blob: []u8, mut dst: []mut u8) -> usize {
+    problem_size = 0
+    for i in 0..lengths.len {
+        lengths[i] = 0
+    }
+    if src.len > 4294967295usize {
+        return refuse("score exceeds the parser byte range")
+    }
+    let root = kudac.GtsParse(blob, src)
+    if root == 0 {
+        return refuse("invalid score syntax or parser limit reached")
+    }
+    if !walk_tree(blob, root, src, src, false) {
+        return refuse("invalid score syntax tree")
+    }
+    let n = write_score(src, dst)
+    if n == 0 {
+        return refuse("score layout failed")
+    }
+    if n > dst.len {
+        return refuse("formatted score exceeds output capacity")
+    }
+    let formatted = dst[..n]
+    if !same_text(src, formatted) {
+        return refuse("formatter changed score content")
+    }
+    let result = kudac.GtsParse(blob, formatted)
+    if result == 0 || !walk_tree(blob, result, formatted, src, true) {
+        return refuse("formatter changed score syntax")
+    }
+    return n
+}

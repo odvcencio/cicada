@@ -295,7 +295,11 @@ test-kuda-scores test-kuda-studio-scores: build-kuda-score-tests
 		if [ "$(compare_studio)" = yes ]; then \
 			./build/cicada-clang render "$$score" -o "$$tmp/clang.wav" >/dev/null; \
 			start_studio ./build/cicada-ftlc "$$score"; \
-			curl --noproxy '*' -fsS "http://127.0.0.1:$(STUDIO_TEST_PORT)/preview.wav?r=1" | cmp "$$tmp/clang.wav" -; \
+			base="http://127.0.0.1:$(STUDIO_TEST_PORT)"; \
+			curl --noproxy '*' -fsS "$$base/preview.wav?r=1" | cmp "$$tmp/clang.wav" -; \
+			curl --noproxy '*' -fsS "$$base/score.cicada?r=1" | \
+				curl --noproxy '*' -fsS -H "Origin: $$base" -d 'action=format&revision=1' --data-urlencode 'source@-' "$$base/api/v1/score" >/dev/null; \
+			curl --noproxy '*' -fsS "$$base/export.wav" | cmp "$$tmp/clang.wav" -; \
 			stop_studio; \
 		else \
 			for cc in ftlc clang; do \
@@ -357,7 +361,26 @@ test-kuda-project: build-kuda
 	"$$app" render -o "$$tmp/song.wav" --json | grep -F '"frames":912000'; \
 	"$$app" inspect "$$tmp/song.wav" --json | grep -F '"frames":912000'
 
-test-kuda: build-kuda test-kuda-project
+.PHONY: test-kuda-fmt
+test-kuda-fmt: build-kuda
+	@set -eu; tmp=$$(mktemp -d); app="$$PWD/build/cicada-kuda"; \
+	trap 'rm -f "$$tmp/cicada.mod" "$$tmp/main.cicada" "$$tmp/part.cicada" "$$tmp/before" "$$tmp/after"; rmdir "$$tmp"' EXIT; \
+	"$$app" fmt examples/first-song | cmp examples/first-song/main.cicada -; \
+	"$$app" fmt examples/multifile --json | grep -F '"files":3'; \
+	cd "$$tmp"; \
+	printf '%s\n' 'entry "main.cicada"' 'source "main.cicada"' 'source "part.cicada"' > cicada.mod; \
+	printf 'tempo    120\n' > main.cicada; cp main.cicada before; \
+	printf 'track unfinished {\n' > part.cicada; \
+	if "$$app" fmt -w 2>/dev/null; then exit 1; fi; cmp before main.cicada; \
+	printf 'track  t  drums {}\n' > part.cicada; \
+	code=0; "$$app" fmt --check || code=$$?; test "$$code" = 1; cmp before main.cicada; \
+	"$$app" fmt main.cicada > after; cmp before main.cicada; \
+	"$$app" fmt -w cicada.mod --json | grep -F '"files":2,"changed":2,"written":2'; \
+	cmp after main.cicada; printf 'tempo 120\n' | cmp main.cicada -; \
+	"$$app" fmt --check --json | grep -F '"files":2,"changed":0,"written":0'; \
+	code=0; "$$app" fmt --check -w 2>/dev/null || code=$$?; test "$$code" = 2
+
+test-kuda: build-kuda test-kuda-project test-kuda-fmt
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
 	"$(KUDA)" run cmd/cicada-kuda/tests/recording
@@ -367,6 +390,7 @@ test-kuda: build-kuda test-kuda-project
 	"$(KUDA)" run cmd/cicada-kuda/tests/clip
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
+	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/playback
 	"$(KUDA)" run cmd/cicada-kuda/tests/score
 	"$(KUDA)" run cmd/cicada-kuda/tests/schedule

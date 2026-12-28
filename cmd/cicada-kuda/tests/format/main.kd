@@ -1,0 +1,121 @@
+// Run from the Cicada checkout. The notation fixtures below are also
+// exercised by notation/format_test.go.
+pkg formattest
+
+import (
+    cicada.format
+    kudac
+    std.text
+)
+
+var output: [1048576]u8
+
+var again: [1048577]u8
+
+func fixed_point(src: []u8, tables: []u8, expected: []u8) -> bool uses /io/stderr:wo {
+    let n = format.Score(src, tables, output[..])
+    if n == 0 || format.Error() != "" {
+        eprintln("first format: {}", format.Error())
+        return false
+    }
+    if expected.len != 0 && !text.Equal(output[..n], expected) {
+        var i = 0usize
+        while i < n && i < expected.len && output[i] == expected[i] {
+            i += 1
+        }
+        eprintln("unexpected output at byte {} ({} bytes, expected {})", i, n, expected.len)
+        return false
+    }
+    again[n] = 219
+    let m = format.Score(output[..n], tables, again[..n])
+    if m != n || again[n] != 219 || !text.Equal(again[..m], output[..n]) {
+        eprintln("second format: {} bytes instead of {}, {}", m, n, format.Error())
+        return false
+    }
+    return true
+}
+
+func fixture(path: str, tables: []u8, canonical: bool) -> !bool uses /fs:ro, /io/stderr:wo {
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    if canonical {
+        return fixed_point(src, tables, src)
+    }
+    return fixed_point(src, tables, b"")
+}
+
+func main() -> !i32 uses /fs:ro, /io/stderr:wo {
+    let tables = kudac.GrammarTables()
+    if !fixture("examples/first-song/main.cicada", tables, true)? {
+        return 1
+    }
+    if !fixture("examples/std-synth/main.cicada", tables, false)? {
+        return 2
+    }
+    if !fixture("examples/songs/starlight-overture.cicada", tables, false)? {
+        return 3
+    }
+    if !fixture("examples/multifile/main.cicada", tables, false)? {
+        return 4
+    }
+    // Unknown instruments can still be edited before a project links.
+    let plain = b"  track  demo  unknown{ level=-4db  pan=0.5 } title \"A // { } =  B\" "
+    let canonical = b"track demo unknown {\n  level = -4db\n  pan = 0.5\n}\n\ntitle \"A // { } =  B\"\n"
+    if !fixed_point(plain, tables, canonical) {
+        return 5
+    }
+    again[canonical.len - 1] = 201
+    if format.Score(plain, tables, again[..canonical.len - 1]) != 0 || format.Error() == "" {
+        return 6
+    }
+    if again[canonical.len - 1] != 201 {
+        return 7
+    }
+    if format.Score(b"track unfinished {", tables, output[..]) != 0 || format.Error() == "" {
+        return 8
+    }
+    if format.Score(b"title \"unterminated", tables, output[..]) != 0 || format.Error() == "" {
+        return 9
+    }
+    let drum = b"pattern beat drums { bd: x.x*2.x?50.X. }"
+    let grouped = b"pattern beat drums {\n  bd: x.x*2. x?50.X.\n}\n"
+    if !fixed_point(drum, tables, grouped) {
+        return 10
+    }
+    let pickup = b"pattern beat drums { bd: x.. // pickup\n x.x.x }"
+    let preserved = b"pattern beat drums {\n  bd: x.. // pickup\n  x .x.x\n}\n"
+    if !fixed_point(pickup, tables, preserved) {
+        return 11
+    }
+    let notes = b"cicada 1\r\n// Keep this comment\r\ntrack bass acid {}\r\npattern a acid steps=2 { 1^~*2%50 . }\r\nscene main { bass=a }\r\nsong { main }\r\n"
+    let score = b"cicada 1\n\n// Keep this comment\ntrack bass acid {}\n\npattern a acid steps = 2 {\n  1^~*2%50 .\n}\n\nscene main {\n  bass = a\n}\n\nsong {\n  main\n}\n"
+    if !fixed_point(notes, tables, score) {
+        return 12
+    }
+    let graph = b"instrument i{voice mono{let s=env(gate,9ms);out=saw(pitch - c)*(s*2);}}"
+    let nested = b"instrument i {\n  voice mono {\n    let s = env(gate, 9ms);\n    out = saw(pitch - c) * (s * 2);\n  }\n}\n"
+    if !fixed_point(graph, tables, nested) {
+        return 13
+    }
+    let kit = b"kit acoustic{bd=model.kick ch=builtin.ch cp=shells.c#2}"
+    let bindings = b"kit acoustic {\n  bd = model.kick\n  ch = builtin.ch\n  cp = shells.c#2\n}\n"
+    if !fixed_point(kit, tables, bindings) {
+        return 14
+    }
+    let legacy = b"pattern beat drums { bd  : x.x*2.x?50.X. }"
+    if !fixed_point(legacy, tables, b"pattern beat drums {\n  bd : x.x*2. x?50.X.\n}\n") {
+        return 15
+    }
+    let live = b"live { stinger pickup = cue.hit quantize beat crossfade 10ms }"
+    if !fixed_point(live, tables, b"live {\n  stinger pickup = cue.hit quantize beat crossfade 10ms\n}\n") {
+        return 16
+    }
+    if !fixture("examples/glassbass.cicada", tables, false)? {
+        return 17
+    }
+    let phrase = b"pattern lead { use hook +12 }"
+    if !fixed_point(phrase, tables, b"pattern lead {\n  use hook +12\n}\n") {
+        return 18
+    }
+    return 0
+}

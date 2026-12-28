@@ -18,6 +18,7 @@ make build-kuda
 app="$PWD/build/cicada-kuda"
 "$app" new night-circuit
 cd night-circuit
+"$app" fmt --check
 "$app" check
 "$app" render -o mix.wav
 "$app" studio
@@ -39,10 +40,32 @@ Studio listens on loopback. Select an index entry to find its declaration.
 Press Play to start rendering. Use `--port` to choose a port from 1024 to
 65535. Ctrl+C ends the session.
 
+### Format a score
+
+```sh
+"$app" fmt main.cicada       # print the formatted score
+"$app" fmt --check           # list changed project files and exit 1 if any
+"$app" fmt -w                # replace changed files
+```
+
+With no switches, `fmt` prints just the entry. For a project, `--check`,
+`-w` and `--json` process the entry and each distinct declared source.
+An explicit score path always selects one file. Add `--json` for a
+`cicada.kuda_fmt.v1` summary with file, change and write counts.
+Only `-w` writes. The formatter works on syntax, so a score can be
+formatted before its instruments or sample packs are installed.
+
+The formatter checks the original and formatted syntax trees and runs a
+second pass before writing any files. The input and output each have a
+1 MiB limit across all selected files. Each replacement has the same
+single-writer and file-mode constraints as Studio. A later disk error can
+leave earlier replacements in place.
+
 ### Edit a score
 
 1. Choose **Edit score**. In the starter score, change `tempo 120` to `tempo 100`.
-2. Choose **Apply changes**. Studio checks the draft and renders the first audio
+2. Choose **Apply changes** or **Format & apply**. Formatting and the edit
+   share one undo step. Studio checks the draft and renders the first audio
    block before accepting it. The new preview lasts 22.2 seconds including the
    tail. If compilation fails, the editor keeps your draft for repair and
    the previous revision stays active.
@@ -85,7 +108,7 @@ curl -fsS -H "Origin: $base" -d 'action=undo&revision=2' "$base/api/v1/score"
 ```
 
 Send a fixed-length URL-encoded POST with the exact loopback Origin.
-`apply` takes the full UTF-8 source. Omit `source` for `undo`, `redo` or `save`.
+`apply` and `format` take the full UTF-8 source. Omit `source` for `undo`, `redo` or `save`.
 `save` keeps the current revision and history. It returns 403 without
 `--write` and 409 if the file on disk changed. A sync error after replacement
 returns 500 with `unsaved` set to false. Check the message before retrying.
@@ -166,9 +189,12 @@ Studio serves audio on demand up to the RIFF file size limit. It caches
 four encoded blocks and processes one request at a time. A distant seek can
 take time because the renderer needs earlier instrument and effect state.
 Uncached backward seeks replay from the start. Large CLI exports stream
-in 65536-frame blocks. On Windows
-Kuda 0.12.0 lacks the socket and positional write support for Studio and
-large streaming exports. Use the CLI there for in-memory renders.
+in 65536-frame blocks.
+
+On Windows with Kuda 0.12.0, use `fmt` for stdout or `--check`, and use
+`render` for in-memory exports. Project creation, `fmt -w`, Studio and
+streaming exports need filesystem or socket operations unavailable in that
+runtime. You can redirect `fmt` to a **different** file.
 
 ## Check playback
 
@@ -177,8 +203,8 @@ to exercise a fresh listener, including rejected edits and sample-exact undo.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each
-24-bit Studio preview from FTLC with the Clang CLI render using `curl` and
-`cmp`. Both compilers must also reject the expected negative fixtures.
+24-bit Studio preview and its export after **Format & apply** with the
+Clang CLI render using `curl` and `cmp`. Both compilers must also reject the expected negative fixtures.
 Use `make test-kuda-scores` for the float32 CLI and signal checks.
 Limit either sweep with `KUDA_SCORE_GLOB='examples/first-song/*.cicada'`.
 
