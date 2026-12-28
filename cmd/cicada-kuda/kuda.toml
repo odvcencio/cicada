@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2026"
 
 [dependencies]
+pluckeddsp = { path = "../../build/kuda-dsp/pluckeddsp" }
+analogdsp = { path = "../../build/kuda-dsp/analogdsp" }
 modeldsp = { path = "../../build/kuda-dsp/modeldsp" }
 gzip = { path = "../../../kuda/lib/gzip" }
 studiofxdsp = { path = "../../build/kuda-dsp/studiofxdsp" }

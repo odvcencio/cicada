@@ -1,0 +1,857 @@
+// Fractional-delay plucked strings. Each voice retains its waveguide across
+// events and blocks. Profile setup supplies body, EQ and high-pass coefficients.
+pkg pluckeddsp
+
+import std.math
+
+@repr(c)
+struct PluckedBiquad {
+    B0: f64,
+    B1: f64,
+    B2: f64,
+    A1: f64,
+    A2: f64,
+    Z1: f64,
+    Z2: f64,
+}
+
+@repr(c)
+struct PluckedMode {
+    B1: f64,
+    B2: f64,
+    Scale: f64,
+    Y1: f64,
+    Y2: f64,
+}
+
+@repr(c)
+struct PluckedParams {
+    Rate: f64,
+    Tone: f64,
+    Body: f64,
+    Pluck: f64,
+    Damping: f64,
+    FretNoise: f64,
+    Width: f64,
+    GlideMs: f64,
+    CtrlAlpha: f64,
+    BendAlpha: f64,
+    TailDecay: f64,
+    DcPole: f64,
+    OutNorm: f64,
+    SlideHPAlpha: f64,
+    SlideLPAlpha: f64,
+    BassSideAlp: f64,
+    ContactMs: f64,
+    PickNoise: f64,
+    ExcBaseHz: f64,
+    Stiffness: f64,
+    T60Base: f64,
+    LoopLPHz: f64,
+    PluckMinBeta: f64,
+    PluckMaxBeta: f64,
+    CombDepth: f64,
+    Pickup2Beta: f64,
+    Pickup2Mix: f64,
+    BodyMix: f64,
+    DryMix: f64,
+    CabLPHz: f64,
+    CabLPQ: f64,
+    FretClickAmt: f64,
+    FretClickHz: f64,
+    ThumpAmt: f64,
+    ThumpHz: f64,
+    ReleaseMs: f64,
+    StereoScale: f64,
+    IntrinsicGlide: f64,
+    OutputTrim: f64,
+    Seed: u32,
+    Bass: bool,
+    Flush: bool,
+}
+
+@repr(c)
+struct PluckedVoice {
+    TrigSeq: u64,
+    Age: u64,
+    RelAge: u64,
+    CurMidi: f64,
+    TargetMidi: f64,
+    GlideAlpha: f64,
+    Freq: f64,
+    Period: f64,
+    DelayLen: f64,
+    DelayStep: f64,
+    LoopPole: f64,
+    LoopGain: f64,
+    LoopLP: f64,
+    StiffC: f64,
+    ApX1: f64,
+    ApY1: f64,
+    ExcAmp: f64,
+    ExcNoiseMix: f64,
+    ExcLPAlpha: f64,
+    ExcLP1: f64,
+    ExcLP2: f64,
+    ExcPrev: f64,
+    ClickEnv: f64,
+    ClickDecay: f64,
+    ClickHP: f64,
+    ClickLP: f64,
+    ClickHPAlp: f64,
+    ClickLPAlp: f64,
+    SlideEnv: f64,
+    SlideDecay: f64,
+    SlideHP: f64,
+    SlideLP: f64,
+    ThumpQ: f64,
+    ThumpP: f64,
+    ThumpC: f64,
+    ThumpS: f64,
+    ThumpR: f64,
+    Pan: f64,
+    Vel: f64,
+    EnvPeak: f64,
+    LastL: f64,
+    LastR: f64,
+    Rng: u32,
+    CueRng: u32,
+    Midi: i32,
+    Pos: u32,
+    TickRem: i32,
+    ExcTotal: i32,
+    ExcPos: i32,
+    Active: bool,
+    Held: bool,
+    Buf: [8192]f32,
+}
+
+@repr(c)
+struct PluckedState {
+    HitSeq: u64,
+    Frames: u64,
+    ToneSmooth: f64,
+    BodySmooth: f64,
+    PluckSmooth: f64,
+    DampSmooth: f64,
+    FretSmooth: f64,
+    WidthSmooth: f64,
+    BendTarget: f64,
+    BendSmooth: f64,
+    ToneApplied: f64,
+    TailL: f64,
+    TailR: f64,
+    BodyL: [4]PluckedMode,
+    BodyR: [4]PluckedMode,
+    BodyPrevIn1L: f64,
+    BodyPrevIn2L: f64,
+    BodyPrevIn1R: f64,
+    BodyPrevIn2R: f64,
+    EqL: PluckedBiquad,
+    EqR: PluckedBiquad,
+    CabLPL: PluckedBiquad,
+    CabLPR: PluckedBiquad,
+    BodyHPL: PluckedBiquad,
+    BodyHPR: PluckedBiquad,
+    BassSideHP: PluckedBiquad,
+    BassSideLP1: f64,
+    MicAllpassZ1: f64,
+    MicAllpassX1: f64,
+    MicSideHP: PluckedBiquad,
+    DcInL: f64,
+    DcInR: f64,
+    DcOutL: f64,
+    DcOutR: f64,
+    LastMidi: i32,
+    CtrlTick: i32,
+    HasLast: bool,
+}
+
+const tau: f64 = 6.283185307179586
+
+const tick: i32 = 16
+
+func clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        return lo
+    }
+    if x > hi {
+        return hi
+    }
+    return x
+}
+
+func one_pole(hz: f64, rate: f64) -> f64 {
+    if hz <= 0.0 || rate <= 0.0 {
+        return 0.0
+    }
+    return 1.0 - math.ExpF64(-tau * clamp(hz, 0.0, 0.45 * rate) / rate)
+}
+
+// Compensate the exact fundamental phase delay of the loop low-pass and
+// stiffness all-pass. Interpolate the new delay over the next control tick.
+func tune(v: &mut PluckedVoice, s: &PluckedState, p: &PluckedParams, snap: bool) {
+    let pitch = v.CurMidi + s.BendSmooth / 100.0
+    let freq = clamp(440.0 * math.Exp2F64((pitch - 69.0) / 12.0), 22.0, 0.22 * p.Rate)
+    v.Freq = freq
+    v.Period = p.Rate / freq
+    let tone = math.Exp2F64((s.ToneSmooth - 0.55) * 1.9)
+    var damp = 1.45 - 0.95 * s.DampSmooth
+    if !v.Held {
+        damp = damp * 0.36
+    }
+    var cutoff = (p.LoopLPHz + 3.2 * freq) * tone * damp
+    if cutoff < freq * 4.2 {
+        cutoff = freq * 4.2
+    }
+    if cutoff > 0.42 * p.Rate {
+        cutoff = 0.42 * p.Rate
+    }
+    let pole = clamp(math.ExpF64(-tau * cutoff / p.Rate), 0.0, 0.96)
+    let stiff = clamp(p.Stiffness * (1.0 / (1.0 + freq / 550.0)), -0.28, 0.0)
+    v.LoopPole = pole
+    v.StiffC = stiff
+    let w = tau * freq / p.Rate
+    let sc = math.SinCosF64(w)
+    let sn = sc.sin
+    let cs = sc.cos
+    let lp = math.AtanRadiansF64((pole * sn) / (1.0 - pole * cs)) / w
+    let ap = 1.0 - (2.0 / w) * math.AtanRadiansF64((stiff * sn) / (1.0 + stiff * cs))
+    let delay = clamp(v.Period - lp - ap, 2.0, 8188.0)
+    if snap {
+        v.DelayLen = delay
+        v.DelayStep = 0.0
+    } else {
+        v.DelayStep = (delay - v.DelayLen) / (tick as f64)
+    }
+    // Compensate the loop's low-pass attenuation at the fundamental.
+    var t60 = p.ReleaseMs * 0.001
+    if v.Held {
+        let curve = math.Exp2F64((0.45 - s.DampSmooth) * 3.6)
+        var ref_note = 52.0
+        if p.Bass {
+            ref_note = 36.0
+        }
+        let decay = clamp(math.Exp2F64((ref_note - pitch) / 36.0), 0.35, 1.5)
+        t60 = clamp(p.T60Base * curve * decay, 0.07, 12.0)
+    } else if t60 < 0.025 {
+        t60 = 0.025
+    }
+    var mag = math.sqrt((1.0 - pole) * (1.0 - pole) / (1.0 + pole * pole - (2.0 * pole) * cs))
+    if mag < 0.7 {
+        mag = 0.7
+    }
+    v.LoopGain = clamp(math.ExpF64(-6.907755 / (freq * t60)) / mag, 0.1, 0.9995)
+}
+
+func excite(v: &mut PluckedVoice, s: &PluckedState, p: &PluckedParams, accent: bool, gain: f64) {
+    let vel = clamp(v.Vel, 0.0, 1.0)
+    var ms = p.ContactMs * (1.22 - 0.42 * vel) * (1.18 - 0.36 * s.PluckSmooth)
+    if accent {
+        ms = ms * 0.85
+    }
+    let limit = (v.Period * 0.78) as i32
+    var samples = (ms * 0.001 * p.Rate) as i32
+    if samples > limit {
+        samples = limit
+    }
+    if samples < 8 {
+        samples = 8
+    }
+    v.ExcTotal = samples
+    v.ExcPos = 0
+    let level = clamp(math.sqrt(v.Period / (samples as f64)), 0.0, 8.5)
+    let strength = (0.16 + 0.84 * math.PowF64(v.Vel, 1.45)) * gain
+    var scale = 0.92 + 0.18 * clamp(((v.Midi as f64) - 40.0) / 32.0, 0.0, 1.0)
+    if p.Bass {
+        scale = 0.86 + 0.18 * clamp(((v.Midi as f64) - 28.0) / 24.0, 0.0, 1.0)
+    }
+    v.ExcAmp = 0.92 * strength * level * scale
+    let tone = math.Exp2F64((s.ToneSmooth - 0.55) * 2.4)
+    let pos = math.Exp2F64((s.PluckSmooth - 0.5) * 1.15)
+    var bright = 0.42 + 1.45 * math.PowF64(vel, 1.5)
+    if accent {
+        bright = bright * 1.25
+    }
+    var hz = p.ExcBaseHz * tone * pos * bright
+    if hz < v.Freq * 2.2 {
+        hz = v.Freq * 2.2
+    }
+    if hz > 0.40 * p.Rate {
+        hz = 0.40 * p.Rate
+    }
+    v.ExcLPAlpha = one_pole(hz, p.Rate)
+    v.ExcNoiseMix = clamp(p.PickNoise * (0.45 + 0.85 * vel) * (0.65 + 0.70 * s.ToneSmooth) * (0.75 + 0.50 * s.PluckSmooth), 0.0, 1.0)
+    v.ExcLP1 = 0.0
+    v.ExcLP2 = 0.0
+    v.ExcPrev = 0.0
+}
+
+func thump(v: &mut PluckedVoice, rate: f64, hz: f64, decay: f64, amount: f64) {
+    let sc = math.SinCosF64(tau * hz / rate)
+    v.ThumpC = sc.cos
+    v.ThumpS = sc.sin
+    v.ThumpR = math.ExpF64(-1.0 / (decay * rate))
+    v.ThumpP = v.ThumpP + amount
+}
+
+func attack(v: &mut PluckedVoice, s: &PluckedState, p: &PluckedParams, accent: bool) {
+    let vel = clamp(v.Vel, 0.0, 1.0)
+    var click = p.FretClickAmt * s.FretSmooth * (0.25 + 0.95 * math.PowF64(vel, 1.3))
+    if accent {
+        click = click * 1.35
+    }
+    if click > 1.0e-5 {
+        v.ClickEnv = click * 0.42
+        v.ClickDecay = math.ExpF64(-1.0 / (0.0045 * p.Rate))
+        v.ClickHPAlp = one_pole(p.FretClickHz * 0.65, p.Rate)
+        v.ClickLPAlp = one_pole(p.FretClickHz * 1.55, p.Rate)
+    }
+    let amount = p.ThumpAmt * (0.35 + 0.65 * s.FretSmooth) * (0.3 + 0.7 * vel)
+    if amount > 1.0e-5 {
+        let hz = p.ThumpHz * (0.90 + 0.20 * clamp(((v.Midi as f64) - 28.0) / 48.0, 0.0, 1.0))
+        thump(v, p.Rate, hz, 0.013, amount * 0.12)
+    }
+}
+
+func slide_note(v: &mut PluckedVoice, s: &PluckedState, p: &PluckedParams, accent: bool) {
+    var ms = p.GlideMs
+    if ms < 25.0 {
+        ms = 38.0
+        if p.Bass {
+            ms = 52.0
+        }
+    }
+    v.GlideAlpha = 1.0 - math.ExpF64(-1.0 / (ms * 0.34 * 0.001 * p.Rate))
+    v.TickRem = 0
+    if v.EnvPeak < 0.18 * v.Vel {
+        excite(v, s, p, accent, 0.35)
+    }
+    let dist = math.abs(v.TargetMidi - v.CurMidi)
+    if s.FretSmooth > 1.0e-4 && dist > 0.25 {
+        let scale = clamp(dist / 7.0, 0.0, 1.0)
+        v.SlideEnv = 0.085 * s.FretSmooth * scale * (0.4 + 0.6 * clamp(v.Vel, 0.0, 1.0))
+        let scrape = clamp(ms * 0.75, 22.0, 70.0)
+        v.SlideDecay = math.ExpF64(-1.0 / (scrape * 0.001 * p.Rate))
+    }
+}
+
+// Retriggers win over free slots. Otherwise steal the quietest released
+// voice, falling back to the oldest held voice.
+func choose(voices: []PluckedVoice, note: i32) -> usize {
+    for i in 0..voices.len {
+        if voices[i].Active && voices[i].Midi == note {
+            return i
+        }
+    }
+    for i in 0..voices.len {
+        if !voices[i].Active {
+            return i
+        }
+    }
+    var best: usize = 0
+    for i in 1..voices.len {
+        if voices[i].Held {
+            if voices[best].Held && voices[i].TrigSeq < voices[best].TrigSeq {
+                best = i
+            }
+        } else if voices[best].Held || voices[i].EnvPeak < voices[best].EnvPeak {
+            best = i
+        }
+    }
+    return best
+}
+
+@assert_fact(allocates == none)
+@export("plucked_release")
+func PluckedRelease(voices: []mut PluckedVoice, s: &PluckedState, p: &PluckedParams, note: i32) {
+    for i in 0..voices.len {
+        let v = &mut voices[i]
+        if !v.Active || !v.Held || (note >= 0 && v.Midi != note) {
+            continue
+        }
+        v.Held = false
+        v.RelAge = 0
+        v.TickRem = 0
+        if s.FretSmooth > 1.0e-4 && v.Age > ((0.020 * p.Rate) as u64) && v.EnvPeak > 0.015 {
+            let amount = p.ThumpAmt * s.FretSmooth * clamp(v.EnvPeak * 2.5, 0.0, 1.0) * 0.085
+            thump(v, p.Rate, p.ThumpHz * 1.15, 0.010, amount)
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("plucked_trigger")
+func PluckedTrigger(voices: []mut PluckedVoice, s: &mut PluckedState, p: &PluckedParams, note: i32, velocity: u8, slide: bool, accent: bool) {
+    guard voices.len > 0 else {
+        return
+    }
+    if velocity == 0 {
+        PluckedRelease(voices, s, p, note)
+        return
+    }
+    var midi = note
+    if midi < 16 {
+        midi = 16
+    }
+    if midi > 108 {
+        midi = 108
+    }
+    var vel = clamp((velocity as f64) / 127.0, 0.0, 1.0)
+    if accent {
+        vel = vel * 1.22
+    }
+    var slot = voices.len
+    if slide {
+        var seq: u64 = 0
+        for i in 0..voices.len {
+            if voices[i].Active && voices[i].TrigSeq >= seq {
+                seq = voices[i].TrigSeq
+                slot = i
+            }
+        }
+    }
+    let legato = slot < voices.len
+    if !legato {
+        slot = choose(voices, midi)
+        if voices[slot].Active {
+            s.TailL = s.TailL + voices[slot].LastL
+            s.TailR = s.TailR + voices[slot].LastR
+        }
+        voices[slot] = PluckedVoice.{ Active: true }
+    }
+    let v = &mut voices[slot]
+    s.HitSeq = s.HitSeq + 1
+    v.TrigSeq = s.HitSeq
+    v.Midi = midi
+    v.TargetMidi = midi as f64
+    v.Held = true
+    v.RelAge = 0
+    v.Vel = vel
+    if legato {
+        slide_note(v, s, p, accent)
+    } else {
+        v.Rng = p.Seed ^ 0x6d2b79f5 ^ ((s.HitSeq as u32) * 0x9e3779b1) ^ ((midi as u32) * 0x85ebca6b)
+        if v.Rng == 0 {
+            v.Rng = 0x12345678
+        }
+        v.CueRng = v.Rng ^ 0xa5a5a5a5
+        if v.CueRng == 0 {
+            v.CueRng = 0x87654321
+        }
+        if p.GlideMs > 0.0 && s.HasLast {
+            v.CurMidi = s.LastMidi as f64
+            var ms = p.GlideMs * 0.33
+            if ms < 2.0 {
+                ms = 2.0
+            }
+            v.GlideAlpha = 1.0 - math.ExpF64(-1.0 / (ms * 0.001 * p.Rate))
+        } else if p.IntrinsicGlide > 0.0 {
+            v.CurMidi = (midi as f64) - 0.12
+            v.GlideAlpha = 1.0 - math.ExpF64(-1.0 / (p.IntrinsicGlide * 0.35 * 0.001 * p.Rate))
+        } else {
+            v.CurMidi = midi as f64
+            v.GlideAlpha = 1.0
+        }
+        var spread = -0.22
+        if slot % 2 == 1 {
+            spread = 0.22
+        }
+        v.Pan = clamp(((midi as f64) - 55.0) / 18.0 + spread, -1.0, 1.0)
+        tune(v, s, p, true)
+        excite(v, s, p, accent, 1.0)
+        attack(v, s, p, accent)
+    }
+    s.LastMidi = midi
+    s.HasLast = true
+}
+
+// Four-point Lagrange interpolation on the wrapped waveguide.
+func cubic(v: &PluckedVoice, delay: f64) -> f64 {
+    let d = clamp(delay, 2.0, 8188.0)
+    let whole = d as u32
+    let i = v.Pos + 8192 - whole
+    let x_prev = v.Buf[(i + 1) & 8191] as f64
+    let x0 = v.Buf[i & 8191] as f64
+    let x1 = v.Buf[(i - 1) & 8191] as f64
+    let x2 = v.Buf[(i - 2) & 8191] as f64
+    let f = d - (whole as f64)
+    let fm1 = f - 1.0
+    let fm2 = f - 2.0
+    let fp1 = f + 1.0
+    let c_prev = -f * fm1 * fm2 * (1.0 / 6.0)
+    let c0 = fp1 * fm1 * fm2 * 0.5
+    let c1 = -fp1 * f * fm2 * 0.5
+    let c2 = fp1 * f * fm1 * (1.0 / 6.0)
+    return (c_prev * x_prev + c0 * x0) + (c1 * x1 + c2 * x2)
+}
+
+func random_bits(seed: u32) -> u32 {
+    var x = seed
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func noise(seed: u32) -> f64 {
+    return ((seed as i32) as f64) * (1.0 / 2147483648.0)
+}
+
+func cues(v: &mut PluckedVoice, p: &PluckedParams) -> f64 {
+    var cue = 0.0
+    if v.ClickEnv > 1.0e-6 {
+        v.CueRng = random_bits(v.CueRng)
+        let click = noise(v.CueRng) * v.ClickEnv
+        v.ClickHP = v.ClickHP + v.ClickHPAlp * (click - v.ClickHP)
+        v.ClickLP = v.ClickLP + v.ClickLPAlp * (click - v.ClickHP - v.ClickLP)
+        var gain = 1.0
+        if v.Age < 4 {
+            gain = ((v.Age + 1) as f64) * 0.25
+        }
+        cue = cue + v.ClickLP * gain
+        v.ClickEnv = v.ClickEnv * v.ClickDecay
+    } else {
+        v.ClickEnv = 0.0
+    }
+    if v.SlideEnv > 1.0e-6 {
+        v.CueRng = random_bits(v.CueRng)
+        let scrape = noise(v.CueRng) * v.SlideEnv
+        v.SlideHP = v.SlideHP + p.SlideHPAlpha * (scrape - v.SlideHP)
+        v.SlideLP = v.SlideLP + p.SlideLPAlpha * (scrape - v.SlideHP - v.SlideLP)
+        cue = cue + v.SlideLP
+        v.SlideEnv = v.SlideEnv * v.SlideDecay
+    } else {
+        v.SlideEnv = 0.0
+    }
+    if v.ThumpP != 0.0 || v.ThumpQ != 0.0 {
+        let tq = v.ThumpC * v.ThumpQ + v.ThumpS * v.ThumpP
+        let tp = v.ThumpC * v.ThumpP - v.ThumpS * v.ThumpQ
+        v.ThumpQ = tq * v.ThumpR
+        v.ThumpP = tp * v.ThumpR
+        if math.abs(v.ThumpQ) + math.abs(v.ThumpP) < 1.0e-6 {
+            v.ThumpQ = 0.0
+            v.ThumpP = 0.0
+        }
+        cue = cue + v.ThumpQ
+    }
+    return cue
+}
+
+func string_sample(v: &mut PluckedVoice, p: &PluckedParams, beta: f64, norm: f64) -> f64 {
+    let delayed = cubic(v, v.DelayLen)
+    let lp = (1.0 - v.LoopPole) * delayed + v.LoopPole * v.LoopLP
+    v.LoopLP = lp
+    let ap = v.StiffC * lp + v.ApX1 - v.StiffC * v.ApY1
+    v.ApX1 = lp
+    v.ApY1 = ap
+    var feedback = v.LoopGain * ap
+    if v.ExcPos < v.ExcTotal {
+        let u = ((v.ExcPos as f64) + 0.5) / (v.ExcTotal as f64)
+        let pulse = math.SinRadiansF64(3.141592653589793 * u)
+        let win = pulse * pulse
+        v.Rng = random_bits(v.Rng)
+        v.ExcLP1 = v.ExcLP1 + v.ExcLPAlpha * (noise(v.Rng) - v.ExcLP1)
+        v.ExcLP2 = v.ExcLP2 + v.ExcLPAlpha * (v.ExcLP1 - v.ExcLP2)
+        let tex = (v.ExcLP2 - 0.85 * v.ExcPrev) * win
+        v.ExcPrev = v.ExcLP2
+        feedback = feedback + ((1.0 - v.ExcNoiseMix) * win + v.ExcNoiseMix * (tex * 2.6)) * v.ExcAmp
+        v.ExcPos = v.ExcPos + 1
+    }
+    v.Buf[v.Pos] = feedback as f32
+    let comb = cubic(v, v.Period * beta)
+    var signal = (feedback - p.CombDepth * comb) * norm
+    if p.Pickup2Mix > 0.0 {
+        let tap = cubic(v, v.Period * p.Pickup2Beta)
+        signal = (1.0 - p.Pickup2Mix) * signal + p.Pickup2Mix * (feedback - 0.75 * tap)
+    }
+    v.Pos = (v.Pos + 1) & 8191
+    let x = signal + cues(v, p)
+    if math.abs(x) > v.EnvPeak {
+        v.EnvPeak = math.abs(x)
+    } else {
+        v.EnvPeak = v.EnvPeak * 0.9992
+    }
+    return x
+}
+
+func smooth(s: &mut PluckedState, p: &PluckedParams) {
+    let a = p.CtrlAlpha
+    s.ToneSmooth = s.ToneSmooth + a * (p.Tone - s.ToneSmooth)
+    s.BodySmooth = s.BodySmooth + a * (p.Body - s.BodySmooth)
+    s.PluckSmooth = s.PluckSmooth + a * (p.Pluck - s.PluckSmooth)
+    s.DampSmooth = s.DampSmooth + a * (p.Damping - s.DampSmooth)
+    s.FretSmooth = s.FretSmooth + a * (p.FretNoise - s.FretSmooth)
+    s.WidthSmooth = s.WidthSmooth + a * (p.Width - s.WidthSmooth)
+    s.BendSmooth = s.BendSmooth + p.BendAlpha * (s.BendTarget - s.BendSmooth)
+    if s.CtrlTick == 0 {
+        if math.abs(s.ToneSmooth - s.ToneApplied) > 1.0e-4 {
+            let ratio = math.Exp2F64((s.ToneSmooth - 0.55) * 2.55)
+            let fc = clamp(p.CabLPHz * ratio, 380.0, 0.43 * p.Rate)
+            let sc = math.SinCosF64(tau * fc / p.Rate)
+            let alpha = sc.sin / (2.0 * p.CabLPQ)
+            let inv = 1.0 / (1.0 + alpha)
+            s.CabLPL.B0 = (1.0 - sc.cos) * 0.5 * inv
+            s.CabLPL.B1 = (1.0 - sc.cos) * inv
+            s.CabLPL.B2 = s.CabLPL.B0
+            s.CabLPL.A1 = -2.0 * sc.cos * inv
+            s.CabLPL.A2 = (1.0 - alpha) * inv
+            s.CabLPR.B0 = s.CabLPL.B0
+            s.CabLPR.B1 = s.CabLPL.B1
+            s.CabLPR.B2 = s.CabLPL.B2
+            s.CabLPR.A1 = s.CabLPL.A1
+            s.CabLPR.A2 = s.CabLPL.A2
+            s.ToneApplied = s.ToneSmooth
+        }
+        s.CtrlTick = 64
+    }
+    s.CtrlTick = s.CtrlTick - 1
+}
+
+func filter(b: &mut PluckedBiquad, x: f64) -> f64 {
+    let y = b.B0 * x + b.Z1
+    b.Z1 = b.B1 * x - b.A1 * y + b.Z2
+    b.Z2 = b.B2 * x - b.A2 * y
+    return y
+}
+
+func resonate(m: &mut PluckedMode, delta: f64) -> f64 {
+    let y = m.Scale * delta + m.B1 * m.Y1 + m.B2 * m.Y2
+    m.Y2 = m.Y1
+    m.Y1 = y
+    return y
+}
+
+func flush_filter(b: &mut PluckedBiquad) {
+    b.Z1 = math.FlushSubnormalF64(b.Z1)
+    b.Z2 = math.FlushSubnormalF64(b.Z2)
+}
+
+func flush(s: &mut PluckedState, voices: []mut PluckedVoice) {
+    s.ToneSmooth = math.FlushSubnormalF64(s.ToneSmooth)
+    s.BodySmooth = math.FlushSubnormalF64(s.BodySmooth)
+    s.PluckSmooth = math.FlushSubnormalF64(s.PluckSmooth)
+    s.DampSmooth = math.FlushSubnormalF64(s.DampSmooth)
+    s.FretSmooth = math.FlushSubnormalF64(s.FretSmooth)
+    s.WidthSmooth = math.FlushSubnormalF64(s.WidthSmooth)
+    s.BendSmooth = math.FlushSubnormalF64(s.BendSmooth)
+    s.TailL = math.FlushSubnormalF64(s.TailL)
+    s.TailR = math.FlushSubnormalF64(s.TailR)
+    for i in 0..4 {
+        s.BodyL[i].Y1 = math.FlushSubnormalF64(s.BodyL[i].Y1)
+        s.BodyL[i].Y2 = math.FlushSubnormalF64(s.BodyL[i].Y2)
+        s.BodyR[i].Y1 = math.FlushSubnormalF64(s.BodyR[i].Y1)
+        s.BodyR[i].Y2 = math.FlushSubnormalF64(s.BodyR[i].Y2)
+    }
+    s.BodyPrevIn1L = math.FlushSubnormalF64(s.BodyPrevIn1L)
+    s.BodyPrevIn2L = math.FlushSubnormalF64(s.BodyPrevIn2L)
+    s.BodyPrevIn1R = math.FlushSubnormalF64(s.BodyPrevIn1R)
+    s.BodyPrevIn2R = math.FlushSubnormalF64(s.BodyPrevIn2R)
+    flush_filter(&mut s.EqL)
+    flush_filter(&mut s.EqR)
+    flush_filter(&mut s.CabLPL)
+    flush_filter(&mut s.CabLPR)
+    flush_filter(&mut s.BodyHPL)
+    flush_filter(&mut s.BodyHPR)
+    flush_filter(&mut s.BassSideHP)
+    flush_filter(&mut s.MicSideHP)
+    s.BassSideLP1 = math.FlushSubnormalF64(s.BassSideLP1)
+    s.MicAllpassZ1 = math.FlushSubnormalF64(s.MicAllpassZ1)
+    s.MicAllpassX1 = math.FlushSubnormalF64(s.MicAllpassX1)
+    s.DcInL = math.FlushSubnormalF64(s.DcInL)
+    s.DcInR = math.FlushSubnormalF64(s.DcInR)
+    s.DcOutL = math.FlushSubnormalF64(s.DcOutL)
+    s.DcOutR = math.FlushSubnormalF64(s.DcOutR)
+    for i in 0..voices.len {
+        let v = &mut voices[i]
+        if !v.Active {
+            continue
+        }
+        v.LoopLP = math.FlushSubnormalF64(v.LoopLP)
+        v.ApX1 = math.FlushSubnormalF64(v.ApX1)
+        v.ApY1 = math.FlushSubnormalF64(v.ApY1)
+        v.ExcLP1 = math.FlushSubnormalF64(v.ExcLP1)
+        v.ExcLP2 = math.FlushSubnormalF64(v.ExcLP2)
+        v.ExcPrev = math.FlushSubnormalF64(v.ExcPrev)
+        v.ClickEnv = math.FlushSubnormalF64(v.ClickEnv)
+        v.ClickHP = math.FlushSubnormalF64(v.ClickHP)
+        v.ClickLP = math.FlushSubnormalF64(v.ClickLP)
+        v.SlideEnv = math.FlushSubnormalF64(v.SlideEnv)
+        v.SlideHP = math.FlushSubnormalF64(v.SlideHP)
+        v.SlideLP = math.FlushSubnormalF64(v.SlideLP)
+        v.ThumpQ = math.FlushSubnormalF64(v.ThumpQ)
+        v.ThumpP = math.FlushSubnormalF64(v.ThumpP)
+        v.EnvPeak = math.FlushSubnormalF64(v.EnvPeak)
+        v.LastL = math.FlushSubnormalF64(v.LastL)
+        v.LastR = math.FlushSubnormalF64(v.LastR)
+        // Only sweep slots written during this 256-frame interval.
+        for k in 0..256 {
+            let pos = (v.Pos + 8191 - (k as u32)) & 8191
+            v.Buf[pos] = math.FlushSubnormalF32(v.Buf[pos])
+        }
+    }
+}
+
+func output(s: &mut PluckedState, p: &PluckedParams, dry_l: f64, dry_r: f64) {
+    let dl = dry_l - s.BodyPrevIn2L
+    let dr = dry_r - s.BodyPrevIn2R
+    s.BodyPrevIn2L = s.BodyPrevIn1L
+    s.BodyPrevIn2R = s.BodyPrevIn1R
+    s.BodyPrevIn1L = dry_l
+    s.BodyPrevIn1R = dry_r
+    var body_l = 0.0
+    var body_r = 0.0
+    for i in 0..4 {
+        body_l = body_l + resonate(&mut s.BodyL[i], dl)
+        body_r = body_r + resonate(&mut s.BodyR[i], dr)
+    }
+    let wet = p.BodyMix * (0.20 + 1.60 * s.BodySmooth)
+    let dry = p.DryMix * (1.12 - 0.24 * s.BodySmooth)
+    var l = filter(&mut s.EqL, dry_l * dry + body_l * wet)
+    var r = filter(&mut s.EqR, dry_r * dry + body_r * wet)
+    l = filter(&mut s.CabLPL, l)
+    r = filter(&mut s.CabLPR, r)
+    l = filter(&mut s.BodyHPL, l)
+    r = filter(&mut s.BodyHPR, r)
+    // High-pass the side channel on basses. Guitars use an all-pass
+    // decorrelator and a high-passed acoustic microphone signal.
+    let mid = (l + r) * 0.5
+    let side = (l - r) * 0.5
+    let width = p.StereoScale * s.WidthSmooth
+    var spread = 0.0
+    if p.Bass {
+        let high = filter(&mut s.BassSideHP, side)
+        s.BassSideLP1 = s.BassSideLP1 + p.BassSideAlp * (high - s.BassSideLP1)
+        spread = (high - s.BassSideLP1) * width
+    } else {
+        let ap = 0.84 * mid + s.MicAllpassX1 - 0.84 * s.MicAllpassZ1
+        s.MicAllpassX1 = mid
+        s.MicAllpassZ1 = ap
+        let air = filter(&mut s.MicSideHP, ap - mid)
+        spread = (side + 0.55 * air) * width
+    }
+    let lim_l = p.OutNorm * math.TanhPadeF64((mid + spread) * p.OutputTrim / p.OutNorm)
+    let lim_r = p.OutNorm * math.TanhPadeF64((mid - spread) * p.OutputTrim / p.OutNorm)
+    s.DcOutL = (lim_l - s.DcInL) + p.DcPole * s.DcOutL
+    s.DcOutR = (lim_r - s.DcInR) + p.DcPole * s.DcOutR
+    s.DcInL = lim_l
+    s.DcInR = lim_r
+}
+
+@assert_fact(allocates == none)
+@export("plucked_block")
+func PluckedBlock(voices: []mut PluckedVoice, s: &mut PluckedState, p: &PluckedParams, left: []mut f32, right: []mut f32) -> usize {
+    guard left.len == right.len else {
+        return 0
+    }
+    // No new voices start within the block. Skip unused trailing slots.
+    var limit: usize = 0
+    for i in 0..voices.len {
+        if voices[i].Active {
+            limit = i + 1
+        }
+    }
+    // A control tick can reuse the last tuning only after every input has
+    // reached its target and the delay step is exactly zero. Larger banks
+    // always recompute the slots beyond this block-local mask.
+    var settled: u32 = 0
+    var fixed = false
+    var beta = 0.0
+    var norm = 0.0
+    var spread = 0.0
+    for frame in 0..left.len {
+        if !fixed {
+            smooth(s, p)
+            beta = p.PluckMaxBeta + (p.PluckMinBeta - p.PluckMaxBeta) * s.PluckSmooth
+            norm = 0.78 + 0.36 * s.PluckSmooth
+            if !p.Bass {
+                spread = 0.56 * p.StereoScale * s.WidthSmooth
+            }
+            // A static block still advances the 64-sample filter clock.
+            if frame == 0 {
+                fixed = s.ToneSmooth == p.Tone && s.ToneApplied == p.Tone && s.BodySmooth == p.Body && s.PluckSmooth == p.Pluck && s.DampSmooth == p.Damping && s.FretSmooth == p.FretNoise && s.WidthSmooth == p.Width && s.BendSmooth == s.BendTarget
+            }
+        } else {
+            if s.CtrlTick == 0 {
+                s.CtrlTick = 64
+            }
+            s.CtrlTick = s.CtrlTick - 1
+        }
+        var l = 0.0
+        var r = 0.0
+        for i in 0..limit {
+            let v = &mut voices[i]
+            if !v.Active {
+                continue
+            }
+            if v.GlideAlpha < 1.0 && math.abs(v.TargetMidi - v.CurMidi) > 1.0e-5 {
+                v.CurMidi = v.CurMidi + v.GlideAlpha * (v.TargetMidi - v.CurMidi)
+            } else {
+                v.CurMidi = v.TargetMidi
+            }
+            if v.TickRem <= 0 {
+                var bit: u32 = 0
+                if i < 32 {
+                    bit = 1u32 << (i as u32)
+                }
+                if (settled & bit) == 0 {
+                    tune(v, s, p, false)
+                    if v.DelayStep == 0.0 && v.CurMidi == v.TargetMidi && s.ToneSmooth == p.Tone && s.DampSmooth == p.Damping && s.BendSmooth == s.BendTarget {
+                        settled = settled | bit
+                    }
+                }
+                v.TickRem = tick
+            }
+            v.TickRem = v.TickRem - 1
+            v.DelayLen = v.DelayLen + v.DelayStep
+            let x = string_sample(v, p, beta, norm)
+            if spread > 1.0e-5 {
+                let pan = v.Pan * spread
+                v.LastL = x * (1.0 - 0.35 * pan)
+                v.LastR = x * (1.0 + 0.35 * pan)
+            } else {
+                v.LastL = x
+                v.LastR = x
+            }
+            l = l + v.LastL
+            r = r + v.LastR
+            v.Age = v.Age + 1
+            if !v.Held {
+                v.RelAge = v.RelAge + 1
+            }
+            if v.ExcPos >= v.ExcTotal && v.EnvPeak < 2.0e-5 && v.ClickEnv == 0.0 && v.SlideEnv == 0.0 && v.ThumpP == 0.0 && v.ThumpQ == 0.0 {
+                if (!v.Held && v.RelAge > ((0.08 * p.Rate) as u64)) || v.Age > ((14.0 * p.Rate) as u64) {
+                    v.Active = false
+                    v.LastL = 0.0
+                    v.LastR = 0.0
+                }
+            }
+        }
+        if math.abs(s.TailL) + math.abs(s.TailR) > 1.0e-7 {
+            l = l + s.TailL
+            r = r + s.TailR
+            s.TailL = s.TailL * p.TailDecay
+            s.TailR = s.TailR * p.TailDecay
+        } else {
+            s.TailL = 0.0
+            s.TailR = 0.0
+        }
+        output(s, p, l, r)
+        if p.Flush {
+            left[frame] = math.FlushSubnormalF32(s.DcOutL as f32)
+            right[frame] = math.FlushSubnormalF32(s.DcOutR as f32)
+        } else {
+            left[frame] = s.DcOutL as f32
+            right[frame] = s.DcOutR as f32
+        }
+        s.Frames = s.Frames + 1
+        if p.Flush && (s.Frames & 255) == 0 {
+            flush(s, voices)
+            fixed = false
+            settled = 0
+        }
+    }
+    return left.len
+}

@@ -210,6 +210,10 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KERNELS)/studiofx.kd,build/kuda-dsp/studiofxdsp/studiofx.kd,StudioReverbBlock StudioDelayInterleaved)
 	mkdir -p build/kuda-dsp/modeldsp
 	$(call pack_module,$(KERNELS)/model.kd,build/kuda-dsp/modeldsp/model.kd,AmpFixed DdspFixed)
+	mkdir -p build/kuda-dsp/analogdsp
+	$(call pack_module,$(KERNELS)/analog.kd,build/kuda-dsp/analogdsp/analog.kd,AnalogBlock)
+	mkdir -p build/kuda-dsp/pluckeddsp
+	$(call pack_module,$(KERNELS)/plucked.kd,build/kuda-dsp/pluckeddsp/plucked.kd,PluckedTrigger PluckedRelease PluckedBlock)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
@@ -232,6 +236,7 @@ build-kuda: kuda-dsp
 # Keep them separate from the notation, signal and file format tests.
 .PHONY: test-kuda-compat
 test-kuda-compat: build-kuda
+	"$(KUDA)" run cmd/cicada-kuda/tests/drums -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/strip -- --compat

@@ -1,0 +1,1455 @@
+// Studio analog oscillators and electric keys. Read-only wavetables are
+// shared across instruments. The caller owns the bus and all voice state.
+pkg analogdsp
+
+import std.math
+
+@repr(c)
+struct Halfband {
+    Z: [13]f64,
+}
+
+@repr(c)
+struct Ladder {
+    S0: f64,
+    S1: f64,
+    S2: f64,
+    S3: f64,
+}
+
+@repr(c)
+struct Filter {
+    B0: f64,
+    B1: f64,
+    B2: f64,
+    A1: f64,
+    A2: f64,
+    Z1: f64,
+    Z2: f64,
+}
+
+@repr(c)
+struct AnalogVoice {
+    Active: bool,
+    Held: bool,
+    Model: u8,
+    MidiNote: i32,
+    Age: u64,
+    Vel: f64,
+    Accent: bool,
+    CurrNote: f64,
+    TargetNote: f64,
+    GlideAlpha: f64,
+    Ph1: f64,
+    Ph2: f64,
+    Ph3: f64,
+    PhSub: f64,
+    DriftPhase: f64,
+    DriftRate: f64,
+    DriftCents: f64,
+    CutoffJitter: f64,
+    Env: f64,
+    EnvStage: u8,
+    FEnv: f64,
+    Ladder: Ladder,
+    Hb: Halfband,
+    HpfIn: f64,
+    HpfOut: f64,
+    EpPhase: f64,
+    EpSymPhase: f64,
+    EpBellPhase: f64,
+    EpThumpPhase: f64,
+    EpFundEnv: f64,
+    EpFundDecay: f64,
+    EpH2Env: f64,
+    EpH2Decay: f64,
+    EpH3Env: f64,
+    EpH3Decay: f64,
+    EpBellEnv: f64,
+    EpBellDecay: f64,
+    EpThumpEnv: f64,
+    EpThumpDecay: f64,
+    EpBarkEnv: f64,
+    EpBarkDecay: f64,
+    EpToneLP: f64,
+    EpToneLP2: f64,
+    EpMidPeak: Filter,
+    EpPickupDCIn: f64,
+    EpPickupDCOut: f64,
+    B3Gate: f64,
+    B3ClickEnv: f64,
+    B3ClickState: f64,
+    B3ClickLP: f64,
+    B3Noise: u32,
+    B3ContactAge: i32,
+    LastL: f64,
+    LastR: f64,
+}
+
+@repr(c)
+struct AnalogState {
+    Fs: f64,
+    Fs2: f64,
+    Frames: u32,
+    AlphaCtrl: f64,
+    ToneS: f64,
+    ResS: f64,
+    WarmthS: f64,
+    ChorusS: f64,
+    WidthS: f64,
+    PressureS: f64,
+    PressureT: f64,
+    AtkAlpha: f64,
+    RelMul: f64,
+    B3RelMul: f64,
+    B3AtkAlpha: f64,
+    EpRhodesAtkA: f64,
+    EpWurliAtkA: f64,
+    StealDecay: f64,
+    JunoHpfPole: f64,
+    EpDcPole: f64,
+    StealL: f64,
+    StealR: f64,
+    PwmPhase: f64,
+    ChorusLfo1: f64,
+    ChorusLfo2: f64,
+    ChorusBufL: [8192]f64,
+    ChorusBufR: [8192]f64,
+    ChorusHead: i32,
+    ChorusPreLP: [2]f64,
+    ChorusPostLP: [2]f64,
+    ChorusPreA: f64,
+    ChorusPostA: f64,
+    ChorusSweepAt: i32,
+    TremPhase: f64,
+    VibPhase: f64,
+    WheelPhase: [91]f64,
+    WheelInc: [91]f64,
+    WheelGain: [91]f64,
+    WheelVal: [91]f64,
+    B3PercEnv: f64,
+    B3PercDecay: f64,
+    B3ClickDecay: f64,
+    B3ClickAlpha: f64,
+    B3PrePrev: f64,
+    B3HighPrev: f64,
+    B3PreHB: Halfband,
+    B3SatLP: f64,
+    B3SatA: f64,
+    LeslieCrossA: f64,
+    LeslieLP1: f64,
+    LeslieLP2: f64,
+    HornRing: [4096]f64,
+    DrumRing: [4096]f64,
+    LeslieHead: i32,
+    LeslieSweepAt: i32,
+    HornPhase: f64,
+    DrumPhase: f64,
+    HornSpeed: f64,
+    DrumSpeed: f64,
+    HornRiseA: f64,
+    HornFallA: f64,
+    DrumRiseA: f64,
+    DrumFallA: f64,
+    HornToneL: f64,
+    HornToneR: f64,
+    LeslieHornDelay: f64,
+    LeslieHornSwing: f64,
+    LeslieDrumDelay: f64,
+    LeslieDrumSwing: f64,
+    DcPole: f64,
+    DcInL: f64,
+    DcOutL: f64,
+    DcInR: f64,
+    DcOutR: f64,
+}
+
+@repr(c)
+struct Controls {
+    Model: u8,
+    Tone: f64,
+    Res: f64,
+    Warmth: f64,
+    Chorus: f64,
+    AttackMs: f64,
+    Width: f64,
+}
+
+@repr(c)
+struct Tables {
+    Sin: [2049]f64,
+    Saw: [14][2049]f64,
+    Tri: [10][2049]f64,
+    HbC1: f64,
+    HbC3: f64,
+    HbC5: f64,
+    HbC7: f64,
+}
+
+struct Pair {
+    L: f64,
+    R: f64,
+}
+
+const Prophet: u8 = 0
+
+const Juno: u8 = 1
+
+const Moog: u8 = 2
+
+const Rhodes: u8 = 3
+
+const Wurli: u8 = 4
+
+const B3: u8 = 5
+
+const saw_cutoffs: [14]i32 = [256, 181, 128, 90, 64, 45, 32, 22, 16, 11, 8, 5, 3, 2]
+
+const tri_cutoffs: [10]i32 = [64, 45, 32, 22, 16, 11, 8, 5, 3, 2]
+
+const slot_pan: [12]f64 = [-0.62, 0.62, -0.28, 0.28, -0.82, 0.82, -0.45, 0.45, -0.14, 0.14, -0.74, 0.74]
+
+const drawbars: [9]i32 = [-12, 7, 0, 12, 19, 24, 28, 31, 36]
+
+func flush_halfband(h: &mut Halfband) {
+    for j in 0..h.Z.len {
+        h.Z[j] = math.FlushSubnormalF64(h.Z[j])
+    }
+}
+
+func flush_filter(b: &mut Filter) {
+    b.Z1 = math.FlushSubnormalF64(b.Z1)
+    b.Z2 = math.FlushSubnormalF64(b.Z2)
+}
+
+func flush_ladder(f: &mut Ladder) {
+    f.S0 = math.FlushSubnormalF64(f.S0)
+    f.S1 = math.FlushSubnormalF64(f.S1)
+    f.S2 = math.FlushSubnormalF64(f.S2)
+    f.S3 = math.FlushSubnormalF64(f.S3)
+}
+
+// A table has 2048 phases and a copy of phase zero at the end.
+// Reduce the phase once, including negative offsets from pulse width.
+func wrap01(p: f64) -> f64 {
+    if p >= 1.0 || p < 0.0 {
+        return p - math.FloorF64(p)
+    }
+    return p
+}
+
+func interpolate(tbl: []f64, idx: i32, frac: f64) -> f64 {
+    let s0 = tbl[idx]
+    return s0 + frac * (tbl[idx + 1] - s0)
+}
+
+func sin_lookup(bank: &Tables, phase: f64) -> f64 {
+    let pos = wrap01(phase) * 2048.0
+    let idx = pos as i32
+    return interpolate(bank.Sin[..], idx, pos - (idx as f64))
+}
+
+// Select the bandwidth once per oscillator frequency, then reuse it for
+// both oversampled phases and both edges of each pulse. Band zero is the
+// full table. The band after the last table is the fundamental alone.
+struct Band {
+    Index: usize,
+    Weight: f64,
+}
+
+func choose_band(cutoffs: []i32, maxK: f64) -> Band {
+    let last = cutoffs.len - 1
+    if maxK >= (cutoffs[0] as f64) {
+        return Band.{ Index: 0, Weight: 1.0 }
+    }
+    if maxK > (cutoffs[last] as f64) {
+        for i in 1..cutoffs.len {
+            let low = cutoffs[i] as f64
+            if maxK >= low {
+                let high = cutoffs[i - 1] as f64
+                return Band.{ Index: i, Weight: (maxK - low) / (high - low) }
+            }
+        }
+    }
+    return Band.{ Index: cutoffs.len, Weight: 0.0 }
+}
+
+// Select the row before taking a slice. Both waveforms use 2048 samples
+// plus the repeated first value for interpolation across the boundary.
+func read_row(bank: &Tables, tri: bool, row: usize, idx: i32, frac: f64) -> f64 {
+    if tri { return interpolate(bank.Tri[row][..], idx, frac) }
+    return interpolate(bank.Saw[row][..], idx, frac)
+}
+
+func read_band(bank: &Tables, tri: bool, band: Band, phase: f64, gain: f64) -> f64 {
+    var count = bank.Saw.len
+    if tri { count = bank.Tri.len }
+    let pos = wrap01(phase) * 2048.0
+    let idx = pos as i32
+    let frac = pos - (idx as f64)
+    let b = band.Index
+    if b == count {
+        return gain * interpolate(bank.Sin[..], idx, frac)
+    }
+    let hi = read_row(bank, tri, b, idx, frac)
+    if b == 0 {
+        return hi
+    }
+    var lo: f64
+    if b + 1 < count {
+        lo = read_row(bank, tri, b + 1, idx, frac)
+    } else {
+        lo = gain * interpolate(bank.Sin[..], idx, frac)
+    }
+    return lo + band.Weight * (hi - lo)
+}
+
+func read_saw(bank: &Tables, phase: f64, band: Band) -> f64 {
+    return read_band(bank, false, band, phase, 0.6366197723675814)
+}
+
+func read_tri(bank: &Tables, phase: f64, band: Band) -> f64 {
+    return read_band(bank, true, band, phase, 0.8105694691387022)
+}
+
+func read_pulse(bank: &Tables, phase: f64, pw: f64, band: Band) -> f64 {
+    let halfPW = 0.5 * pw
+    let a = read_saw(bank, phase - halfPW, band)
+    let b = read_saw(bank, phase + halfPW, band)
+    return 0.58 * (a - b)
+}
+
+func upper_taper(freq: f64) -> f64 {
+    if freq <= 300.0 {
+        return 1.0
+    }
+    if freq >= 500.0 {
+        return 0.0
+    }
+    let u = (freq - 300.0) / 200.0
+    let u2 = u * u
+    return 1.0 - u2 * (3.0 - 2.0 * u)
+}
+
+// The 15-tap halfband filter takes two consecutive samples at twice
+// the output rate. Only the odd-offset taps and center contribute.
+func downsample(bank: &Tables, h: &mut Halfband, s0: f64, s1: f64) -> f64 {
+    var outValue = 0.5 * h.Z[5]
+    outValue = outValue + bank.HbC1 * (h.Z[4] + h.Z[6])
+    outValue = outValue + bank.HbC3 * (h.Z[2] + h.Z[8])
+    outValue = outValue + bank.HbC5 * (h.Z[0] + h.Z[10])
+    outValue = outValue + bank.HbC7 * (s1 + h.Z[12])
+    var i: i32 = 12
+    while i >= 2 {
+        h.Z[i] = h.Z[i - 2]
+        i = i - 1
+    }
+    h.Z[1] = s0
+    h.Z[0] = s1
+    return outValue
+}
+
+// Solve the four-pole feedback path before advancing the stages. Each
+// stored integrator feeds the next sample, so keep the rounding order.
+func ladder(f: &mut Ladder, x: f64, g: f64, k: f64, drive: f64, bassComp: f64) -> f64 {
+    let G = g / (1.0 + g)
+    let G2 = G * G
+    let G3 = G2 * G
+    let G4 = G2 * G2
+    let S = G3 * f.S0 + G2 * f.S1 + G * f.S2 + f.S3
+    let xComp = x * (1.0 + bassComp * k)
+    var u = (xComp - k * S) / (1.0 + k * G4)
+    if drive > 1.001 {
+        u = math.TanhPadeF64(u * drive) / drive
+    }
+    let v0 = (u - f.S0) * G
+    let y0 = v0 + f.S0
+    f.S0 = y0 + v0
+    let v1 = (y0 - f.S1) * G
+    let y1 = v1 + f.S1
+    f.S1 = y1 + v1
+    let v2 = (y1 - f.S2) * G
+    let y2 = v2 + f.S2
+    f.S2 = y2 + v2
+    let v3 = (y2 - f.S3) * G
+    let y3 = v3 + f.S3
+    f.S3 = y3 + v3
+    return y3
+}
+
+func filter(b: &mut Filter, x: f64) -> f64 {
+    let y = b.B0 * x + b.Z1
+    b.Z1 = b.B1 * x - b.A1 * y + b.Z2
+    b.Z2 = b.B2 * x - b.A2 * y
+    return y
+}
+
+// Events split a span. Pitch and tone can still glide within the span,
+// so cache coefficients only while their inputs are unchanged. Velocity
+// and model are fixed for each sounding voice until the next event.
+struct Coefficients {
+    Key: i32,
+    WheelsReady: bool,
+    Wheel: [9]i32,
+    Note: f64,
+    Frequency: f64,
+    KeyTrack: f64,
+    Tone: f64,
+    Cutoff: f64,
+    Pan: f64,
+    Left: f64,
+    Right: f64,
+}
+
+func tune(c: &mut Coefficients, note: f64) -> f64 {
+    if c.Frequency == 0.0 || c.Note != note {
+        c.Frequency = 440.0 * math.Exp2ChebyshevF64((note - 69.0) / 12.0)
+        c.Note = note
+        c.KeyTrack = 0.0
+    }
+    return c.Frequency
+}
+
+func key_gains(bank: &Tables, c: &mut Coefficients, position: f64) {
+    if c.Pan != position || c.Left == 0.0 {
+        let angle = 0.25 * (position + 1.0)
+        c.Left = 1.4142135623730951 * sin_lookup(bank, 0.25 - 0.5 * angle)
+        c.Right = 1.4142135623730951 * sin_lookup(bank, 0.5 * angle)
+        c.Pan = position
+    }
+}
+
+func glide(v: &mut AnalogVoice) {
+    if v.CurrNote != v.TargetNote {
+        v.CurrNote = v.CurrNote + v.GlideAlpha * (v.TargetNote - v.CurrNote)
+        if math.abs(v.TargetNote - v.CurrNote) < 1.0e-05 {
+            v.CurrNote = v.TargetNote
+        }
+    }
+}
+
+func render_synth_voice(bank: &Tables, s: &AnalogState, v: &mut AnalogVoice, c: &mut Coefficients, slot: usize) -> Pair {
+    glide(v)
+    var sustainLvl: f64
+    var decayRate: f64
+    var fDecayRate: f64
+    var fSustain: f64
+    if v.Model == Prophet {
+        sustainLvl = 0.74
+        decayRate = 0.42
+        fDecayRate = 0.36
+        fSustain = 0.34
+    } else if v.Model == Juno {
+        sustainLvl = 0.8
+        decayRate = 0.52
+        fDecayRate = 0.44
+        fSustain = 0.4
+    } else {
+        sustainLvl = 0.72
+        decayRate = 0.3
+        fDecayRate = 0.22
+        fSustain = 0.22
+    }
+    if v.EnvStage == 0 {
+        v.Env = v.Env + s.AtkAlpha * (1.06 - v.Env)
+        if v.Env >= 1.0 {
+            v.Env = 1.0
+            v.EnvStage = 1
+        }
+        v.FEnv = v.FEnv + s.AtkAlpha * (1.06 - v.FEnv)
+        if v.FEnv > 1.0 {
+            v.FEnv = 1.0
+        }
+    } else if v.EnvStage == 1 {
+        let decA = 1.0 / (decayRate * s.Fs)
+        v.Env = v.Env + decA * (sustainLvl - v.Env)
+        let fDecA = 1.0 / (fDecayRate * s.Fs)
+        v.FEnv = v.FEnv + fDecA * (fSustain - v.FEnv)
+    } else {
+        v.Env = v.Env * s.RelMul
+        v.FEnv = v.FEnv * s.RelMul
+        if v.Env < 1.0e-06 {
+            v.Env = 0.0
+            v.FEnv = 0.0
+            v.Active = false
+            v.LastL = 0.0
+            v.LastR = 0.0
+            return Pair.{ L: 0.0, R: 0.0 }
+        }
+    }
+    let baseFreq = tune(c, v.CurrNote)
+    var driftCents = 0.0
+    if v.Model == Prophet || v.Model == Moog {
+        v.DriftPhase = wrap01(v.DriftPhase + v.DriftRate)
+        let slowDrift = 0.45 * sin_lookup(bank, v.DriftPhase)
+        driftCents = (v.DriftCents + slowDrift) * s.WarmthS
+        if v.Model == Moog {
+            driftCents = driftCents * 0.75
+        }
+    }
+    let f0 = baseFreq * math.Exp2ChebyshevF64(driftCents / 1200.0)
+    let maxK = 0.41 * s.Fs / f0
+    let maxKSub = 0.41 * s.Fs / (0.5 * f0)
+    let taper = upper_taper(f0)
+    let detuneScale = 0.28 + 0.72 * taper
+    let tone = s.ToneS
+    let res = s.ResS
+    let warmth = s.WarmthS
+    let press = s.PressureS
+    let velOpen = 0.42 + 0.58 * v.Vel
+    var accentBoost = 0.0
+    if v.Accent {
+        accentBoost = 0.34
+    }
+    var base: f64
+    var octaves: f64
+    var envOct: f64
+    var keyTrack: f64
+    var kRes: f64
+    var drive: f64
+    var bassComp: f64
+    var voiceGain: f64
+    var panScale: f64
+    if v.Model == Prophet {
+        base = 165.0
+        octaves = 5.85
+        envOct = (1.7 + accentBoost) * velOpen
+        keyTrack = 0.58
+        kRes = 3.48 * res
+        drive = 1.0 + 1.35 * warmth * taper
+        bassComp = 0.2
+        voiceGain = 0.55
+        panScale = 0.78
+    } else if v.Model == Juno {
+        base = 210.0
+        octaves = 5.4
+        envOct = (1.45 + 0.75 * accentBoost) * velOpen
+        keyTrack = 0.65
+        kRes = 3.38 * res
+        drive = 1.0 + 0.65 * warmth * taper
+        bassComp = 0.24
+        voiceGain = 0.56
+        panScale = 0.62
+    } else {
+        base = 135.0
+        octaves = 5.75
+        envOct = (2.35 + 1.3 * accentBoost) * velOpen
+        keyTrack = 0.5
+        kRes = 3.64 * res
+        drive = 1.0 + 2.15 * warmth * taper
+        if v.Accent {
+            drive = drive + 0.55 * taper
+        }
+        bassComp = 0.14
+        voiceGain = 0.58
+        panScale = 0.28
+    }
+    if c.Tone != tone || c.Cutoff == 0.0 {
+        c.Cutoff = base * math.Exp2ChebyshevF64(octaves * tone)
+        c.Tone = tone
+    }
+    if c.KeyTrack == 0.0 {
+        c.KeyTrack = math.Exp2ChebyshevF64(keyTrack * (v.CurrNote - 60.0) / 12.0)
+    }
+    let envRatio = math.Exp2ChebyshevF64(envOct * v.FEnv + 1.35 * press)
+    var jitter = 1.0
+    if v.Model == Prophet {
+        jitter = 1.0 + v.CutoffJitter * warmth
+    }
+    var fc = c.Cutoff * c.KeyTrack * (envRatio * jitter)
+    let maxCut = math.min(17500.0, 0.39 * s.Fs)
+    if fc > maxCut {
+        fc = maxCut
+    } else if fc < 28.0 {
+        fc = 28.0
+    }
+    let g = math.TanSmallF64(3.141592653589793 * fc / s.Fs2)
+    let sawBand = choose_band(saw_cutoffs[0..], maxK)
+    let invFs2 = 1.0 / s.Fs2
+    var sub0: f64
+    var sub1: f64
+    if v.Model == Prophet {
+        let triBand = choose_band(tri_cutoffs[0..], maxK)
+        let detSpread = (5.2 + 3.6 * warmth) * detuneScale
+        let inc1 = f0 * math.Exp2ChebyshevF64(-0.4 * detSpread / 1200.0) * invFs2
+        let inc2 = f0 * math.Exp2ChebyshevF64(0.6 * detSpread / 1200.0) * invFs2
+        let slotOff = (slot as f64) * 0.09
+        let pw = 0.44 + 0.1 * sin_lookup(bank, s.PwmPhase + slotOff)
+        for step in 0i32..2 {
+            v.Ph1 = wrap01(v.Ph1 + inc1)
+            v.Ph2 = wrap01(v.Ph2 + inc2)
+            let oscA = 0.76 * read_saw(bank, v.Ph1, sawBand) + 0.24 * read_tri(bank, v.Ph1, triBand)
+            let oscB = 0.62 * read_saw(bank, v.Ph2, sawBand) + 0.38 * read_pulse(bank, v.Ph2, pw, sawBand)
+            let raw = 0.64 * oscA + 0.42 * oscB
+            let y = ladder(&mut v.Ladder, raw, g, kRes, drive, bassComp)
+            if step == 0 {
+                sub0 = y
+            } else {
+                sub1 = y
+            }
+        }
+    } else if v.Model == Juno {
+        let subBand = choose_band(saw_cutoffs[0..], maxKSub)
+        let inc = f0 * invFs2
+        let incSub = 0.5 * f0 * invFs2
+        let pw = 0.5 + 0.22 * sin_lookup(bank, s.PwmPhase)
+        var subLvl = 0.28
+        if f0 > 480.0 {
+            subLvl = 0.22
+        }
+        for step in 0i32..2 {
+            v.Ph1 = wrap01(v.Ph1 + inc)
+            v.PhSub = wrap01(v.PhSub + incSub)
+            let saw = read_saw(bank, v.Ph1, sawBand)
+            let pls = read_pulse(bank, v.Ph1, pw, sawBand)
+            let subSq = read_pulse(bank, v.PhSub, 0.5, subBand)
+            let raw = 0.46 * saw + 0.48 * pls + subLvl * subSq
+            let y = ladder(&mut v.Ladder, raw, g, kRes, drive, bassComp)
+            if step == 0 {
+                sub0 = y
+            } else {
+                sub1 = y
+            }
+        }
+    } else {
+        let triBand = choose_band(tri_cutoffs[0..], maxK)
+        let subBand = choose_band(tri_cutoffs[0..], maxKSub)
+        let detCents = (3.6 + 2.6 * warmth) * detuneScale
+        let inc1 = f0 * invFs2
+        let inc2 = f0 * math.Exp2ChebyshevF64(-detCents / 1200.0) * invFs2
+        let inc3 = f0 * math.Exp2ChebyshevF64(detCents / 1200.0) * invFs2
+        let incSub = 0.5 * f0 * invFs2
+        var subMix = 0.0
+        if v.CurrNote >= 45.0 {
+            subMix = 0.18
+        }
+        for step in 0i32..2 {
+            v.Ph1 = wrap01(v.Ph1 + inc1)
+            v.Ph2 = wrap01(v.Ph2 + inc2)
+            v.Ph3 = wrap01(v.Ph3 + inc3)
+            v.PhSub = wrap01(v.PhSub + incSub)
+            let o1 = read_saw(bank, v.Ph1, sawBand)
+            let o2 = 0.75 * read_saw(bank, v.Ph2, sawBand) + 0.25 * read_pulse(bank, v.Ph2, 0.36, sawBand)
+            let o3 = 0.65 * read_saw(bank, v.Ph3, sawBand) + 0.35 * read_tri(bank, v.Ph3, triBand)
+            var raw = 0.5 * o1 + 0.3 * o2 + 0.3 * o3
+            if subMix > 0.0 {
+                raw = raw + subMix * read_tri(bank, v.PhSub, subBand)
+            }
+            let y = ladder(&mut v.Ladder, raw, g, kRes, drive, bassComp)
+            if step == 0 {
+                sub0 = y
+            } else {
+                sub1 = y
+            }
+        }
+    }
+    var outValue = downsample(bank, &mut v.Hb, sub0, sub1)
+    if v.Model == Juno {
+        let hOut = outValue - v.HpfIn + s.JunoHpfPole * v.HpfOut
+        v.HpfIn = outValue
+        v.HpfOut = hOut
+        outValue = 0.35 * outValue + 0.65 * hOut
+    }
+    var velAmp = 0.38 + 0.62 * v.Vel
+    if v.Accent {
+        velAmp = velAmp * 1.12
+    }
+    let amp = v.Env * velAmp * (voiceGain * (1.0 + 0.14 * press))
+    let sig = outValue * amp
+    var pan = slot_pan[slot] * (panScale * s.WidthS)
+    if v.CurrNote < 48.0 {
+        let bassKeep = math.max(0.25, (v.CurrNote - 24.0) / 24.0)
+        pan = pan * bassKeep
+    }
+    key_gains(bank, c, pan)
+    let l = sig * c.Left
+    let r = sig * c.Right
+    v.LastL = l
+    v.LastR = r
+    return Pair.{ L: l, R: r }
+}
+
+// Chorus and rotary speaker rings have power-of-two lengths.
+func read_delay_interp(buf: []f64, head: i32, delay: f64) -> f64 {
+    let mask = (buf.len as i32) - 1
+    let limit = (buf.len - 3) as f64
+    var delaySamples = delay
+    if delaySamples < 1.0 {
+        delaySamples = 1.0
+    } else if delaySamples > limit {
+        delaySamples = limit
+    }
+    let n = delaySamples as i32
+    let frac = delaySamples - (n as f64)
+    let i0 = (head - n) & mask
+    let i1 = (i0 - 1) & mask
+    let s0 = buf[i0]
+    return s0 + frac * (buf[i1] - s0)
+}
+
+func process_chorus(bank: &Tables, s: &mut AnalogState, inL: f64, inR: f64, model: u8) -> Pair {
+    s.ChorusPreLP[0] = s.ChorusPreLP[0] + s.ChorusPreA * (inL - s.ChorusPreLP[0])
+    s.ChorusPreLP[1] = s.ChorusPreLP[1] + s.ChorusPreA * (inR - s.ChorusPreLP[1])
+    s.ChorusBufL[s.ChorusHead] = s.ChorusPreLP[0]
+    s.ChorusBufR[s.ChorusHead] = s.ChorusPreLP[1]
+    var rate1: f64
+    var rate2: f64
+    var baseL: f64
+    var baseR: f64
+    var depth1: f64
+    var depth2: f64
+    var wetScale: f64
+    if model == Juno {
+        rate1 = 0.51 / s.Fs
+        rate2 = 0.86 / s.Fs
+        baseL = 0.0038 * s.Fs
+        baseR = 0.0041 * s.Fs
+        depth1 = 0.0017 * s.Fs
+        depth2 = 0.0009 * s.Fs
+        wetScale = 0.78
+    } else if model == Prophet {
+        rate1 = 0.39 / s.Fs
+        rate2 = 0.57 / s.Fs
+        baseL = 0.0072 * s.Fs
+        baseR = 0.0089 * s.Fs
+        depth1 = 0.0021 * s.Fs
+        depth2 = 0.0011 * s.Fs
+        wetScale = 0.6
+    } else {
+        rate1 = 0.43 / s.Fs
+        rate2 = 0.67 / s.Fs
+        baseL = 0.0064 * s.Fs
+        baseR = 0.0078 * s.Fs
+        depth1 = 0.0015 * s.Fs
+        depth2 = 0.0008 * s.Fs
+        wetScale = 0.45
+    }
+    s.ChorusLfo1 = wrap01(s.ChorusLfo1 + rate1)
+    s.ChorusLfo2 = wrap01(s.ChorusLfo2 + rate2)
+    let lfo1L = sin_lookup(bank, s.ChorusLfo1)
+    let lfo1R = -lfo1L
+    let lfo2L = sin_lookup(bank, s.ChorusLfo2)
+    let lfo2R = sin_lookup(bank, s.ChorusLfo2 + 0.25)
+    let modAmt = 0.45 + 0.55 * s.ChorusS
+    let dL = baseL + modAmt * (depth1 * lfo1L + depth2 * lfo2L)
+    let dR = baseR + modAmt * (depth1 * lfo1R + depth2 * lfo2R)
+    let tapL = read_delay_interp(s.ChorusBufL[0..], s.ChorusHead, dL)
+    let tapR = read_delay_interp(s.ChorusBufR[0..], s.ChorusHead, dR)
+    s.ChorusHead = (s.ChorusHead + 1) & 8191
+    s.ChorusPostLP[0] = s.ChorusPostLP[0] + s.ChorusPostA * (tapL - s.ChorusPostLP[0])
+    s.ChorusPostLP[1] = s.ChorusPostLP[1] + s.ChorusPostA * (tapR - s.ChorusPostLP[1])
+    var wetL = s.ChorusPostLP[0]
+    var wetR = s.ChorusPostLP[1]
+    if model == Juno {
+        let monoTap = 0.5 * (wetL + wetR)
+        let sideTap = 0.5 * (wetL - wetR)
+        wetL = monoTap + 1.28 * sideTap
+        wetR = monoTap - 1.28 * sideTap
+    }
+    let wetMid = 0.5 * (wetL + wetR)
+    let wetSide = 0.5 * (wetL - wetR)
+    wetL = wetMid + s.WidthS * wetSide
+    wetR = wetMid - s.WidthS * wetSide
+    let mix = s.ChorusS * wetScale
+    let dryGain = 1.0 - 0.32 * mix
+    let outL = dryGain * inL + mix * wetL
+    let outR = dryGain * inR + mix * wetR
+    return Pair.{ L: outL, R: outR }
+}
+
+func soft_limit_headroom(x: f64) -> f64 {
+    if x > 0.72 {
+        return 0.72 + 0.22 * math.TanhPadeF64((x - 0.72) / 0.22)
+    }
+    if x < -0.72 {
+        return -0.72 - 0.22 * math.TanhPadeF64((-x - 0.72) / 0.22)
+    }
+    return x
+}
+
+// Sweep a section of each delay line every 256 frames. Even when
+// flushing is disabled, advance the cursors for scalar continuation.
+func flush_subnormals(voices: []mut AnalogVoice, s: &mut AnalogState, flush: bool) {
+    if !flush {
+        s.ChorusSweepAt = (s.ChorusSweepAt + 256) & 8191
+        s.LeslieSweepAt = (s.LeslieSweepAt + 256) & 4095
+        return
+    }
+    s.ToneS = math.FlushSubnormalF64(s.ToneS)
+    s.ResS = math.FlushSubnormalF64(s.ResS)
+    s.WarmthS = math.FlushSubnormalF64(s.WarmthS)
+    s.ChorusS = math.FlushSubnormalF64(s.ChorusS)
+    s.WidthS = math.FlushSubnormalF64(s.WidthS)
+    s.PressureS = math.FlushSubnormalF64(s.PressureS)
+    s.StealL = math.FlushSubnormalF64(s.StealL)
+    s.StealR = math.FlushSubnormalF64(s.StealR)
+    s.DcInL = math.FlushSubnormalF64(s.DcInL)
+    s.DcOutL = math.FlushSubnormalF64(s.DcOutL)
+    s.DcInR = math.FlushSubnormalF64(s.DcInR)
+    s.DcOutR = math.FlushSubnormalF64(s.DcOutR)
+    s.ChorusPreLP[0] = math.FlushSubnormalF64(s.ChorusPreLP[0])
+    s.ChorusPreLP[1] = math.FlushSubnormalF64(s.ChorusPreLP[1])
+    s.ChorusPostLP[0] = math.FlushSubnormalF64(s.ChorusPostLP[0])
+    s.ChorusPostLP[1] = math.FlushSubnormalF64(s.ChorusPostLP[1])
+    let base = s.ChorusSweepAt
+    for i in 0i32..256 {
+        let idx = (base + i) & 8191
+        s.ChorusBufL[idx] = math.FlushSubnormalF64(s.ChorusBufL[idx])
+        s.ChorusBufR[idx] = math.FlushSubnormalF64(s.ChorusBufR[idx])
+    }
+    s.ChorusSweepAt = (base + 256) & 8191
+    s.B3PercEnv = math.FlushSubnormalF64(s.B3PercEnv)
+    s.B3PrePrev = math.FlushSubnormalF64(s.B3PrePrev)
+    s.B3HighPrev = math.FlushSubnormalF64(s.B3HighPrev)
+    s.B3SatLP = math.FlushSubnormalF64(s.B3SatLP)
+    flush_halfband(&mut s.B3PreHB)
+    s.LeslieLP1 = math.FlushSubnormalF64(s.LeslieLP1)
+    s.LeslieLP2 = math.FlushSubnormalF64(s.LeslieLP2)
+    s.HornToneL = math.FlushSubnormalF64(s.HornToneL)
+    s.HornToneR = math.FlushSubnormalF64(s.HornToneR)
+    let lBase = s.LeslieSweepAt
+    for i in 0i32..256 {
+        let idx = (lBase + i) & 4095
+        s.HornRing[idx] = math.FlushSubnormalF64(s.HornRing[idx])
+        s.DrumRing[idx] = math.FlushSubnormalF64(s.DrumRing[idx])
+    }
+    s.LeslieSweepAt = (lBase + 256) & 4095
+    for i in 0..voices.len {
+        let v = &mut voices[i]
+        if !v.Active {
+            continue
+        }
+        v.Env = math.FlushSubnormalF64(v.Env)
+        v.FEnv = math.FlushSubnormalF64(v.FEnv)
+        flush_ladder(&mut v.Ladder)
+        flush_halfband(&mut v.Hb)
+        v.HpfIn = math.FlushSubnormalF64(v.HpfIn)
+        v.HpfOut = math.FlushSubnormalF64(v.HpfOut)
+        v.EpFundEnv = math.FlushSubnormalF64(v.EpFundEnv)
+        v.EpH2Env = math.FlushSubnormalF64(v.EpH2Env)
+        v.EpH3Env = math.FlushSubnormalF64(v.EpH3Env)
+        v.EpBellEnv = math.FlushSubnormalF64(v.EpBellEnv)
+        v.EpThumpEnv = math.FlushSubnormalF64(v.EpThumpEnv)
+        v.EpBarkEnv = math.FlushSubnormalF64(v.EpBarkEnv)
+        v.EpToneLP = math.FlushSubnormalF64(v.EpToneLP)
+        v.EpToneLP2 = math.FlushSubnormalF64(v.EpToneLP2)
+        flush_filter(&mut v.EpMidPeak)
+        v.EpPickupDCIn = math.FlushSubnormalF64(v.EpPickupDCIn)
+        v.EpPickupDCOut = math.FlushSubnormalF64(v.EpPickupDCOut)
+        v.B3Gate = math.FlushSubnormalF64(v.B3Gate)
+        v.B3ClickEnv = math.FlushSubnormalF64(v.B3ClickEnv)
+        v.B3ClickState = math.FlushSubnormalF64(v.B3ClickState)
+        v.B3ClickLP = math.FlushSubnormalF64(v.B3ClickLP)
+    }
+}
+
+func fold_b3_wheel(key: i32) -> i32 {
+    var midi = key
+    while midi > 114 {
+        midi = midi - 12
+    }
+    while midi < 24 {
+        midi = midi + 12
+    }
+    return midi - 24
+}
+
+func step_b3_wheels(bank: &Tables, s: &mut AnalogState) {
+    for i in 0i32..91 {
+        let inc = s.WheelInc[i]
+        if inc == 0.0 {
+            s.WheelVal[i] = 0.0
+            continue
+        }
+        var p = s.WheelPhase[i] + inc
+        if p >= 1.0 {
+            p = p - 1.0
+        }
+        s.WheelPhase[i] = p
+        s.WheelVal[i] = sin_lookup(bank, p) * s.WheelGain[i]
+    }
+    s.B3PercEnv = s.B3PercEnv * s.B3PercDecay
+    if s.B3PercEnv < 1.0e-06 {
+        s.B3PercEnv = 0.0
+    }
+}
+
+func key_envelope(s: &AnalogState, v: &mut AnalogVoice, atkA: f64) -> bool {
+    if v.EnvStage == 0 {
+        v.Env = v.Env + atkA * (1.06 - v.Env)
+        if v.Env >= 1.0 {
+            v.Env = 1.0
+            v.EnvStage = 1
+        }
+    } else if v.EnvStage == 1 {
+        if v.EpFundEnv < 1.0e-05 {
+            v.Env = 0.0
+            v.Active = false
+            v.LastL = 0.0
+            v.LastR = 0.0
+            return false
+        }
+    } else {
+        v.Env = v.Env * s.RelMul
+        if v.Env < 1.0e-06 {
+            v.Env = 0.0
+            v.Active = false
+            v.LastL = 0.0
+            v.LastR = 0.0
+            return false
+        }
+    }
+    return true
+}
+
+func decay_partials(v: &mut AnalogVoice) {
+    v.EpFundEnv = v.EpFundEnv * v.EpFundDecay
+    v.EpH2Env = v.EpH2Env * v.EpH2Decay
+    v.EpH3Env = v.EpH3Env * v.EpH3Decay
+    v.EpBellEnv = v.EpBellEnv * v.EpBellDecay
+    v.EpThumpEnv = v.EpThumpEnv * v.EpThumpDecay
+    v.EpBarkEnv = v.EpBarkEnv * v.EpBarkDecay
+}
+
+func render_rhodes_voice(bank: &Tables, controls: &Controls, s: &AnalogState, v: &mut AnalogVoice, c: &mut Coefficients) -> Pair {
+    glide(v)
+    var atkA = s.EpRhodesAtkA
+    if controls.AttackMs > 20.0 {
+        atkA = s.AtkAlpha
+    }
+    if !key_envelope(s, v, atkA) {
+        return Pair.{ L: 0.0, R: 0.0 }
+    }
+    let f0 = tune(c, v.CurrNote)
+    let taper = upper_taper(f0)
+    let maxFreq = 0.4 * s.Fs
+    decay_partials(v)
+    let vel = v.Vel
+    var velBark = math.max(0.0, (vel - 0.38) / 0.62)
+    velBark = velBark * velBark
+    if v.Accent {
+        velBark = math.min(1.35, velBark + 0.35)
+    }
+    var h2Amp = 0.0
+    if 2.0 * f0 < maxFreq {
+        h2Amp = (0.025 + 0.22 * velBark + 0.06 * s.ToneS) * v.EpH2Env
+    }
+    var h3Amp = 0.0
+    if 3.0 * f0 < maxFreq {
+        h3Amp = (0.008 + 0.14 * velBark + 0.03 * s.ToneS) * v.EpH3Env
+    }
+    var h4Amp = 0.0
+    if 4.0 * f0 < maxFreq {
+        h4Amp = 0.065 * velBark * (v.EpH3Env * (0.4 + 0.6 * s.ToneS))
+    }
+    let bellRatio = 6.27
+    var bellAmp = 0.0
+    if bellRatio * f0 < maxFreq {
+        bellAmp = (0.075 + 0.15 * vel + 0.09 * s.ResS) * (v.EpBellEnv * (0.35 + 0.65 * s.ToneS))
+    }
+    let barkAmt = (0.04 + 1.65 * velBark + 0.45 * s.PressureS) * ((0.35 + 0.95 * s.WarmthS) * taper)
+    let barkDyn = barkAmt * (0.3 + 0.7 * v.EpBarkEnv)
+    let drive = 1.0 + 2.25 * barkDyn
+    let bias = 0.42 * math.min(1.25, barkDyn)
+    let tanhBias = math.TanhPadeF64(bias)
+    let inc = f0 / s.Fs2
+    let incBell = bellRatio * f0 / s.Fs2
+    let incThump = 118.0 / s.Fs2
+    var sub0: f64
+    var sub1: f64
+    for step in 0i32..2 {
+        v.EpPhase = wrap01(v.EpPhase + inc)
+        v.EpBellPhase = wrap01(v.EpBellPhase + incBell)
+        v.EpThumpPhase = wrap01(v.EpThumpPhase + incThump)
+        let p1 = sin_lookup(bank, v.EpPhase)
+        var tine = p1 * v.EpFundEnv
+        if h2Amp > 0.0 {
+            tine = tine + h2Amp * sin_lookup(bank, 2.0 * v.EpPhase + 0.25)
+        }
+        if h3Amp > 0.0 {
+            tine = tine + h3Amp * sin_lookup(bank, 3.0 * v.EpPhase)
+        }
+        if h4Amp > 0.0 {
+            tine = tine + h4Amp * sin_lookup(bank, 4.0 * v.EpPhase)
+        }
+        var pickup: f64
+        if drive > 1.01 {
+            let z = tine * drive + bias
+            pickup = (math.TanhPadeF64(z) - tanhBias) / drive
+        } else {
+            pickup = tine
+        }
+        if bellAmp > 0.0 {
+            pickup = pickup + bellAmp * sin_lookup(bank, v.EpBellPhase)
+        }
+        let thump = 0.055 * vel * (v.EpThumpEnv * sin_lookup(bank, v.EpThumpPhase))
+        pickup = pickup + thump
+        if step == 0 {
+            sub0 = pickup
+        } else {
+            sub1 = pickup
+        }
+    }
+    var sig = downsample(bank, &mut v.Hb, sub0, sub1)
+    let dcY = sig - v.EpPickupDCIn + s.EpDcPole * v.EpPickupDCOut
+    v.EpPickupDCIn = sig
+    v.EpPickupDCOut = dcY
+    sig = dcY
+    if c.Tone != s.ToneS || c.Cutoff == 0.0 {
+        var cutHz = 680.0 * math.Exp2ChebyshevF64(3.9 * s.ToneS + 0.8 * vel)
+        let cutMax = math.min(11500.0, 0.4 * s.Fs)
+        if cutHz > cutMax {
+            cutHz = cutMax
+        }
+        c.Cutoff = 1.0 - math.Exp2ChebyshevF64(-9.064720283654388 * cutHz / s.Fs)
+        c.Tone = s.ToneS
+    }
+    let lpA = c.Cutoff
+    v.EpToneLP = v.EpToneLP + lpA * (sig - v.EpToneLP)
+    sig = v.EpToneLP
+    let peakSig = filter(&mut v.EpMidPeak, sig)
+    sig = sig + 0.65 * s.ResS * (peakSig - sig)
+    var velAmp = 0.24 + 0.76 * vel
+    if v.Accent {
+        velAmp = velAmp * 1.1
+    }
+    let amp = v.Env * velAmp * (0.295 * (1.0 + 0.12 * s.PressureS))
+    sig = sig * amp
+    let keyPan = math.max(-0.55, math.min(0.55, (v.CurrNote - 60.0) / 36.0))
+    let pan = keyPan * (0.42 * s.WidthS)
+    key_gains(bank, c, pan)
+    let l = sig * c.Left
+    let r = sig * c.Right
+    v.LastL = l
+    v.LastR = r
+    return Pair.{ L: l, R: r }
+}
+
+func render_wurli_voice(bank: &Tables, controls: &Controls, s: &AnalogState, v: &mut AnalogVoice, c: &mut Coefficients) -> Pair {
+    glide(v)
+    var atkA = s.EpWurliAtkA
+    if controls.AttackMs > 20.0 {
+        atkA = s.AtkAlpha
+    }
+    if !key_envelope(s, v, atkA) {
+        return Pair.{ L: 0.0, R: 0.0 }
+    }
+    var f0 = tune(c, v.CurrNote)
+    if s.ChorusS > 0.0001 {
+        let vibCents = 3.2 * s.ChorusS * sin_lookup(bank, s.VibPhase)
+        f0 = f0 * math.Exp2ChebyshevF64(vibCents / 1200.0)
+    }
+    let taper = upper_taper(f0)
+    let maxFreq = 0.4 * s.Fs
+    decay_partials(v)
+    let vel = v.Vel
+    var velBark = math.max(0.0, (vel - 0.25) / 0.75)
+    if v.Accent {
+        velBark = math.min(1.35, velBark + 0.35)
+    }
+    let toneBright = 0.45 + 0.75 * s.ToneS
+    var h2Amp = 0.0
+    if 2.0 * f0 < maxFreq {
+        h2Amp = (0.34 + 0.24 * vel) * (v.EpH2Env * toneBright)
+    }
+    var h3Amp = 0.0
+    if 3.0 * f0 < maxFreq {
+        h3Amp = (0.22 + 0.24 * velBark + 0.14 * s.ResS) * (v.EpH3Env * toneBright)
+    }
+    var h4Amp = 0.0
+    if 4.0 * f0 < maxFreq {
+        h4Amp = (0.1 + 0.18 * velBark) * (v.EpH3Env * toneBright)
+    }
+    var h5Amp = 0.0
+    if 5.0 * f0 < maxFreq {
+        h5Amp = (0.04 + 0.13 * velBark) * (v.EpH3Env * toneBright)
+    }
+    let barkAmt = (0.25 + 1.45 * velBark + 0.55 * s.ResS + 0.45 * s.PressureS) * ((0.4 + 0.95 * s.WarmthS) * taper)
+    let barkDyn = barkAmt * (0.35 + 0.65 * v.EpBarkEnv)
+    let elecGain = 0.35 + 0.65 * math.min(1.3, barkDyn)
+    let inc = f0 / s.Fs2
+    let incKnock = 880.0 / s.Fs2
+    var sub0: f64
+    var sub1: f64
+    for step in 0i32..2 {
+        v.EpPhase = wrap01(v.EpPhase + inc)
+        v.EpThumpPhase = wrap01(v.EpThumpPhase + incKnock)
+        var reed = sin_lookup(bank, v.EpPhase) * v.EpFundEnv
+        if h2Amp > 0.0 {
+            reed = reed + h2Amp * sin_lookup(bank, 2.0 * v.EpPhase)
+        }
+        if h3Amp > 0.0 {
+            reed = reed + h3Amp * sin_lookup(bank, 3.0 * v.EpPhase)
+        }
+        if h4Amp > 0.0 {
+            reed = reed + h4Amp * sin_lookup(bank, 4.0 * v.EpPhase)
+        }
+        if h5Amp > 0.0 {
+            reed = reed + h5Amp * sin_lookup(bank, 5.0 * v.EpPhase)
+        }
+        var pickup: f64
+        if barkDyn > 0.01 {
+            let scaled = reed * elecGain
+            let q = 0.55 * math.TanhPadeF64(scaled / 0.55)
+            let elec = q / (1.0 - 0.56 * q)
+            pickup = elec / elecGain
+        } else {
+            pickup = reed
+        }
+        let knock = 0.06 * vel * (v.EpThumpEnv * sin_lookup(bank, v.EpThumpPhase))
+        pickup = pickup + knock
+        if step == 0 {
+            sub0 = pickup
+        } else {
+            sub1 = pickup
+        }
+    }
+    var sig = downsample(bank, &mut v.Hb, sub0, sub1)
+    let dcY = sig - v.EpPickupDCIn + s.EpDcPole * v.EpPickupDCOut
+    v.EpPickupDCIn = sig
+    v.EpPickupDCOut = dcY
+    sig = dcY
+    let peakSig = filter(&mut v.EpMidPeak, sig)
+    let midMix = 0.58 + 0.42 * s.ResS
+    sig = sig + midMix * (peakSig - sig)
+    if c.Tone != s.ToneS || c.Cutoff == 0.0 {
+        var cabCut = 1300.0 * math.Exp2ChebyshevF64(2.35 * s.ToneS + 0.45 * vel)
+        let cabMax = math.min(7200.0, 0.36 * s.Fs)
+        if cabCut > cabMax {
+            cabCut = cabMax
+        }
+        c.Cutoff = 1.0 - math.Exp2ChebyshevF64(-9.064720283654388 * cabCut / s.Fs)
+        c.Tone = s.ToneS
+    }
+    let lpA = c.Cutoff
+    v.EpToneLP = v.EpToneLP + lpA * (sig - v.EpToneLP)
+    v.EpToneLP2 = v.EpToneLP2 + lpA * (v.EpToneLP - v.EpToneLP2)
+    sig = 0.4 * v.EpToneLP + 0.6 * v.EpToneLP2
+    var velAmp = 0.28 + 0.72 * vel
+    if v.Accent {
+        velAmp = velAmp * 1.12
+    }
+    let amp = v.Env * velAmp * (0.24 * (1.0 + 0.14 * s.PressureS))
+    sig = sig * amp
+    let keyPan = math.max(-0.45, math.min(0.45, (v.CurrNote - 60.0) / 42.0))
+    let pan = keyPan * (0.32 * s.WidthS)
+    key_gains(bank, c, pan)
+    let l = sig * c.Left
+    let r = sig * c.Right
+    v.LastL = l
+    v.LastR = r
+    return Pair.{ L: l, R: r }
+}
+
+func process_rhodes_tremolo(bank: &Tables, s: &mut AnalogState, inL: f64, inR: f64) -> Pair {
+    let rateHz = 3.6 + 2.6 * s.ChorusS
+    s.TremPhase = wrap01(s.TremPhase + rateHz / s.Fs)
+    if s.ChorusS <= 1.0e-06 {
+        return Pair.{ L: inL, R: inR }
+    }
+    let lfoL = sin_lookup(bank, s.TremPhase)
+    let lfoR = sin_lookup(bank, s.TremPhase + 0.5 * s.WidthS)
+    let depth = 0.78 * s.ChorusS
+    let gL = 1.0 - depth * (0.44 - 0.44 * lfoL)
+    let gR = 1.0 - depth * (0.44 - 0.44 * lfoR)
+    let comp = 1.0 + 0.32 * depth
+    return Pair.{ L: inL * (gL * comp), R: inR * (gR * comp) }
+}
+
+func process_wurli_vibrato(bank: &Tables, s: &mut AnalogState, inL: f64, inR: f64) -> Pair {
+    s.VibPhase = wrap01(s.VibPhase + 5.8 / s.Fs)
+    if s.ChorusS <= 1.0e-06 {
+        return Pair.{ L: inL, R: inR }
+    }
+    let lfoL = sin_lookup(bank, s.VibPhase)
+    let lfoR = sin_lookup(bank, s.VibPhase + 0.14 * s.WidthS)
+    let depth = 0.72 * s.ChorusS
+    let gL = 1.0 - depth * (0.42 - 0.42 * lfoL)
+    let gR = 1.0 - depth * (0.42 - 0.42 * lfoR)
+    let comp = 1.0 + 0.28 * depth
+    return Pair.{ L: inL * (gL * comp), R: inR * (gR * comp) }
+}
+
+// All contacts listen to the same tonewheels and drawbars. Apply the
+// click and key gate per voice, after summing the selected harmonics.
+struct Registration {
+    Level: [9]f64,
+    Normalization: f64,
+    Percussion: f64,
+}
+
+func register_wheels(s: &AnalogState, r: &mut Registration) {
+    let t = s.ToneS
+    let t2 = t * t
+    r.Level[0] = 0.52 + 0.1 * t
+    r.Level[1] = 0.24 + 0.32 * t
+    r.Level[2] = 1.0
+    r.Level[3] = 0.22 + 0.64 * t
+    r.Level[4] = 0.06 + 0.46 * t
+    r.Level[5] = 0.04 + 0.48 * t
+    r.Level[6] = 0.24 * t2
+    r.Level[7] = 0.36 * t2
+    r.Level[8] = 0.46 * t2
+    for d in 6i32..9 {
+        if r.Level[d] <= 0.001 {
+            r.Level[d] = 0.0
+        }
+    }
+    if s.ResS > 0.3 {
+        r.Level[8] = r.Level[8] * (1.0 - 0.45 * s.ResS)
+    }
+    r.Normalization = 1.0 / (1.0 + 0.45 * t)
+    r.Percussion = 0.0
+    if s.ResS > 0.005 && s.B3PercEnv > 1.0e-05 {
+        r.Percussion = 0.85 * s.ResS * s.B3PercEnv
+    }
+}
+
+func render_b3_voice(s: &AnalogState, v: &mut AnalogVoice, c: &mut Coefficients, r: &Registration) -> f64 {
+    if v.Held {
+        v.B3Gate = v.B3Gate + s.B3AtkAlpha * (1.0 - v.B3Gate)
+    } else {
+        v.B3Gate = v.B3Gate * s.B3RelMul
+        if v.B3Gate < 1.0e-06 && v.B3ClickEnv < 1.0e-06 {
+            v.B3Gate = 0.0
+            v.B3ClickEnv = 0.0
+            v.Env = 0.0
+            v.Active = false
+            v.LastL = 0.0
+            v.LastR = 0.0
+            return 0.0
+        }
+    }
+    v.Env = v.B3Gate
+    var note = v.MidiNote
+    if v.CurrNote != v.TargetNote {
+        v.CurrNote = v.CurrNote + v.GlideAlpha * (v.TargetNote - v.CurrNote)
+        if math.abs(v.TargetNote - v.CurrNote) < 1.0e-05 {
+            v.CurrNote = v.TargetNote
+        }
+        note = (math.RoundF64(v.CurrNote) as i32)
+    }
+    if !c.WheelsReady || c.Key != note {
+        for d in 0i32..9 {
+            c.Wheel[d] = fold_b3_wheel(note + drawbars[d])
+        }
+        c.WheelsReady = true
+        c.Key = note
+    }
+    var tone = 0.0
+    for d in 0i32..9 {
+        let level = r.Level[d]
+        if level != 0.0 {
+            tone = tone + level * s.WheelVal[c.Wheel[d]]
+        }
+    }
+    if r.Percussion != 0.0 {
+        let percSig = 0.55 * s.WheelVal[c.Wheel[3]] + 0.65 * s.WheelVal[c.Wheel[4]]
+        tone = tone + r.Percussion * percSig
+    }
+    var velScale = 0.72 + 0.28 * v.Vel
+    if v.Accent {
+        velScale = velScale * 1.12
+    }
+    var sig = tone * r.Normalization * (v.B3Gate * (0.222 * velScale))
+    if v.B3ClickEnv > 1.0e-05 {
+        var x = v.B3Noise
+        x = x ^ x << 13
+        x = x ^ x >> 17
+        x = x ^ x << 5
+        v.B3Noise = x
+        let n = ((x as i32) as f64) / 2.147483648e+09
+        v.B3ClickState = v.B3ClickState + s.B3ClickAlpha * (n - v.B3ClickState)
+        v.B3ClickLP = v.B3ClickLP + 0.4 * s.B3ClickAlpha * (v.B3ClickState - v.B3ClickLP)
+        let clickBP = v.B3ClickState - v.B3ClickLP
+        let clickGain = 1.05 * (0.65 + 0.35 * s.ToneS)
+        sig = sig + v.B3ClickEnv * clickGain * clickBP
+        v.B3ClickEnv = v.B3ClickEnv * s.B3ClickDecay
+    }
+    v.LastL = sig
+    v.LastR = sig
+    return sig
+}
+
+func b3_tube_sat(x: f64, drive: f64) -> f64 {
+    let u = x * drive
+    let y = math.TanhPadeF64(u + 0.06 * (u * u))
+    return y / drive
+}
+
+func process_b3_master(bank: &Tables, s: &mut AnalogState, mono: f64) -> Pair {
+    let swell = 1.0 + 0.25 * s.PressureS
+    let in = mono * swell
+    s.B3SatLP = s.B3SatLP + s.B3SatA * (in - s.B3SatLP)
+    let satLow = s.B3SatLP
+    let satHigh = in - satLow
+    let midLow = 0.5 * (s.B3PrePrev + satLow)
+    s.B3PrePrev = satLow
+    let midHigh = 0.5 * (s.B3HighPrev + satHigh)
+    s.B3HighPrev = satHigh
+    let tubeDrive = 1.0 + 2.4 * s.WarmthS
+    var pre0: f64
+    var pre1: f64
+    if tubeDrive > 1.01 {
+        pre0 = b3_tube_sat(midLow, tubeDrive) + midHigh
+        pre1 = b3_tube_sat(satLow, tubeDrive) + satHigh
+    } else {
+        pre0 = midLow + midHigh
+        pre1 = satLow + satHigh
+    }
+    let driven = downsample(bank, &mut s.B3PreHB, pre0, pre1)
+    s.LeslieLP1 = s.LeslieLP1 + s.LeslieCrossA * (driven - s.LeslieLP1)
+    s.LeslieLP2 = s.LeslieLP2 + s.LeslieCrossA * (s.LeslieLP1 - s.LeslieLP2)
+    let drumIn = s.LeslieLP2
+    let hornIn = driven - drumIn
+    s.HornRing[s.LeslieHead] = hornIn
+    s.DrumRing[s.LeslieHead] = drumIn
+    let speedFrac = math.max(0.0, (s.ChorusS - 0.3) / 0.7)
+    let hTarget = 0.8 + 5.85 * speedFrac
+    let dTarget = 0.68 + 5.15 * speedFrac
+    var hAlpha = s.HornFallA
+    if hTarget > s.HornSpeed {
+        hAlpha = s.HornRiseA
+    }
+    var dAlpha = s.DrumFallA
+    if dTarget > s.DrumSpeed {
+        dAlpha = s.DrumRiseA
+    }
+    s.HornSpeed = s.HornSpeed + hAlpha * (hTarget - s.HornSpeed)
+    s.DrumSpeed = s.DrumSpeed + dAlpha * (dTarget - s.DrumSpeed)
+    s.HornPhase = wrap01(s.HornPhase + s.HornSpeed / s.Fs)
+    s.DrumPhase = wrap01(s.DrumPhase - s.DrumSpeed / s.Fs)
+    let rotaryMix = math.min(1.0, 3.0 * s.ChorusS)
+    let micSpread = 0.18 * s.WidthS
+    var wet: [2]f64
+    let offsets: [2]f64 = [-micSpread, micSpread]
+    for ch in 0i32..2 {
+        let off = offsets[ch]
+        let hSin = sin_lookup(bank, s.HornPhase + off)
+        let hCos = sin_lookup(bank, s.HornPhase + off + 0.25)
+        let dSin = sin_lookup(bank, s.DrumPhase - off)
+        let dCos = sin_lookup(bank, s.DrumPhase - off + 0.25)
+        let hDel = s.LeslieHornDelay + s.LeslieHornSwing * hSin
+        let dDel = s.LeslieDrumDelay + s.LeslieDrumSwing * dSin
+        var hTap = read_delay_interp(s.HornRing[0..], s.LeslieHead, hDel)
+        let dTap = read_delay_interp(s.DrumRing[0..], s.LeslieHead, dDel)
+        let shadeA = 0.42 + 0.38 * (0.5 + 0.5 * hCos)
+        if ch == 0 {
+            s.HornToneL = s.HornToneL + shadeA * (hTap - s.HornToneL)
+            hTap = 0.55 * hTap + 0.45 * s.HornToneL
+        } else {
+            s.HornToneR = s.HornToneR + shadeA * (hTap - s.HornToneR)
+            hTap = 0.55 * hTap + 0.45 * s.HornToneR
+        }
+        let hAM = 0.72 + 0.32 * hCos
+        let dAM = 0.86 + 0.16 * dCos
+        wet[ch] = hTap * hAM + dTap * dAM
+    }
+    s.LeslieHead = (s.LeslieHead + 1) & 4095
+    let outL = driven + rotaryMix * (wet[0] - driven)
+    let outR = driven + rotaryMix * (wet[1] - driven)
+    return Pair.{ L: outL, R: outR }
+}
+
+// The host splits at events. Up to twelve slots share this stereo bus.
+@assert_fact(allocates == none)
+@export("analog_block")
+func AnalogBlock(bank: &Tables, controls: &Controls, voices: []mut AnalogVoice, s: &mut AnalogState, flush: bool, left: []mut f32, right: []mut f32) {
+    var registration: Registration
+    var coeff: [12]Coefficients
+    guard right.len == left.len && voices.len <= coeff.len else {
+        return
+    }
+    for frame in 0..left.len {
+        s.ToneS = s.ToneS + s.AlphaCtrl * (controls.Tone - s.ToneS)
+        s.ResS = s.ResS + s.AlphaCtrl * (controls.Res - s.ResS)
+        s.WarmthS = s.WarmthS + s.AlphaCtrl * (controls.Warmth - s.WarmthS)
+        s.ChorusS = s.ChorusS + s.AlphaCtrl * (controls.Chorus - s.ChorusS)
+        s.WidthS = s.WidthS + s.AlphaCtrl * (controls.Width - s.WidthS)
+        s.PressureS = s.PressureS + s.AlphaCtrl * (s.PressureT - s.PressureS)
+        s.PwmPhase = wrap01(s.PwmPhase + 0.66 / s.Fs)
+        // An old model can still be releasing notes after a switch.
+        var needB3 = controls.Model == B3
+        if !needB3 {
+            for i in 0..voices.len {
+                if voices[i].Active && voices[i].Model == B3 {
+                    needB3 = true
+                    break
+                }
+            }
+        }
+        if needB3 {
+            step_b3_wheels(bank, s)
+            register_wheels(s, &mut registration)
+        }
+        var sumL = s.StealL
+        var sumR = s.StealR
+        s.StealL = s.StealL * s.StealDecay
+        s.StealR = s.StealR * s.StealDecay
+        var b3Sum = 0.0
+        for i in 0..voices.len {
+            let v = &mut voices[i]
+            if !v.Active {
+                continue
+            }
+            if v.Model == Prophet || v.Model == Juno || v.Model == Moog {
+                let pair = render_synth_voice(bank, s, v, &mut coeff[i], i)
+                sumL = sumL + pair.L
+                sumR = sumR + pair.R
+            } else if v.Model == Rhodes {
+                let pair = render_rhodes_voice(bank, controls, s, v, &mut coeff[i])
+                sumL = sumL + pair.L
+                sumR = sumR + pair.R
+            } else if v.Model == Wurli {
+                let pair = render_wurli_voice(bank, controls, s, v, &mut coeff[i])
+                sumL = sumL + pair.L
+                sumR = sumR + pair.R
+            } else if v.Model == B3 {
+                b3Sum = b3Sum + render_b3_voice(s, v, &mut coeff[i], &registration)
+            }
+        }
+        if controls.Model != B3 && b3Sum != 0.0 {
+            sumL = sumL + b3Sum
+            sumR = sumR + b3Sum
+        }
+        var outL: f64
+        var outR: f64
+        if controls.Model == Prophet || controls.Model == Juno || controls.Model == Moog {
+            let pair = process_chorus(bank, s, sumL, sumR, controls.Model)
+            outL = pair.L
+            outR = pair.R
+        } else if controls.Model == Rhodes {
+            let pair = process_rhodes_tremolo(bank, s, sumL, sumR)
+            outL = pair.L
+            outR = pair.R
+        } else if controls.Model == Wurli {
+            let pair = process_wurli_vibrato(bank, s, sumL, sumR)
+            outL = pair.L
+            outR = pair.R
+        } else if controls.Model == B3 {
+            let pair = process_b3_master(bank, s, b3Sum)
+            outL = sumL + pair.L
+            outR = sumR + pair.R
+        }
+        var yL = outL - s.DcInL + s.DcPole * s.DcOutL
+        s.DcInL = outL
+        s.DcOutL = yL
+        var yR = outR - s.DcInR + s.DcPole * s.DcOutR
+        s.DcInR = outR
+        s.DcOutR = yR
+        yL = soft_limit_headroom(yL)
+        yR = soft_limit_headroom(yR)
+        s.Frames = s.Frames + 1
+        if s.Frames % 256 == 0 {
+            flush_subnormals(voices, s, flush)
+        }
+        var leftOutput = yL as f32
+        var rightOutput = yR as f32
+        if flush {
+            leftOutput = math.FlushSubnormalF32(leftOutput)
+            rightOutput = math.FlushSubnormalF32(rightOutput)
+        }
+        left[frame] = leftOutput
+        right[frame] = rightOutput
+    }
+}

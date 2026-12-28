@@ -496,10 +496,8 @@ func studio_digests() -> i32 {
 }
 
 func main() -> i32 {
-    let sample_check = studio_digests()
-    if sample_check != 0 {
-        return sample_check
-    }
+    if os.argc() == 2 && os.argv(1) == "--compat" { return studio_digests() }
+    if os.argc() != 1 { return 2 }
     let room = studio_kits()
     if room != 0 {
         return room
