@@ -516,7 +516,7 @@ func modern_metal(
         var freq = bronzeBase * bronzeRatios[i]
         let maxF = 0.41 * fs
         while freq > maxF {
-            freq = freq * 0.6180339887
+            freq *= 0.6180339887
         }
         st.metalFreq[i] = freq / fs
         st.metalPhase[i] = ((i as f64) * 0.173) + (0.09 * jitter)
@@ -660,9 +660,9 @@ func modern_tom(
     var weights: [5]f64 = [0.66, 0.38, 0.26, 0.17, 0.11]
     var baseTau = (0.32 * prof.tomDecay) * decEff
     if lane == LT {
-        baseTau = baseTau * 1.25
+        baseTau *= 1.25
     } else if lane == HT {
-        baseTau = baseTau * 0.82
+        baseTau *= 0.82
     }
     var bendTau = 0.018
     var bp0Hz = 2100.0 + (900.0 * st.hardness)

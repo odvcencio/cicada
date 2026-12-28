@@ -89,7 +89,7 @@ func design_peak(phases: usize) {
             sum += value
         }
         for tap in 0..24 {
-            peak_filter.Coeff[phase][tap] = peak_filter.Coeff[phase][tap] / sum
+            peak_filter.Coeff[phase][tap] /= sum
         }
     }
 }

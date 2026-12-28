@@ -107,7 +107,7 @@ func drive_channel(s: &mut DriveStage, channel: usize, data: []mut f32) {
     }
     c.UpAt = kudadsp.Upsample64(drive_coeff[..], c.Up[..], c.UpAt, drive_src[..n], drive_up[..2 * n])
     for i in 0..2 * n {
-        drive_up[i] = drive_up[i] * s.Pre
+        drive_up[i] *= s.Pre
     }
     kudadsp.DriveShape(drive_up[..2 * n], drive_wet[..2 * n], s.Shape)
     c.DownAt = kudadsp.Decimate64(drive_coeff[..], c.Down[..], c.DownAt, drive_wet[..2 * n], drive_down[..n])

@@ -7,9 +7,9 @@ func strike_noise(st: &mut KitStrike) -> f64 {
     if x == 0 {
         x = 0x6d2b79f5
     }
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
-    x = x ^ (x << 5)
+    x ^= (x << 13)
+    x ^= (x >> 17)
+    x ^= (x << 5)
     st.rng = x
     return ((x as i32) as f64) / 2147483648.0
 }

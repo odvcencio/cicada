@@ -250,7 +250,7 @@ func add_bus(node: usize) -> bool {
         if (seen & bit) != 0 {
             return reject("repeated bus setting")
         }
-        seen = seen | bit
+        seen |= bit
         i = tree[i].After
     }
     if index >= 3 && bus.Solo {

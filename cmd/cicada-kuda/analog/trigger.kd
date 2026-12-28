@@ -116,7 +116,7 @@ func trigger(
         v.Env = 1.0
         v.B3ClickEnv = 0.55 + 0.45 * v.Vel
         if v.Accent {
-            v.B3ClickEnv = v.B3ClickEnv * 1.25
+            v.B3ClickEnv *= 1.25
         }
         v.B3Noise = random(t) | 1
         if t.Held == 0 || v.Accent {

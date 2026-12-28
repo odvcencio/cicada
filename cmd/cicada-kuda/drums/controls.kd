@@ -166,7 +166,7 @@ func numeric(i: usize, key: usize, token: str, result: &mut f64) -> bool {
     }
     var value = parsed.val
     if time {
-        value = value / 1000.0
+        value /= 1000.0
     }
     if !allowed(i, key, value) {
         return false
@@ -318,7 +318,7 @@ func studio_control(settings: &mut Controls, field: str, token: str) -> bool {
         }
     }
     settings.studio = p
-    settings.studio_mask = settings.studio_mask | bit
+    settings.studio_mask |= bit
     return true
 }
 
@@ -400,6 +400,6 @@ func SetControl(settings: &mut Controls, field: str, token: str) -> bool {
         return false
     }
     settings.lanes[i].values[key] = value
-    settings.lanes[i].mask = settings.lanes[i].mask | bit
+    settings.lanes[i].mask |= bit
     return true
 }

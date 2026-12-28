@@ -285,7 +285,7 @@ func loops() -> bool {
                 return false
             }
         }
-        start = start + n
+        start += n
     }
     sampler.ResetBanks()
     return !sampler.NoteOn(1, 61, 127) && !sampler.Block(0, a[..], b[..])

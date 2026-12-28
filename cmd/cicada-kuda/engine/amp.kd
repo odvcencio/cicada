@@ -62,7 +62,7 @@ func prepare_amp(s: &mut AmpState, p: &schedule.Insert, rate: u32) {
         total += s.Response[i]
     }
     for i in 0..s.Response.len {
-        s.Response[i] = s.Response[i] / total
+        s.Response[i] /= total
     }
 }
 

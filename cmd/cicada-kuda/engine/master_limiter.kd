@@ -130,7 +130,7 @@ func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
             sum += sinc * window
         }
         for i in 0..64 {
-            s.Detector.Taps[i][phase] = s.Detector.Taps[i][phase] / sum
+            s.Detector.Taps[i][phase] /= sum
         }
     }
 }

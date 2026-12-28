@@ -25,7 +25,7 @@ func pulse(path: str, file: str) -> !i32 uses /fs:rw {
     if sampler.PCM(0, false).len != 0 || sampler.Zones(0).len != 0 { return 14 }
     var damaged: [75]u8
     for i in 0..bytes.len { damaged[i] = bytes[i] }
-    damaged[20] = damaged[20] ^ 1
+    damaged[20] ^= 1
     if fs.write_file(file, damaged[..])? != bytes.len { return 15 }
     if (sampler.Load(path, expected) ?? sampler.BankLimit) != sampler.BankLimit { return 16 }
     return 0

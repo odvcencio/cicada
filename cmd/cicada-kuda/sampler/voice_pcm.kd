@@ -50,7 +50,7 @@ func valid_cycles(regions: []Zone) -> bool {
                 if z.Count != other.Count || (seen & mask) != 0 || z.KeyLow != other.KeyLow || z.KeyHigh != other.KeyHigh || z.VelocityLow != other.VelocityLow || z.VelocityHigh != other.VelocityHigh || z.OneShot != other.OneShot || z.ChokeGroup != other.ChokeGroup || z.ChokeSustain != other.ChokeSustain {
                     return false
                 }
-                seen = seen | mask
+                seen |= mask
             }
         }
         if seen != (1u64 << (z.Count as u64)) - 1 {
@@ -103,8 +103,8 @@ func AddPCM(config: &Config, regions: []Zone, left: []f32, right: []f32) -> usiz
     assets[asset_count] = asset.{ Offset: used, Frames: left.len, Right: second, Rate: regions[0].Rate }
     banks[id] = bank.{ Options: *config, Start: zone_count, Stop: zone_count + regions.len }
     used = used + left.len + right.len
-    zone_count = zone_count + regions.len
-    asset_count = asset_count + 1
-    bank_count = bank_count + 1
+    zone_count += regions.len
+    asset_count += 1
+    bank_count += 1
     return id
 }

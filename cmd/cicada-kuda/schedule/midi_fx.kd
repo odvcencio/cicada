@@ -69,7 +69,7 @@ func configure_fx(fx: &mut MidiFx, name: str, value: str) -> bool {
         }
     }
     if (fx.Seen & bit) != 0 { return reject("duplicate pattern MIDI effect") }
-    fx.Seen = fx.Seen | bit
+    fx.Seen |= bit
     return true
 }
 

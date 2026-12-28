@@ -274,7 +274,7 @@ func read_mod_route(node: usize, fastest: u64) -> bool {
     }
     mod_routes[mod_route_count] = route
     mod_route_count += 1
-    mod_targets[track] = mod_targets[track] | route.Kind
+    mod_targets[track] |= route.Kind
     return true
 }
 

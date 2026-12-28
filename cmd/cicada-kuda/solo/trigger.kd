@@ -10,8 +10,8 @@ func next_rng(state: u32) -> u32 {
     if x == 0 {
         x = 0x6d2b79f5
     }
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
+    x ^= (x << 13)
+    x ^= (x >> 17)
     return x ^ (x << 5)
 }
 

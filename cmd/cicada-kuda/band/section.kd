@@ -33,7 +33,7 @@ func unit_hash(x: u64) -> f64 {
 }
 
 func next(rng: &mut u64) -> f64 {
-    *rng = *rng + STEP
+    *rng += STEP
     return unit_hash(*rng)
 }
 

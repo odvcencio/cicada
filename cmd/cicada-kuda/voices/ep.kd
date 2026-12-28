@@ -117,12 +117,12 @@ func ep_tune(bank: &mut ep_bank, patch: &ElectricPatch, rate: f64, ratios: []f64
             let angle = tau * partial / fs
             var t60 = decay / (1.0 + 0.34 * ((m * m) as f64))
             if !patch.Reed && m == 1 {
-                t60 = t60 * 0.82
+                t60 *= 0.82
             } else if m >= 1 {
                 var h = (m as f64) - 2.0
                 var time = 0.6
                 if patch.Reed {
-                    h = h + 1.0
+                    h += 1.0
                     time = 0.5
                 }
                 t60 = math.min(t60, time * upper / (1.0 + 0.7 * h * h))

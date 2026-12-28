@@ -151,8 +151,8 @@ func seed32(h: u64) -> u32 {
 
 func advance32(input: u32) -> u32 {
     var x = input
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
+    x ^= (x << 13)
+    x ^= (x >> 17)
     return x ^ (x << 5)
 }
 

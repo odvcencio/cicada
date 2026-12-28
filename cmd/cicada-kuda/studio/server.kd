@@ -18,7 +18,7 @@ func Send(fd: i32, data: []u8) -> bool uses /net:rw {
         if sent.err != 0 || sent.val == 0 {
             return false
         }
-        pos = pos + sent.val
+        pos += sent.val
     }
     return true
 }
@@ -141,7 +141,7 @@ func readEdit(query: []u8, frames: usize, edit: &mut clip.Edit) -> bool {
         if bit == 0 || (seen & bit) != 0 {
             return false
         }
-        seen = seen | bit
+        seen |= bit
         let parsed = text.ParseU64(digits[0..n])
         if parsed.is_none() { return false }
         let num = parsed.val

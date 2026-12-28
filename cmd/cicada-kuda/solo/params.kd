@@ -116,6 +116,6 @@ func Set(p: &mut Params, field: str, value: str) -> bool {
             p.GlideMs = v.val
         }
     }
-    p.seen = p.seen | bit
+    p.seen |= bit
     return true
 }

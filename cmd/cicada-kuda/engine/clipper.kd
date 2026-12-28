@@ -24,7 +24,7 @@ func bessel_i0(x: f64) -> f64 {
     var term = 1.0
     var sum = 1.0
     for i in 1..31 {
-        term = term * (x * x / (4.0 * ((i * i) as f64)))
+        term *= (x * x / (4.0 * ((i * i) as f64)))
         sum += term
     }
     return sum
@@ -47,7 +47,7 @@ func clip_kernel() {
         sum += clip_taps[i]
     }
     for i in 0..63 {
-        clip_taps[i] = clip_taps[i] / sum
+        clip_taps[i] /= sum
         if i % 2 == 0 {
             clip_even[i / 2] = 2.0 * clip_taps[i]
         } else {

@@ -216,8 +216,8 @@ func studio_frame(s: &mut StudioKit) -> Stroke {
     let transR = math.max(0.0, s.punchFastR - s.punchSlowR)
     let liftL = 1.0 + (s.punchMix * math.min(1.5, (transL * 4.0)))
     let liftR = 1.0 + (s.punchMix * math.min(1.5, (transR * 4.0)))
-    mixL = mixL * liftL
-    mixR = mixR * liftR
+    mixL *= liftL
+    mixR *= liftR
     mixL = biquad_step(&mut s.toneL, mixL)
     mixR = biquad_step(&mut s.toneR, mixR)
     if s.lofiBusLP {

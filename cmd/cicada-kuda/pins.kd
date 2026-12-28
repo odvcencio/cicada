@@ -72,7 +72,7 @@ func hash_field(state: &mut crypto.Sha256State, data: []u8) {
     var size = data.len as u64
     for i in 0usize..8usize {
         length[7 - i] = size as u8
-        size = size >> 8
+        size >>= 8
     }
     crypto.Sha256Update(state, length[..])
     crypto.Sha256Update(state, data)

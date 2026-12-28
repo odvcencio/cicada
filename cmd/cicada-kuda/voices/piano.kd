@@ -97,7 +97,7 @@ func tune_grand(index: usize, rate: f64) {
             }
             k.Modes[k.Count] = m
             k.Count += 1
-            k.Compliance = k.Compliance + m.Strike * m.SubS * m.Impulse * m.SubDecay
+            k.Compliance += m.Strike * m.SubS * m.Impulse * m.SubDecay
         }
     }
 }

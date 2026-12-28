@@ -36,7 +36,7 @@ func render(rate: u32, accent: bool, restore: bool) -> u64 {
             var bits = math.f32_bits(l[i])
             for j in 0..4 {
                 h = (h ^ ((bits & 255) as u64)) * 1099511628211u64
-                bits = bits >> 8
+                bits >>= 8
             }
         }
     }

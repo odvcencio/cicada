@@ -310,7 +310,7 @@ func unit_draw(value: u64) -> f64 {
     var x = value
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebu64
-    x = x ^ (x >> 31)
+    x ^= (x >> 31)
     return ((x >> 11) as f64) / 9007199254740992.0 * 2.0 - 1.0
 }
 

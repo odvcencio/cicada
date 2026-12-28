@@ -35,7 +35,7 @@ func span(initial: u64, n: usize) -> u64 {
             h = (h ^ (math.f32_bits(left[j]) as u64)) * 1099511628211u64
             h = (h ^ (math.f32_bits(right[j]) as u64)) * 1099511628211u64
         }
-        i = i + take
+        i += take
     }
     return h
 }

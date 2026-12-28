@@ -700,7 +700,7 @@ func add_effect(node: usize, edition: u32) -> bool {
                 if bit == 0 || (seen & bit) != 0 {
                     return reject("invalid effect preset parameter")
                 }
-                seen = seen | bit
+                seen |= bit
             }
             item = tree[item].After
         }
@@ -713,7 +713,7 @@ func add_effect(node: usize, edition: u32) -> bool {
         if bit == 0 || (seen & bit) != 0 {
             return reject("invalid or repeated insert parameter")
         }
-        seen = seen | bit
+        seen |= bit
         i = tree[i].After
     }
     p.Index = effect_count

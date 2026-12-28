@@ -100,7 +100,7 @@ func buzz(q: &mut StrokeQueue, seed: u64, frame: usize, velocity: u8, pressure: 
         c.Frame = frame + milliseconds(math.max(delta, 1.0), rate)
     }
     c.Zone = 1
-    c.Id = c.Id ^ seed
+    c.Id ^= seed
     if c.Id == 0 {
         c.Id = 1
     }

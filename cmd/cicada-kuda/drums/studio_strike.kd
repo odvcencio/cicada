@@ -11,26 +11,26 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         let freq = st.freqBase * (1.0 + st.pitchFast + st.pitchSlow)
         st.phase0 = cycle_phase(st.phase0 + freq / fs)
         st.phase1 = cycle_phase(st.phase1 + (freq + freq) / fs)
-        st.pitchFast = st.pitchFast * st.fastDec
-        st.pitchSlow = st.pitchSlow * st.slowDec
+        st.pitchFast *= st.fastDec
+        st.pitchSlow *= st.slowDec
         let s1 = math.SinPiF64((2 * st.phase0))
         let s2 = 0.16 * math.SinPiF64((2 * st.phase1))
         let body = (s1 + s2) * st.bodyAmp
-        st.bodyAmp = st.bodyAmp * st.bodyDec
+        st.bodyAmp *= st.bodyDec
         let knock = math.SinPiF64((2 * st.phase1)) * st.knockAmp
-        st.knockAmp = st.knockAmp * st.knockDec
+        st.knockAmp *= st.knockDec
         var click = 0.0
         if st.clickAmp > 1.0e-6 {
             let n = strike_noise(st) * st.clickAmp
             click = (biquad_step(&mut st.bp0, n) * 0.65) + (biquad_step(&mut st.bp1, n) * 0.48)
-            st.clickAmp = st.clickAmp * st.clickDec
+            st.clickAmp *= st.clickDec
         }
         let raw = body + knock + (click * 0.85)
         audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.25))
     } else if lane == SD {
         var shell: f64
         let bend = 1.0 + st.bendEnv
-        st.bendEnv = st.bendEnv * st.bendDec
+        st.bendEnv *= st.bendDec
         for i in 0..st.modeCount {
             let m = &mut st.modes[i]
             // Pitch bend applies during the first 600 frames.
@@ -54,13 +54,13 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var stick: f64
         if st.stickAmp > 1.0e-6 {
             stick = strike_noise(st) * st.stickAmp
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         // Nonlinear membrane envelope drives sympathetic bottom snare wires.
         let absShell = math.abs(shell)
         st.wireFollow += (st.wireFollowA * (absShell - st.wireFollow))
         let wireDrive = st.wireEnv + (st.wireGain * st.wireFollow)
-        st.wireEnv = st.wireEnv * st.wireDec
+        st.wireEnv *= st.wireDec
         var wires: f64
         if wireDrive > 1.0e-6 {
             let n = strike_noise(st) * wireDrive
@@ -90,8 +90,8 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
                 let carArg = (2 * 3.141592653589793 * p0) + (1.35 * modulation)
                 metal += math.SinRadiansF64(carArg)
             }
-            metal = metal * (st.metalAmp * 0.22)
-            st.metalAmp = st.metalAmp * st.metalDec
+            metal *= (st.metalAmp * 0.22)
+            st.metalAmp *= st.metalDec
         }
         var wash: f64
         if st.washAmp > 1.0e-6 {
@@ -99,12 +99,12 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
             let w0 = biquad_step(&mut st.bp0, n)
             let w1 = biquad_step(&mut st.bp1, n)
             wash = (w0 * 0.48) + (w1 * 0.82)
-            st.washAmp = st.washAmp * st.washDec
+            st.washAmp *= st.washDec
         }
         var ping: f64
         if st.pingAmp > 1.0e-6 {
             ping = biquad_step(&mut st.bp2, strike_noise(st) * st.pingAmp)
-            st.pingAmp = st.pingAmp * st.pingDec
+            st.pingAmp *= st.pingDec
         }
         let sum = metal + wash + ping
         st.hpState1 += (st.hpA * (sum - st.hpState1))
@@ -124,7 +124,7 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var click: f64
         if st.stickAmp > 1.0e-6 {
             click = biquad_step(&mut st.bp0, strike_noise(st) * st.stickAmp)
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         audio = math.TanhPadeF64((((wood * 0.85) + (click * 0.65)) * 1.1))
     } else if lane == CP {
@@ -138,7 +138,7 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         }
         if st.age >= st.clapTime[2] {
             env += st.clapTail
-            st.clapTail = st.clapTail * st.clapDec
+            st.clapTail *= st.clapDec
         }
         let n = strike_noise(st) * env
         let c0 = biquad_step(&mut st.bp0, n)
@@ -147,7 +147,7 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
     } else if lane == LT || lane == MT || lane == HT {
         var shell: f64
         let bend = 1.0 + st.bendEnv
-        st.bendEnv = st.bendEnv * st.bendDec
+        st.bendEnv *= st.bendDec
         for i in 0..st.modeCount {
             let m = &mut st.modes[i]
             let c = m.c
@@ -169,28 +169,28 @@ func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var stick: f64
         if st.stickAmp > 1.0e-6 {
             stick = biquad_step(&mut st.bp0, strike_noise(st) * st.stickAmp)
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         var headNoise = 0.0
         if st.wireEnv > 1.0e-6 {
             headNoise = biquad_step(&mut st.bp1, strike_noise(st) * st.wireEnv)
-            st.wireEnv = st.wireEnv * st.wireDec
+            st.wireEnv *= st.wireDec
         }
         let raw = (shell * 0.80) + (stick * 0.58) + (headNoise * 0.45)
         audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.15))
     }
     // The staggered clap has its own attack. Ramp other lanes for 24 frames.
     if lane != CP && st.age < 24 {
-        audio = audio * (((st.age + 1) as f64) / 24.0)
+        audio *= (((st.age + 1) as f64) / 24.0)
     }
     if st.chokeLeft > 0 {
-        audio = audio * ((st.chokeLeft as f64) / (st.chokeFrames as f64))
+        audio *= ((st.chokeLeft as f64) / (st.chokeFrames as f64))
         st.chokeLeft -= 1
         if st.chokeLeft == 0 {
             st.active = false
         }
     }
-    audio = audio * st.accentGain
+    audio *= st.accentGain
     st.age += 1
     if st.age >= st.maxAge {
         st.active = false
@@ -209,16 +209,16 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         st.phase0 = cycle_phase(st.phase0 + freq / fs)
         st.phase1 = cycle_phase(st.phase1 + (freq + freq) / fs)
         st.phase2 = cycle_phase(st.phase2 + (3.0 * freq) / fs)
-        st.pitchFast = st.pitchFast * st.fastDec
-        st.pitchSlow = st.pitchSlow * st.slowDec
+        st.pitchFast *= st.fastDec
+        st.pitchSlow *= st.slowDec
         let s1 = math.SinPiF64((2 * st.phase0)) * st.bodyAmp
         let s2 = math.SinPiF64((2 * st.phase1)) * st.harm2Amp
         let s3 = math.SinPiF64((2 * st.phase2)) * st.harm3Amp
-        st.bodyAmp = st.bodyAmp * st.bodyDec
-        st.harm2Amp = st.harm2Amp * st.harm2Dec
-        st.harm3Amp = st.harm3Amp * st.harm3Dec
+        st.bodyAmp *= st.bodyDec
+        st.harm2Amp *= st.harm2Dec
+        st.harm3Amp *= st.harm3Dec
         let knock = math.SinPiF64((2 * st.phase1)) * st.knockAmp
-        st.knockAmp = st.knockAmp * st.knockDec
+        st.knockAmp *= st.knockDec
         var skin: f64
         var skinSide: f64
         if st.useSkinModes {
@@ -240,7 +240,7 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         if st.clickAmp > 1.0e-6 {
             let n = strike_noise(st) * st.clickAmp
             click = (biquad_step(&mut st.bp0, n) * 0.65) + (biquad_step(&mut st.bp1, n) * 0.48)
-            st.clickAmp = st.clickAmp * st.clickDec
+            st.clickAmp *= st.clickDec
         }
         let raw = s1 + s2 + s3 + knock + skin + (click * 0.85)
         audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * st.bdDrive))
@@ -251,7 +251,7 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var shell: f64
         var shellSide: f64
         let bend = 1.0 + st.bendEnv
-        st.bendEnv = st.bendEnv * st.bendDec
+        st.bendEnv *= st.bendDec
         for i in 0..st.modeCount {
             let m = &mut st.modes[i]
             let c = m.c
@@ -278,12 +278,12 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var stick: f64
         if st.stickAmp > 1.0e-6 {
             stick = strike_noise(st) * st.stickAmp
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         let absShell = math.abs(shell)
         st.wireFollow += (st.wireFollowA * (absShell - st.wireFollow))
         let wireDrive = st.wireEnv + (st.wireGain * st.wireFollow)
-        st.wireEnv = st.wireEnv * st.wireDec
+        st.wireEnv *= st.wireDec
         var wires: f64
         if wireDrive > 1.0e-6 {
             let n = strike_noise(st) * wireDrive
@@ -316,8 +316,8 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
                 o1 += (st.cbHarm5Mask1 * math.SinPiF64((10 * st.phase2)))
             }
             var env = st.cbSnapAmp + st.metalAmp
-            st.cbSnapAmp = st.cbSnapAmp * st.cbSnapDec
-            st.metalAmp = st.metalAmp * st.metalDec
+            st.cbSnapAmp *= st.cbSnapDec
+            st.metalAmp *= st.metalDec
             let raw = ((o0 + o1) * 0.5) * env
             let c0 = biquad_step(&mut st.bp0, raw)
             let c1 = biquad_step(&mut st.bp1, raw)
@@ -349,9 +349,9 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
                     }
                 }
                 let mGain = st.metalAmp * 0.22
-                metal = metal * mGain
-                metalSide = metalSide * mGain
-                st.metalAmp = st.metalAmp * st.metalDec
+                metal *= mGain
+                metalSide *= mGain
+                st.metalAmp *= st.metalDec
             }
             var wash: f64
             var washSide: f64
@@ -361,12 +361,12 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
                 let w1 = biquad_step(&mut st.bp1, n)
                 wash = (w0 * 0.48) + (w1 * 0.82)
                 washSide = (w0 * 0.42) - (w1 * 0.42)
-                st.washAmp = st.washAmp * st.washDec
+                st.washAmp *= st.washDec
             }
             var ping: f64
             if st.pingAmp > 1.0e-6 {
                 ping = biquad_step(&mut st.bp2, (strike_noise(st) * st.pingAmp))
-                st.pingAmp = st.pingAmp * st.pingDec
+                st.pingAmp *= st.pingDec
             }
             let sum = metal + wash + ping
             st.hpState1 += (st.hpA * (sum - st.hpState1))
@@ -383,9 +383,9 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
             }
             if st.bloomFrames > 0 && st.age < st.bloomFrames {
                 let b = ((st.age + 1) as f64) / (st.bloomFrames as f64)
-                audio = audio * b
-                metalSide = metalSide * b
-                washSide = washSide * b
+                audio *= b
+                metalSide *= b
+                washSide *= b
             }
             if st.sideGain > 0 {
                 side = (metalSide + washSide) * st.sideGain
@@ -410,7 +410,7 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var click: f64
         if st.stickAmp > 1.0e-6 {
             click = biquad_step(&mut st.bp0, (strike_noise(st) * st.stickAmp))
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         audio = math.TanhPadeF64((((wood * 0.85) + (click * 0.65)) * 1.1))
         if st.sideGain > 0 {
@@ -431,7 +431,7 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         }
         if st.age >= st.clapTime[2] {
             env += st.clapTail
-            st.clapTail = st.clapTail * st.clapDec
+            st.clapTail *= st.clapDec
         }
         let n = strike_noise(st) * env
         let c0 = biquad_step(&mut st.bp0, n)
@@ -446,7 +446,7 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var shell: f64
         var shellSide: f64
         let bend = 1.0 + st.bendEnv
-        st.bendEnv = st.bendEnv * st.bendDec
+        st.bendEnv *= st.bendDec
         for i in 0..st.modeCount {
             let m = &mut st.modes[i]
             let c = m.c
@@ -473,12 +473,12 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         var stick: f64
         if st.stickAmp > 1.0e-6 {
             stick = biquad_step(&mut st.bp0, (strike_noise(st) * st.stickAmp))
-            st.stickAmp = st.stickAmp * st.stickDec
+            st.stickAmp *= st.stickDec
         }
         var headNoise = 0.0
         if st.wireEnv > 1.0e-6 {
             headNoise = biquad_step(&mut st.bp1, (strike_noise(st) * st.wireEnv))
-            st.wireEnv = st.wireEnv * st.wireDec
+            st.wireEnv *= st.wireDec
         }
         let raw = (shell * 0.80) + (stick * 0.58) + (headNoise * 0.45)
         audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.15))
@@ -489,13 +489,13 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
     // The staggered clap has its own attack. Ramp other lanes for 24 frames.
     if lane != CP && st.age < 24 {
         let ramp = ((st.age + 1) as f64) / 24.0
-        audio = audio * ramp
-        side = side * ramp
+        audio *= ramp
+        side *= ramp
     }
     if st.chokeLeft > 0 {
         let choke = (st.chokeLeft as f64) / (st.chokeFrames as f64)
-        audio = audio * choke
-        side = side * choke
+        audio *= choke
+        side *= choke
         st.chokeLeft -= 1
         if st.chokeLeft == 0 {
             st.active = false
@@ -505,12 +505,12 @@ func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
         let rem = st.maxAge - st.age
         if rem > 0 && rem < st.fadeOutFrames {
             let fade = (rem as f64) / (st.fadeOutFrames as f64)
-            audio = audio * fade
-            side = side * fade
+            audio *= fade
+            side *= fade
         }
     }
-    audio = audio * st.accentGain
-    side = side * st.accentGain
+    audio *= st.accentGain
+    side *= st.accentGain
     st.age += 1
     if st.age >= st.maxAge {
         st.active = false

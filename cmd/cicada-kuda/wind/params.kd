@@ -120,6 +120,6 @@ func Set(p: &mut Params, field: str, value: str) -> bool {
     if !Valid(&next) { return false }
     p.Choir = next.Choir
     p.Wind = next.Wind
-    p.seen = p.seen | bit
+    p.seen |= bit
     return true
 }

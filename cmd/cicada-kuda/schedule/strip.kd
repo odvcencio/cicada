@@ -95,7 +95,7 @@ func strip_control(track: usize, field: str, value: str) -> bool {
     if bit == 0 || (c.Seen & bit) != 0 {
         return reject("unsupported or repeated channel strip setting")
     }
-    c.Seen = c.Seen | bit
+    c.Seen |= bit
     strip_settings[track] = c
     return true
 }

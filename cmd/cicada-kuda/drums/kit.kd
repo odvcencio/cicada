@@ -127,7 +127,7 @@ func SetBinding(kit: &mut Kit, field: str, token: str) -> bool {
     if key == "tune" || key == "tune_hz" {
         if key == "tune_hz" {
             let r = recipe_for(b.Profile)
-            value = value / r.Hz
+            value /= r.Hz
         }
         if value < 0.5 || value > 2.0 {
             return false
@@ -168,7 +168,7 @@ func SetBinding(kit: &mut Kit, field: str, token: str) -> bool {
     if (b.Seen & bit) != 0 {
         return false
     }
-    b.Seen = b.Seen | bit
+    b.Seen |= bit
     // Source parameter names are applied in sorted order. tune_hz wins
     // even if an author spells it first.
     if bit == 2 || (bit == 1 && (b.Seen & 2) == 0) {

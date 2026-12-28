@@ -33,17 +33,17 @@ func track_reservation(track: usize, hits: []u32) -> usize {
         for scene in 0..scene_count {
             let slot = scenes[scene].Bindings[track]
             if slot >= 2 {
-                used = used | hits[slot - 2]
+                used |= hits[slot - 2]
             }
         }
         if chain_nodes[track] != 0 {
             for i in 0..runs[track].Count {
-                used = used | hits[runs[track].Slots[i] - 2]
+                used |= hits[runs[track].Slots[i] - 2]
             }
         }
         for i in 0..placement_count {
             if placements[i].Track == track {
-                used = used | hits[placements[i].Slot - 2]
+                used |= hits[placements[i].Slot - 2]
             }
         }
         var voices = 6usize
@@ -109,7 +109,7 @@ func validate_voice_budget() -> bool {
         for i in 0..length {
             for lane in 6..11 {
                 if cells[i].Velocity[lane] != 0 {
-                    hits[p] = hits[p] | (1u32 << (lane as u32))
+                    hits[p] |= (1u32 << (lane as u32))
                 }
             }
         }

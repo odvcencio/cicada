@@ -35,8 +35,8 @@ func bessel_i0(x: f64) -> f64 {
     var sum = 1.0
     var term = 1.0
     for k in 1..33 {
-        term = term * ((x * x / 4.0) / ((k * k) as f64))
-        sum = sum + term
+        term *= ((x * x / 4.0) / ((k * k) as f64))
+        sum += term
     }
     return sum
 }
@@ -65,7 +65,7 @@ func prepare(band: usize) {
             }
             let rounded = (value * window) as f32
             kernels[offset + i] = rounded
-            sum = sum + (rounded as f64)
+            sum += (rounded as f64)
         }
         for i in 0..width {
             kernels[offset + i] = ((kernels[offset + i] as f64) / sum) as f32

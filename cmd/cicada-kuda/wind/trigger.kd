@@ -8,9 +8,9 @@ import (
 func random_sample(state: &mut u32) -> f64 {
     var x = *state
     if x == 0 { x = 0x6d2b79f5u32 }
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
-    x = x ^ (x << 5)
+    x ^= (x << 13)
+    x ^= (x >> 17)
+    x ^= (x << 5)
     *state = x
     return ((x as i32) as f64) / 2147483648.0
 }

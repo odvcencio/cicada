@@ -195,7 +195,7 @@ func rejected() -> i32 {
     if clip.Valid(&large, &edit) {
         return 42
     }
-    edit.End = edit.End - 1
+    edit.End -= 1
     if !clip.Valid(&large, &edit) || clip.Render(src[..], &large, &edit, dst[..]) != 0 {
         return 43
     }

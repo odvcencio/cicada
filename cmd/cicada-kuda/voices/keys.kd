@@ -174,7 +174,7 @@ func ValidFm(p: &FmPatch) -> bool {
         if !bounded(op.Ratio, 0.125, 32.0) || !bounded(op.Detune, -50.0, 50.0) || !bounded(op.Level, 0.0, 8.0) || !bounded(op.Velocity, 0.0, 1.0) || !bounded(op.Tracking, 0.0, 1.0) || !bounded(op.Pan, -1.0, 1.0) || !bounded(op.Feedback, 0.0, 2.0) || !bounded(op.Attack, 0.0, 5.0) || !bounded(op.Decay, 0.0, 30.0) || !bounded(op.Sustain, 0.0, 1.0) || !bounded(op.Release, 0.005, 30.0) || !bounded(op.Output, 0.0, 1.0) {
             return false
         }
-        output = output + op.Output * op.Level
+        output += op.Output * op.Level
         for j in 0..6 {
             if !bounded(op.Route[j], 0.0, 4.0) || (j <= i && op.Route[j] != 0.0) {
                 return false
@@ -204,9 +204,9 @@ func tune_fm(key: &mut voicesdsp.FmKey, ops: []FmOperator, spread: f32, note: f6
         k.Step = (math.min(pitch, limit) / internal_rate * 4294967296.0) as u32
         var deviation = 0.0
         for j in i + 1..6 {
-            deviation = deviation + (op.Route[j] as f64) * (key.Ops[j].Level as f64) * bandwidth[j]
+            deviation += (op.Route[j] as f64) * (key.Ops[j].Level as f64) * bandwidth[j]
         }
-        deviation = deviation + (op.Feedback as f64) * (k.Level as f64) * pitch
+        deviation += (op.Feedback as f64) * (k.Level as f64) * pitch
         var scale = 1.0
         if deviation > 0.0 {
             scale = math.min(1.0, math.max(0.0, (limit - pitch) * 0.8 / deviation))
@@ -262,7 +262,7 @@ func fm_tables() {
         let window = 0.42 - 0.5 * math.CosRadiansF64(angle) + 0.08 * math.CosRadiansF64(2.0 * angle)
         let tap = math.SinRadiansF64(0.4 * pi * x) / (pi * x) * window
         fm_fir[i] = tap as f32
-        sum = sum + 2.0 * tap
+        sum += 2.0 * tap
     }
     for i in 0..fm_fir.len {
         fm_fir[i] = ((fm_fir[i] as f64) / sum) as f32
@@ -419,7 +419,7 @@ func NoteOn(note: u8, velocity: u8) {
     let i = (note as usize) - 21
     if IsFm(instrument) {
         voicesdsp.FmTrigger(fm_voices[..slots], &fm_keys[i], &mut fm, note, velocity, age, fm_steal)
-        age = age + 1
+        age += 1
     } else if is_ep(instrument) {
         trigger_ep(i, note, velocity)
     } else if is_clav(instrument) {
@@ -431,7 +431,7 @@ func NoteOn(note: u8, velocity: u8) {
     } else if instrument == 24 {
         trigger_grand(i, note, velocity)
     } else if is_poly(instrument) {
-        age = age + 1
+        age += 1
         let b = &poly_banks[poly_index(instrument)]
         voicesdsp.PolyTrigger(
             poly_voices[..slots],

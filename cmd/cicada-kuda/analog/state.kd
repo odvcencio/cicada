@@ -25,9 +25,9 @@ var voices: [32][12]analogdsp.AnalogVoice
 
 func random(t: &mut Instrument) -> u32 {
     var x = t.Seed
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
-    x = x ^ (x << 5)
+    x ^= (x << 13)
+    x ^= (x >> 17)
+    x ^= (x << 5)
     t.Seed = x
     return x
 }

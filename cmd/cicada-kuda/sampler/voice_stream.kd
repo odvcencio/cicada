@@ -92,7 +92,7 @@ func direct(s: &mut stream, z: &Zone, total: usize, left: []mut f32, right: []mu
         offset = pos - (z.LoopEnd - overlap)
         head = z.LoopStart + offset
     }
-    s.Phase = s.Phase + (left.len as f64)
+    s.Phase += (left.len as f64)
     voicesdsp.SamplePcm(
         l[pos..pos + left.len],
         r[pos..pos + left.len],
@@ -131,8 +131,8 @@ func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32
                 1.0,
                 0.0,
             )
-            pos = pos + available
-            s.Remaining = s.Remaining - available
+            pos += available
+            s.Remaining -= available
             s.Active = s.Remaining > 0
             continue
         }
@@ -161,15 +161,15 @@ func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32
             var last = s.Phase
             var count: usize = 1
             while count < n && last + s.Step < (end as f64) {
-                last = last + s.Step
-                count = count + 1
+                last += s.Step
+                count += 1
             }
             n = count
             resample(s, z, last, gain, left[pos..pos + n], right[pos..pos + n])
         }
-        pos = pos + n
+        pos += n
         if s.Remaining > 0 {
-            s.Remaining = s.Remaining - n
+            s.Remaining -= n
             if s.Remaining == 0 {
                 s.Active = false
                 break
@@ -180,7 +180,7 @@ func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32
                 let head = z.LoopStart + z.Crossfade
                 let length = (end - head) as f64
                 let wraps = ((s.Phase - (head as f64)) / length) as usize
-                s.Phase = s.Phase - (wraps as f64) * length
+                s.Phase -= (wraps as f64) * length
                 s.Wrapped = true
             } else {
                 if s.Remaining == 0 {

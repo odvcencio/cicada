@@ -150,9 +150,9 @@ func GuitarOn(note: u8, velocity: u8, slide: bool) {
         if x > p.Pickup {
             v = (1.0 - x) / (1.0 - p.Pickup)
         }
-        seed = seed ^ (seed << 13)
-        seed = seed ^ (seed >> 17)
-        seed = seed ^ (seed << 5)
+        seed ^= (seed << 13)
+        seed ^= (seed >> 17)
+        seed ^= (seed << 5)
         let noise = ((seed as i32) as f64) / 2147483648.0
         guitar.Delay[pos] = gain * (0.65 * (2.0 * v - 1.0) + 0.06 * noise)
         pos += 1

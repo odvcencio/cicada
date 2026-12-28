@@ -82,7 +82,7 @@ func Set(p: &mut Params, field: str, value: str) -> bool {
         for i in 0..orch.len {
             if (p.Orchestral && orch[i] == value) || (!p.Orchestral && i < kits.len && kits[i] == value) {
                 p.Model = i as u8
-                p.seen = p.seen | 16
+                p.seen |= 16
                 return true
             }
         }
@@ -101,7 +101,7 @@ func Set(p: &mut Params, field: str, value: str) -> bool {
     if !x.ok || !assign(p, bit, x.val) {
         return false
     }
-    p.seen = p.seen | bit
+    p.seen |= bit
     return true
 }
 

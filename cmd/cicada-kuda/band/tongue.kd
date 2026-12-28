@@ -83,9 +83,9 @@ func horn_join(h: &mut Horn, pitch: u8) {
         if x == 0 {
             x = 0x12345678
         }
-        x = x ^ (x << 13)
-        x = x ^ (x >> 17)
-        x = x ^ (x << 5)
+        x ^= (x << 13)
+        x ^= (x >> 17)
+        x ^= (x << 5)
         h.state.Rng = x
         let noise = ((x as i32) as f32) / 2147483648.0f32
         let rnd = 0.82f32 + 0.36f32 * (0.5f32 + 0.5f32 * noise)

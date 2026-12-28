@@ -114,7 +114,7 @@ func Set(p: &mut Params, field: str, value: str) -> bool {
     if !Valid(&next) {
         return false
     }
-    next.seen = next.seen | bit
+    next.seen |= bit
     p.Controls = next.Controls
     p.ReleaseMs = next.ReleaseMs
     p.GlideMs = next.GlideMs

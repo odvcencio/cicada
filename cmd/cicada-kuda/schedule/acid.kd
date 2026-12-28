@@ -60,7 +60,7 @@ func acid_control(track: usize, field: str, value: str) -> bool {
             } else if suffix != "ms" {
                 return reject("acid time requires ms or s")
             }
-            v = v / 1000.0
+            v /= 1000.0
             if field == "decay" && v >= 0.1 && v <= 3.0 {
                 p.Decay = v
                 bit = 8
@@ -125,6 +125,6 @@ func acid_control(track: usize, field: str, value: str) -> bool {
         return reject("invalid, repeated or unsupported acid parameter")
     }
     patches[track] = p
-    patch_mask[track] = patch_mask[track] | bit
+    patch_mask[track] |= bit
     return true
 }

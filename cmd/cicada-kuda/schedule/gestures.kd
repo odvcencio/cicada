@@ -51,7 +51,7 @@ func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
     let pressure_only = kind == Analog || kind == Wind || kind == Choir || kind == Bowed || kind == Brass
     if bit == 0 || (kind != 6 && kind != 41 && kind != Solo && !pressure_only) { return reject("unsupported expression row") }
     if (*seen & bit) != 0 { return reject("duplicate expression row") }
-    *seen = *seen | bit
+    *seen |= bit
     var value = 0.0f32
     if bit == 8 { value = 0.5 }
     var i = tree[child(node, 0)].After
