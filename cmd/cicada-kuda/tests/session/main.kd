@@ -46,7 +46,9 @@ func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
         n = web.Body(req[..], n, b"application/x-www-form-urlencoded", form.len, false, false)
         n = text.Put(req[..], n, form)
     } else {
-        if path.as_str().starts_with("/preview.wav") {
+        if path.as_str().starts_with("/play.wav?r=1&start=") {
+            n = text.Put(req[..], n, b"Range: bytes=44-6187\r\n")
+        } else if path.as_str().starts_with("/preview.wav") {
             n = text.Put(req[..], n, b"Range: bytes=6188-12331\r\n")
         } else if path.as_str().starts_with("/play.wav") {
             // This score has 24 timing bytes before the player's data chunk.
@@ -140,6 +142,27 @@ func preview(path: []u8, audible: bool) -> bool uses /net:rw {
     return !audible
 }
 
+func selection(saved: []u8) -> bool uses /net:rw {
+    if !send(b"/?r=1&start=1024&end=2048&loop=1", b"", 200) {
+        return false
+    }
+    var out: [16384]u8
+    let n = web.Unchunk(body(), out[..])
+    if n > out.len || !out[..n].as_str().contains("src='/play.wav?r=1&amp;start=1024&amp;end=2048' loop") {
+        return false
+    }
+    if !send(b"/play.wav?r=1&start=1024&end=2048", b"", 206) || !text.Equal(body(), saved) {
+        return false
+    }
+    if web.Header(response[..message.used], message.headers, b"Content-Range").as_str() != "bytes 44-6187/6188" {
+        return false
+    }
+    if !send(b"/export.wav?r=1&start=1024&end=2048", b"", 200) || body().len != 6188 || !text.Equal(body()[44..], saved) {
+        return false
+    }
+    return send(b"/?r=1&start=10&end=10", b"", 400) && send(b"/?r=1&start=1&end=912001", b"", 400) && send(b"/?r=1&start=0&end=1&end=2", b"", 400) && send(b"/?r=1&end=4", b"", 400) && send(b"/?r=1&start=0&end=18446744073709551616", b"", 400) && send(b"/score.cicada?r=1&start=0&end=2", b"", 400)
+}
+
 func main() -> !i32 uses /net:rw, /fs:ro {
     let writes = os.argc() == 3
     if !writes && os.argc() != 2 {
@@ -159,6 +182,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !state(b"", 200, b"1", b"false", b"false") {
         return 2
     }
+    if !field(b"frames", b"912000") || !field(b"sample_rate", b"48000") {
+        return 40
+    }
     if !navigation() || !mix_report(b"/measure?r=1", false) {
         return 31
     }
@@ -172,6 +198,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !send(b"/play.wav?r=1", b"", 206) || !text.Equal(body(), saved[..]) {
         return 15
+    }
+    if !selection(saved[..]) {
+        return 41
     }
     if !state(b"revision=1&action=apply&source=tempo+999", 422, b"1", b"false", b"false") {
         return 5
@@ -211,7 +240,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !send(first, b"", 409) || !preview(b"/preview.wav?r=2", false) {
         return 10
     }
-    if !send(b"/play.wav?r=1", b"", 409) {
+    if !send(b"/play.wav?r=1&start=0&end=1", b"", 409) || !send(b"/play.wav?r=1", b"", 409) {
         return 16
     }
     if !state(b"revision=2&action=undo", 200, b"3", b"false", b"true") {

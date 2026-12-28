@@ -46,7 +46,12 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
             reason = "invalid score syntax or parser limit reached"
         }
     }
-    return studio.Describe(src, blob, root, size, reason)
+    var file = studio.Describe(src, blob, root, size, reason)
+    if size > 0 {
+        file.Frames = engine.OutputFrames(&opts)
+        file.Rate = opts.Rate
+    }
+    return file
 }
 
 func prepare_edit(action: &studio.Action, draft: []u8, session: &mut Session) -> str {
@@ -186,7 +191,9 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
             count = 65536
         }
         var n = 0usize
-        if span.Playback {
+        if span.Stop > 0 {
+            n = engine.ReadWindow(&opts, span.Start, span.Stop, at, result[..count])
+        } else if span.Playback {
             n = engine.ReadPlayback(&opts, at, result[..count])
         } else {
             n = engine.ReadRange(&opts, at, result[..count])

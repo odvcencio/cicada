@@ -2,6 +2,7 @@ pkg cicada.studio
 
 import (
     cicada.editor
+    cicada.engine
     std.json
     std.text
     x.web
@@ -27,6 +28,10 @@ func ScoreState(fd: i32, file: &ScoreFile, code: usize, error: str) -> bool uses
     json.BoolVal(&mut w, out[..], file.Unsaved)
     json.Key(&mut w, out[..], b"playable")
     json.BoolVal(&mut w, out[..], file.Size > 0)
+    json.Key(&mut w, out[..], b"frames")
+    json.U64Val(&mut w, out[..], file.Frames as u64)
+    json.Key(&mut w, out[..], b"sample_rate")
+    json.U64Val(&mut w, out[..], file.Rate as u64)
     json.Key(&mut w, out[..], b"wav_bytes")
     json.U64Val(&mut w, out[..], file.Size as u64)
     json.Key(&mut w, out[..], b"reason")
@@ -86,17 +91,26 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
     let target = req[msg.path..msg.end]
     let mark = web.Find(target, 0, 63)
     let path = target[..mark]
+    var window: Selection
+    let page = text.Equal(path, b"/")
+    let audio = text.Equal(path, b"/play.wav") || text.Equal(path, b"/preview.wav") || text.Equal(path, b"/export.wav")
     if mark < target.len {
-        let status = revision_status(target[mark + 1..])
+        let query = target[mark + 1..]
+        let split = web.Find(query, 0, 38)
+        let status = revision_status(query[..split])
         if status != 200 {
             Problem(fd, status, b"Invalid or stale revision. Reload the score.\n")
+            return ByteSpan.{  }
+        }
+        if split < query.len && ((!page && !audio) || !select_frames(query[split + 1..], file.Frames, page, &mut window)) {
+            Problem(fd, 400, b"Invalid selection. Start must be before end, within the score.\n")
             return ByteSpan.{  }
         }
     }
     if text.Equal(path, b"/studio.css") {
         Styles(fd)
-    } else if text.Equal(path, b"/") {
-        score_page(fd, editor.Source(), file, name)
+    } else if page {
+        score_page(fd, editor.Source(), file, name, &window)
     } else if text.Equal(path, b"/edit") {
         EditorPage(fd, name, editor.Source(), 200, file.Reason, file.Writable)
     } else if file.Size > 0 && text.Equal(path, b"/measure") {
@@ -108,8 +122,19 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
     } else {
         let download = text.Equal(path, b"/export.wav")
         let playback = text.Equal(path, b"/play.wav")
-        if file.Size != 0 && (download || playback || text.Equal(path, b"/preview.wav")) {
-            var span = waveHeader(fd, file.Size, download, web.Header(req, msg.headers, b"Range"), true)
+        if file.Size != 0 && audio {
+            var size = file.Size
+            if window.Stop > 0 {
+                let opts = engine.Defaults()
+                size = engine.WindowLayout(&opts, window.Start, window.Stop)
+                if size == 0 {
+                    Problem(fd, 400, b"Invalid selection\n")
+                    return ByteSpan.{  }
+                }
+            }
+            var span = waveHeader(fd, size, download, web.Header(req, msg.headers, b"Range"), true)
+            span.Start = window.Start
+            span.Stop = window.Stop
             span.Playback = playback
             return span
         }

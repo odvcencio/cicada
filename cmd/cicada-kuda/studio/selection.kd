@@ -1,0 +1,103 @@
+// Selection is local to a revision URL. Other tabs and the score's undo
+// stack keep their own state. Stop == 0 means the original, uncut WAV.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    std.http
+    std.text
+    x.web
+)
+
+struct Selection {
+    Start: usize,
+    Stop: usize,
+    Loop: bool,
+}
+
+func select_frames(query: []u8, frames: usize, page: bool, window: &mut Selection) -> bool {
+    var pos = 0usize
+    var have_start = false
+    var have_end = false
+    while pos < query.len {
+        let end = web.Find(query, pos, 38)
+        let eq = pos + web.Find(query[pos..end], 0, 61)
+        if eq == end || end + 1 == query.len {
+            return false
+        }
+        let name = query[pos..eq].as_str()
+        let number = text.ParseU64(query[eq + 1..end])
+        if number.is_none() || number.val.val > frames as u64 {
+            return false
+        }
+        let n = number.val.val as usize
+        if name == "start" && !have_start {
+            have_start = true
+            window.Start = n
+        } else if name == "end" && !have_end {
+            have_end = true
+            window.Stop = n
+        } else if name == "loop" && page && n == 1 && !window.Loop {
+            window.Loop = true
+        } else {
+            return false
+        }
+        pos = end + 1
+    }
+    return have_start && have_end && window.Start < window.Stop
+}
+
+func selection_link(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
+    w.WriteU64(editor.Revision())
+    if window.Stop != 0 {
+        w.Write(b"&amp;start=")
+        w.WriteU64(window.Start as u64)
+        w.Write(b"&amp;end=")
+        w.WriteU64(window.Stop as u64)
+    }
+}
+
+func selection_controls(w: &mut http.ChunkWriter, window: &Selection, frames: usize) uses /net:rw {
+    var stop = window.Stop
+    if stop == 0 {
+        stop = frames
+    }
+    w.Write(b"<section class='monitor audition' aria-label='Playback selection'><div class='extent'><h2>Playback</h2><span>")
+    w.WriteU64((stop - window.Start) as u64)
+    w.Write(b" of ")
+    w.WriteU64(frames as u64)
+    w.Write(b" frames</span></div><svg viewBox='0 0 ")
+    w.WriteU64(frames as u64)
+    w.Write(b" 1' preserveAspectRatio='none' aria-hidden='true'><rect x='")
+    w.WriteU64(window.Start as u64)
+    w.Write(b"' width='")
+    w.WriteU64((stop - window.Start) as u64)
+    w.Write(b"' height='1'/></svg>")
+    w.Write(b"<form class='selection' method='get' action='/'><input name='r' type='hidden' value='")
+    w.WriteU64(editor.Revision())
+    w.Write(b"'><label>Start frame<input type='number' name='start' min='0' required max='")
+    w.WriteU64((frames - 1) as u64)
+    w.Write(b"' value='")
+    w.WriteU64(window.Start as u64)
+    w.Write(b"'></label><label>End (exclusive)<input type='number' name='end' min='1' required max='")
+    w.WriteU64(frames as u64)
+    w.Write(b"' value='")
+    w.WriteU64(stop as u64)
+    w.Write(b"'></label><label class='repeat'><input type='checkbox' name='loop' value='1'")
+    if window.Loop {
+        w.Write(b" checked")
+    }
+    w.Write(b"> Loop</label><button>Set range</button>")
+    if window.Stop > 0 {
+        w.Write(b"<a href='/?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"'>Full score</a>")
+    }
+    w.Write(b"</form></section>")
+}
+
+func selection_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".audition{padding:18px 22px;margin-bottom:20px;gap:13px}.extent{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.extent span{color:var(--dim);font:13px var(--mono)}.audition svg{height:6px;width:100%;background:#35493f;fill:var(--mint);border-radius:3px}\n")
+    w.Write(b".score .selection{display:flex;align-items:end;gap:12px 18px;flex-wrap:wrap}.selection label{flex:1 1 135px;max-width:215px;min-width:0}.selection .repeat,.selection a{display:flex;align-items:center;min-height:42px;flex:0 0 auto;gap:7px;font-size:15px}.repeat input{height:18px;width:18px;accent-color:var(--mint);margin:0}.selection button{min-height:42px;padding:10px 18px;width:auto}\n")
+    w.Write(b"@media(max-width:650px){.audition{padding:16px}.score .selection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.selection label{max-width:none}.selection a{grid-column:1/-1;justify-content:center}}\n")
+}

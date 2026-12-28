@@ -142,6 +142,12 @@ leave earlier replacements in place.
 3. Use **Undo** and **Redo** in the editor to move through up to eight changes.
    **Download score** saves the active revision. **Export WAV** saves the mix.
 
+To hear just the second and third seconds, enter `48000` for **Start frame**
+and `144000` for **End (exclusive)**. Select **Loop**, choose **Set range**,
+then press Play. **Export selection** saves those 96,000 stereo frames.
+**Full score** restores the whole mix. The range belongs to this tab's URL.
+It leaves the score and undo history unchanged.
+
 Edits live in memory by default. Download the applied score before closing
 Studio or open one original file with `"$app" studio main.cicada --write`.
 After applying an edit, choose **Save to disk** on the score page. Studio
@@ -165,7 +171,8 @@ bytes and history.
 
 Read `GET /api/v1/score` for `cicada.studio.score.v1`. The JSON contains
 `revision`, `size` in source bytes, `can_undo`, `can_redo`, `playable`,
-`writable`, `unsaved`, `wav_bytes`, `reason` for unavailable playback and `error` for a rejected
+`writable`, `unsaved`, `wav_bytes`, `frames` including the tail, `sample_rate`
+in Hz, `reason` for unavailable playback and `error` for a rejected
 action. Revisions start at 1 and increase on each change, including undo.
 
 ```sh
@@ -192,6 +199,14 @@ The browser plays `/play.wav?r=N`. It places the `cica` timing chunk before
 the audio so Chromium can start without seeking to the end. The samples and
 timing bytes are identical. Byte offsets differ. Use `/preview.wav` for
 ranges that must match the CLI or downloaded WAV.
+
+For a selection, request `/play.wav?r=N&start=48000&end=144000`.
+The same parameters work on `/preview.wav` and `/export.wav`. Use the current
+revision first, followed by both frame numbers. Frame zero is the start,
+and the end is exclusive. An empty or out-of-bounds range returns 400.
+A stale revision returns 409. The selected WAV has a 44-byte header and the
+original PCM bytes. It omits the full score's timing metadata. HTTP byte
+ranges on playback and preview refer to that smaller WAV.
 
 ## Check or export a score
 

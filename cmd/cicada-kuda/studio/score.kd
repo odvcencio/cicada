@@ -174,7 +174,7 @@ func score_source(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /n
     w.Write(b"</code></pre></section>")
 }
 
-func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /net:rw {
+func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str, window: &Selection) -> bool uses /net:rw {
     if !SendChunkedHead(fd, b"text/html; charset=utf-8") {
         return false
     }
@@ -204,10 +204,19 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
         w.Write(
             b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/play.wav?r=",
         )
-        w.WriteU64(editor.Revision())
-        w.Write(b"'></audio><a class='save' href='/export.wav?r=")
-        w.WriteU64(editor.Revision())
-        w.Write(b"' download='cicada-score.wav'>Export WAV</a></div>")
+        selection_link(&mut w, window)
+        if window.Loop {
+            w.Write(b"' loop")
+        } else {
+            w.Write(b"'")
+        }
+        w.Write(b"></audio><a class='save' href='/export.wav?r=")
+        selection_link(&mut w, window)
+        if window.Stop > 0 {
+            w.Write(b"' download='cicada-selection.wav'>Export selection</a></div>")
+        } else {
+            w.Write(b"' download='cicada-score.wav'>Export WAV</a></div>")
+        }
     } else {
         w.Write(b"</div></div><div class='notice'>Playback unavailable &middot; ")
         w.WriteEsc(file.Reason.bytes())
@@ -229,7 +238,11 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
         w.Write(b"'>Measure mix</a>")
     }
     download_link(&mut w)
-    w.Write(b"</div><div class='score-grid'>")
+    w.Write(b"</div>")
+    if file.Size > 0 {
+        selection_controls(&mut w, window, file.Frames)
+    }
+    w.Write(b"<div class='score-grid'>")
     score_index(&mut w, src, file)
     score_source(&mut w, src, file)
     w.Write(
@@ -242,6 +255,8 @@ struct ScoreFile {
     Blob: []u8,
     Count: usize,
     Size: usize,
+    Frames: usize,
+    Rate: u32,
     Reason: str,
     Root: u32,
     Writable: bool,
@@ -267,6 +282,7 @@ func Describe(src: []u8, blob: []u8, root: u32, size: usize, reason: str) -> Sco
 
 func ScoreStyles(w: &mut http.ChunkWriter) uses /net:rw {
     editor_styles(w)
+    selection_styles(w)
     w.Write(
         b".transport{display:flex;gap:14px;align-items:center;max-width:100%;flex:0 1 480px}.transport audio{min-width:0;width:100%;margin:0}.notice{color:var(--amber);font-size:14px;overflow-wrap:anywhere}@media(max-width:650px){.transport{flex-direction:column;gap:10px;flex-basis:100%}}\n",
     )
