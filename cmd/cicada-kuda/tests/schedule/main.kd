@@ -7,7 +7,7 @@ import (
     kudac
 )
 
-var source: [8192]u8
+var source: [16384]u8
 var source_size: usize
 
 func load(path: str, tables: []u8, rate: u32) -> bool uses /fs:ro {
@@ -694,6 +694,8 @@ func main() -> i32 uses /fs:ro {
     if !wind_pressure(tables) { return 36 }
     if !solo_pressure(tables) { return 37 }
     if !choir_pressure(tables) { return 38 }
+    let studio = studio_scores(tables)
+    if studio != 0 { return studio }
     let mod_check = modulation(tables)
     if mod_check != 0 { return mod_check }
     let units = automation_units(tables)

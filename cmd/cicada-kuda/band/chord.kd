@@ -1,0 +1,121 @@
+pkg cicada.band
+
+import lib.math
+
+struct Allocation {
+    desk: [8]usize,
+    gain: [8]f32,
+    note: [8]u8,
+    cold: bool,
+}
+
+// Reserve matching pitches first. Assign all other players in pitch
+// order, moving the nearest available desk and breaking ties by index.
+func assign(s: &Section) -> Allocation {
+    var a = Allocation.{ cold: true }
+    var active: [8]bool
+    var taken: [8]bool
+    var slots: usize = 0
+    for group in 0..s.count {
+        var n = s.cfg.Desks / s.count
+        if group < s.cfg.Desks % s.count {
+            n += 1
+        }
+        let count = n as f64
+        let scale = count + (s.cfg.Cohesion as f64) * count * (count - 1.0)
+        let gain = (1.0 / math.PowF64(scale, 0.5)) as f32
+        for j in 0..n {
+            a.note[slots] = s.notes[group]
+            a.gain[slots] = gain
+            a.desk[slots] = 8
+            slots += 1
+        }
+    }
+    for i in 0..slots {
+        let d = &s.desks[i]
+        active[i] = d.active || (s.cfg.Bowed && bow_alive(d))
+        if active[i] {
+            a.cold = false
+        }
+    }
+    for slot in 0..slots {
+        for i in 0..slots {
+            if !taken[i] && active[i] && s.desks[i].note == a.note[slot] {
+                a.desk[slot] = i
+                taken[i] = true
+                break
+            }
+        }
+    }
+    for slot in 0..slots {
+        if a.desk[slot] != 8 {
+            continue
+        }
+        var best: i32 = 128
+        for i in 0..slots {
+            if taken[i] {
+                continue
+            }
+            var diff: i32 = 0
+            if active[i] {
+                diff = (s.desks[i].note as i32) - (a.note[slot] as i32)
+                if diff < 0 {
+                    diff = -diff
+                }
+            }
+            if diff < best {
+                best = diff
+                a.desk[slot] = i
+            }
+        }
+        taken[a.desk[slot]] = true
+    }
+    return a
+}
+
+func activate(d: &mut Desk, pitch: u8, gain: f32, vel: f32) {
+    d.active = true
+    d.sounding = true
+    d.note = pitch
+    d.velocity = vel
+    d.target = gain
+    d.release = 0
+    d.join = 0
+    d.attack = 0
+}
+
+func chord(s: &mut Section) {
+    let vel = s.velocity
+    let level = note_level(s.cfg.Dynamic, vel, s.accent)
+    s.dynamic = level
+    s.lastDynamic = level
+    s.pressure = pressure_for(s, level)
+    if !s.cfg.Bowed {
+        s.pressure *= 0.82f32 + 0.18f32 * vel
+        if s.accent {
+            s.pressure += 0.06
+        }
+        s.pressure = math.ClampF32(s.pressure, 0.20, 1.0)
+    }
+    let speed = 0.50f32 + 0.50f32 * vel
+    s.edge = s.pressure * speed
+    if !s.slide {
+        s.previous = speed
+    }
+    s.phrase += 1
+    if !s.cfg.Bowed {
+        brass_expression(s)
+    }
+    s.age = 0
+    let a = assign(s)
+    if s.cfg.Bowed {
+        bow_chord(s, &a)
+    } else {
+        brass_chord(s, &a)
+    }
+    s.count = 0
+    if s.expressed {
+        s.expressed = false
+        set_pressure(s, s.expression)
+    }
+}

@@ -1,0 +1,70 @@
+// The renderer sends notes and controls to the same track-local player
+// until transport stop. Only pitched tracks receive per-note releases.
+pkg cicada.engine
+
+import (
+    cicada.analog
+    cicada.band
+    cicada.perc
+    cicada.pluck
+    cicada.schedule
+    cicada.solo
+    cicada.wind
+)
+
+func studio_end(kind: u32, track: usize) {
+    if kind == schedule.Analog { analog.ReleaseAll(track) }
+    else if kind == schedule.Bowed || kind == schedule.Brass { band.ReleaseAll(track) }
+    else if kind == schedule.Solo { solo.ReleaseAll(track) }
+    else if kind == schedule.Wind || kind == schedule.Choir { wind.ReleaseAll(track) }
+    else if kind == schedule.Hand || kind == schedule.Orch { perc.ReleaseAll(track) }
+    else { pluck.ReleaseAll(track) }
+}
+
+func studio_change(kind: u32, track: usize, lane: u32, value: f64) -> bool {
+    let field = schedule.StudioField(lane)
+    if kind == schedule.Hand || kind == schedule.Orch { return perc.Change(track, field, value) }
+    if kind == schedule.Wind || kind == schedule.Choir { return wind.Change(track, field, value) }
+    if kind == schedule.Solo { return solo.Change(track, field, value) }
+    if kind == schedule.Analog { return analog.Change(track, field, value) }
+    if kind == schedule.Pluck || kind == schedule.Bass { return pluck.Change(track, field, value) }
+    return false
+}
+
+func studio_event(kind: u32, track: usize, event: schedule.Event) {
+    if kind == schedule.Hand || kind == schedule.Orch {
+        if event.On { perc.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        if !event.On && kind == schedule.Hand { perc.ReleaseAll(track) }
+        else if !event.On { perc.NoteOff(track, event.Note) }
+    } else if kind == schedule.Wind || kind == schedule.Choir {
+        if event.On { wind.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        if event.On || event.HasExpression { wind.Pressure(track, event.Pressure) }
+        if !event.On && !event.Expression { wind.NoteOff(track, event.Note) }
+    } else if kind == schedule.Solo {
+        if event.On { solo.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        if event.On || event.HasExpression { solo.Pressure(track, event.Pressure) }
+        if event.On || event.HasExpression { solo.Bend(track, event.Bend) }
+        if !event.On && !event.Expression { solo.NoteOff(track, event.Note) }
+    } else if kind == schedule.Bowed || kind == schedule.Brass {
+        if event.On { band.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        if event.On || event.HasExpression { band.Pressure(track, event.Pressure) }
+        if !event.On && !event.Expression { band.NoteOff(track, event.Note) }
+    } else if kind == schedule.Analog {
+        if event.On { analog.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        if event.On || event.HasExpression { analog.Pressure(track, event.Pressure) }
+        if !event.On && !event.Expression { analog.NoteOff(track, event.Note) }
+    } else if kind == schedule.Pluck || kind == schedule.Bass {
+        if event.On { pluck.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+        else { pluck.NoteOff(track, event.Note) }
+    }
+}
+
+func studio_block(kind: u32, track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if kind == schedule.Hand || kind == schedule.Orch { return perc.Block(track, left, right) }
+    if kind == schedule.Wind || kind == schedule.Choir { return wind.Block(track, left, right) }
+    if kind == schedule.Solo { return solo.Block(track, left, right) }
+    if kind == schedule.Bowed || kind == schedule.Brass { return band.Block(track, left, right) }
+    if kind == schedule.Analog { return analog.Block(track, left, right) }
+    if kind == schedule.Pluck || kind == schedule.Bass { return pluck.Block(track, left, right) }
+    return false
+}

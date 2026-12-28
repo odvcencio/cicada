@@ -67,8 +67,11 @@ repeats. In `examples/grid-expression-chain.cicada`, the bends occur at
 frames 14000, 68000, 122000 and 176000. Earlier renders can omit the
 later bends because they use a sixteenth-note cutoff.
 
-Studio scores can combine analog, bass, pluck, solo, wind, choir,
-orchestral and hand percussion tracks with up to eight effect returns.
+Studio scores can combine analog, bass, pluck, solo, wind, choir, bowed
+strings, brass and percussion tracks with up to eight effect returns.
+Play [Starlight Overture](../../examples/songs/starlight-overture.cicada)
+to hear nine tracks, including violin and cello sections, French horns
+and a three-note choir chord.
 Try `./build/cicada-kuda studio examples/songs/silk-and-cedar.cicada`
 to hear a solo bend, hand percussion and an automated granular texture.
 An omitted pressure row gives wind, choir and solo voices neutral pressure

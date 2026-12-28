@@ -1,0 +1,294 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+func bow_alive(d: &Desk) -> bool {
+    let b = &bows[d.index]
+    return d.sounding && b.env > 0.05 && b.length > 0.0
+}
+
+func bow_attack(s: &Section, d: &Desk, b: &mut Bow) {
+    let rail = &mut delays[d.index]
+    for j in 0..rail.bridge.len {
+        rail.bridge[j] = 0.0
+        rail.neck[j] = 0.0
+    }
+    b.strikes += 1
+    let seed = d.seed
+    let mix = seed ^ (b.strikes * 0x9e3779b1u32) ^ ((d.note as u32) * 0x85ebca6bu32)
+    b.state = banddsp.BowedState.{ Rng: mix | 1 }
+    b.vibPhase = (((mix >> 16) & 255) as f64) / 256.0
+    b.phaseA = (((seed * 0x9e3779b1u32 ^ 0x85ebca6bu32) & 65535) as f64) / 65536.0
+    b.phaseB = ((((seed + 1u32) * 0xc2b2ae35u32 ^ 0x27d4eb2fu32) & 65535) as f64) / 65536.0
+    b.base = 440.0 * math.Exp2F64(((d.note as f64) - 69.0) / 12.0)
+    b.velocity = d.velocity
+    b.attack = b.attackMS * (1.0 - 0.22 * (b.smooth as f64)) * 0.001 * s.rate
+    b.age = 0
+    b.ampAge = 0
+    b.ampStart = 0.0
+    b.env = 0.0
+    b.gain = b.velocity * dynamic_gain(s)
+    b.edgeAge = 0
+    b.edgeStart = 0.0
+    b.edgeEnv = 0.0
+    b.engage = 0.0
+    if b.strikes > 1 {
+        b.direction = -b.direction
+        b.position = math.ClampF32(b.position, 0.08, 0.92)
+        b.biteEnv = (0.72f32 + 0.28f32 * b.velocity) * b.bite
+        b.turn = 0.68
+    } else {
+        b.biteEnv = b.bite
+        b.position = b.initial
+        b.direction = 1.0
+        b.turn = 1.0
+    }
+    b.gate = true
+    b.tick = 0
+    bow_tune(s.rate, d, b, true)
+}
+
+func bow_chord(s: &mut Section, a: &Allocation) {
+    let onset: [4]f64 = [0.0, 22.0, 34.0, 52.0]
+    for slot in 0..s.cfg.Desks {
+        let i = a.desk[slot]
+        let d = &mut s.desks[i]
+        let b = &mut bows[d.index]
+        let sustain = (d.active || bow_alive(d)) && d.attack == 0
+        let pitch = a.note[slot]
+        let same = d.note == pitch
+        activate(d, pitch, a.gain[slot], s.previous)
+        if sustain {
+            if same {
+                b.velocity = d.velocity
+                b.gate = true
+                b.ampAge = 0
+                b.ampStart = b.env
+            } else {
+                let u = unit_hash(
+                    (s.seed + s.phrase + (i as u64) + 0x6a6f696eu64) ^ 0x6a6f696e64656c31u64 ^ (((i + 1) as u64) * STEP),
+                )
+                d.join = ((10.0 + 38.0 * u) * 0.001 * s.rate) as usize
+                b.biteEnv = math.max(b.biteEnv, 0.24f32 * b.bite)
+            }
+        } else {
+            var ms = 0.0
+            if a.cold {
+                let low = math.ClampF32((69.0f32 - (pitch as f32)) / 24.0f32, 0.0, 1.0)
+                ms = math.min(60.0, onset[s.cfg.Profile - 16] + (low as f64) * 10.0)
+            }
+            if slot > 0 {
+                let u = unit_hash(
+                    (s.seed + s.phrase + (i as u64) + 0x61746bu64) ^ 0x61747461636b6431u64 ^ (((i + 1) as u64) * STEP),
+                )
+                ms += 24.0 * u
+                b.gate = false
+            }
+            if ms == 0.0 && slot == 0 {
+                bow_attack(s, d, b)
+            } else {
+                d.attack = (ms * 0.001 * s.rate) as usize
+                if d.attack == 0 {
+                    d.attack = 1
+                }
+            }
+        }
+    }
+}
+
+func bow_release(s: &mut Section) {
+    let k = s.cfg.Profile - 16
+    let base: [4]f64 = [16.0, 24.0, 52.0, 78.0]
+    let width: [4]f64 = [48.0, 54.0, 72.0, 82.0]
+    let stroke: [4]f64 = [18.0, 22.0, 34.0, 38.0]
+    for i in 0..s.cfg.Desks {
+        let d = &mut s.desks[i]
+        if !d.sounding && !d.active {
+            continue
+        }
+        let b = &bows[d.index]
+        d.active = false
+        d.attack = 0
+        d.join = 0
+        let u = unit_hash((s.seed + s.phrase + 0x72656c31u64) ^ 0x85ebca6b27d4eb2fu64 ^ (((i + 1) as u64) * STEP))
+        var remaining = b.position as f64
+        if b.direction > 0.0 {
+            remaining = 1.0 - remaining
+        }
+        d.release = ((base[k] + width[k] * u + stroke[k] * remaining) * 0.001 * s.rate) as usize
+    }
+}
+
+func bow_sweep(v: &mut banddsp.BowedState) {
+    for i in 0..4 {
+        v.BodyY[i][0] = math.FlushSubnormalF32(v.BodyY[i][0])
+        v.BodyY[i][1] = math.FlushSubnormalF32(v.BodyY[i][1])
+    }
+    v.BridgeLP = math.FlushSubnormalF32(v.BridgeLP)
+    v.NoiseLP = math.FlushSubnormalF32(v.NoiseLP)
+    v.RosinBP = math.FlushSubnormalF32(v.RosinBP)
+    v.RosinLP2 = math.FlushSubnormalF32(v.RosinLP2)
+    v.BodyLP = math.FlushSubnormalF32(v.BodyLP)
+    v.OutLP = math.FlushSubnormalF32(v.OutLP)
+    v.OutLP2 = math.FlushSubnormalF32(v.OutLP2)
+}
+
+func bow_control(s: &mut Section, index: usize, b: &mut Bow, ramp: f32) -> banddsp.BowedFrame {
+    let d = &mut s.desks[index]
+    if d.attack > 0 {
+        d.attack -= 1
+        if d.attack == 0 {
+            bow_attack(s, d, b)
+        }
+    }
+    if d.join > 0 {
+        d.join -= 1
+        if d.join == 0 {
+            b.base = 440.0 * math.Exp2F64(((d.note as f64) - 69.0) / 12.0)
+            if !b.gate && b.env > 0.0 {
+                b.ampAge = 0
+                b.ampStart = b.env
+                b.edgeAge = 0
+                b.edgeStart = b.edgeEnv
+            }
+            b.gate = true
+            b.tick = 63
+            b.biteEnv = math.max(b.biteEnv, 0.24f32 * b.bite)
+        }
+    }
+    if d.release > 0 {
+        d.release -= 1
+        if d.release == 0 {
+            b.gate = false
+        }
+    }
+    d.gain += s.gainAlpha * (d.target - d.gain)
+    let pressure = math.ClampF32(
+        s.pressure + 0.35f32 * s.shared.now * s.shared.scale + d.pressure.now * d.pressure.scale,
+        0.0,
+        1.0,
+    )
+    let edge = math.ClampF32(s.edge + d.edgeBias + b.tilt.now * b.tilt.scale, 0.0, 1.0)
+    b.smooth += b.pressureAlpha * (pressure - b.smooth)
+    b.edge += b.edgeAlpha * (edge - b.edge)
+    if b.gate {
+        b.age += 1
+        b.ampAge += 1
+        b.edgeAge += 1
+        b.gain += b.dynAlpha * (b.velocity * dynamic_gain(s) - b.gain)
+        b.env = b.ampStart + (b.gain - b.ampStart) * smooth((b.ampAge as f64) / b.attack)
+        b.edgeEnv = b.edgeStart + (b.edge - b.edgeStart) * smooth((b.edgeAge as f64) / b.rise)
+        b.engage += (b.joinAlpha as f32) * (1.0f32 - b.engage)
+        b.position += b.direction / (b.stroke * (s.rate as f32))
+        if b.position >= 1.0 || b.position <= 0.0 {
+            b.position = math.ClampF32(b.position, 0.0, 1.0)
+            b.direction = -b.direction
+            b.turn = 0.50
+            b.biteEnv = math.max(b.biteEnv, 0.52f32 * b.bite)
+        }
+        b.turn += b.turnAlpha * (1.0f32 - b.turn)
+    } else {
+        b.env *= b.releaseDecay
+        b.engage *= b.lift
+        if b.env < 0.0000001 {
+            b.env = 0.0
+        }
+        if b.engage < 0.000001 {
+            b.engage = 0.0
+        }
+    }
+    b.biteEnv *= b.biteDecay
+    b.tick = (b.tick + 1) & 63
+    if b.tick == 0 && b.base > 0.0 {
+        let vib = math.ClampF32(b.vibSpeed + b.vibrato.now * b.vibrato.scale, 0.5, 12.0)
+        b.phaseA += b.driftA * 64.0 / s.rate
+        b.phaseB += b.driftB * 64.0 / s.rate
+        b.vibPhase += (vib as f64) * 64.0 / s.rate
+        bow_tune(s.rate, d, b, false)
+    }
+    b.length += b.joinAlpha * (b.target - b.length)
+    b.total += 1
+    if (b.total & 255) == 0 {
+        bow_sweep(&mut b.state)
+        b.biteEnv = math.FlushSubnormalF32(b.biteEnv)
+    }
+    let caught = b.gate && (b.ampAge as f64) < 2.0 * b.attack && b.biteEnv > 0.001
+    var onset: f32 = 0.0
+    if caught {
+        onset = math.min(1.0f32, (b.ampAge as f32) / (0.015f32 * (s.rate as f32)))
+    }
+    let swell = 1.0f32 + math.ClampF32(b.swell.now * b.swell.scale * ramp, -0.175, 0.175)
+    return banddsp.BowedFrame.{
+        DelayLen: b.length,
+        Pressure: b.smooth,
+        Velocity: b.velocity,
+        BowEngage: b.engage,
+        TurnEnv: b.turn,
+        BowPos: b.position,
+        BiteEnv: b.biteEnv,
+        AmpEnv: b.env,
+        DynGainSmooth: b.gain,
+        CatchOnset: onset,
+        Gain: d.gain,
+        Swell: swell,
+        Gate: b.gate,
+        Catch: caught,
+    }
+}
+
+// End just before a pending event that can replace the delay state or
+// coefficients. A change on the first sample already sees the old tail.
+func before(n: usize, delay: usize) -> usize {
+    if delay == 0 || delay > n {
+        return n
+    }
+    if delay == 1 {
+        return 1
+    }
+    return delay - 1
+}
+
+func bow_span(s: &mut Section, left: []mut f32, right: []mut f32) {
+    var controls: [64]banddsp.BowedFrame
+    var ramps: [64]f32
+    for j in 0..left.len {
+        s.swell += 1
+        ramps[j] = smooth(((s.swell as f64) / s.rate - 0.30) / 0.70)
+    }
+    for i in 0..s.cfg.Desks {
+        let d = &mut s.desks[i]
+        let b = &mut bows[d.index]
+        let line = &mut delays[d.index]
+        var pos: usize = 0
+        while pos < left.len && d.sounding {
+            var n = before(left.len - pos, d.attack)
+            n = before(n, d.join)
+            n = before(n, 64 - b.tick)
+            n = before(n, 256 - (b.total & 255))
+            var used: usize = 0
+            while used < n {
+                controls[used] = bow_control(s, i, b, ramps[pos + used])
+                used += 1
+                if !d.active && d.release == 0 && b.env < 0.0000001 && b.engage < 0.0001 {
+                    d.sounding = false
+                    d.gain = 0.0
+                    d.target = 0.0
+                    break
+                }
+            }
+            banddsp.BowedBlock(
+                &mut b.state,
+                &b.params,
+                controls[..used],
+                line.bridge[..],
+                line.neck[..],
+                left[pos..pos + used],
+                right[pos..pos + used],
+            )
+            pos += used
+        }
+    }
+}

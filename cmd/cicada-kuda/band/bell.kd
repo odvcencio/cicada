@@ -1,0 +1,151 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+// Profiles are ordered trumpet, mellophone, trombone, sousaphone,
+// French horn and tuba. The score uses the carrier and bore model.
+func bell_setup(h: &mut Horn, k: usize, sr: f64, scale: f64, rel: f64) {
+    let freq: [18]f64 = [
+        900.0,
+        2140.0,
+        3160.0,
+        620.0,
+        1420.0,
+        2850.0,
+        460.0,
+        1330.0,
+        2250.0,
+        155.0,
+        420.0,
+        1080.0,
+        410.0,
+        980.0,
+        2100.0,
+        120.0,
+        350.0,
+        820.0,
+    ]
+    let gains: [18]f32 = [
+        0.46,
+        0.44,
+        0.18,
+        0.44,
+        0.46,
+        0.38,
+        0.42,
+        0.44,
+        0.34,
+        0.46,
+        0.46,
+        0.38,
+        0.47,
+        0.40,
+        0.24,
+        0.56,
+        0.40,
+        0.24,
+    ]
+    let q: [6]f32 = [0.56, 0.76, 0.74, 0.72, 0.80, 0.78]
+    let stiffness: [6]f32 = [1.22, 1.04, 0.86, 0.65, 0.96, 0.62]
+    let feedback: [6]f32 = [0.36, 0.38, 0.41, 0.44, 0.42, 0.45]
+    let hp: [6]f64 = [70.0, 55.0, 35.0, 45.0, 45.0, 32.0]
+    let low: [6]f64 = [1850.0, 1250.0, 980.0, 500.0, 950.0, 420.0]
+    let high: [6]f64 = [5900.0, 4800.0, 3800.0, 2500.0, 3900.0, 2150.0]
+    let threshold: [6]f32 = [0.22, 0.25, 0.28, 0.32, 0.34, 0.42]
+    let attack: [6]f32 = [16.0, 24.0, 25.0, 38.0, 44.0, 52.0]
+    let lock: [6]f32 = [-16.0, -14.0, -18.0, -18.0, -14.0, -16.0]
+    let lockMS: [6]f64 = [24.0, 28.0, 34.0, 42.0, 28.0, 42.0]
+    let chiff: [6]f32 = [0.18, 0.15, 0.14, 0.10, 0.07, 0.08]
+    let bottom: [6]i32 = [52, 48, 40, 29, 41, 28]
+    let top: [6]i32 = [84, 79, 72, 65, 77, 62]
+    let tau: [6]f64 = [0.056, 0.060, 0.068, 0.064, 0.080, 0.098]
+    let p = &mut h.params
+    p.LipStiffness = stiffness[k]
+    p.BoreFeedback = feedback[k]
+    p.BellLowpassHz = high[k] as f32
+    p.ChiffGain = chiff[k]
+    p.Threshold = threshold[k]
+    p.LowMinMidi = bottom[k]
+    p.HighMaxMidi = top[k]
+    h.bellMin = low[k]
+    h.attack = attack[k]
+    h.lock = lock[k]
+    p.BellHPAlpha = lowpass(hp[k], sr)
+    p.EdgeAlpha = lowpass(1850.0, sr)
+    p.CuivreAlpha = lowpass(3200.0, sr)
+    p.ChiffHPAlpha = lowpass(1500.0, sr)
+    p.ChiffLPAlpha = lowpass(5800.0, sr)
+    h.chiffRise = (1.0 / (0.002 * sr)) as f32
+    h.chiffDecay = math.ExpF64(-1.0 / ((0.030 + 0.008 * (k as f64)) * sr)) as f32
+    h.lockDecay = math.ExpF64(-1.0 / (0.4 * lockMS[k] * 0.001 * sr)) as f32
+    var edgeMS = 20.0
+    var pressMS = 26.0
+    if k == 0 {
+        edgeMS = 28.0
+        pressMS = 34.0
+    }
+    h.release = math.Exp2F64(-1.0 / (tau[k] * rel * sr)) as f32
+    h.releaseEdge = math.Exp2F64(-1.0 / (tau[k] * (edgeMS / 48.0) * rel * sr)) as f32
+    h.releasePress = math.Exp2F64(-1.0 / (tau[k] * (pressMS / 48.0) * rel * sr)) as f32
+    p.CeilAlpha = lowpass(math.ClampF64(high[k] * 1.50, 5800.0, 7400.0), sr)
+    p.ApertureAlpha = lowpass(900.0, sr)
+    p.LoopAlpha = lowpass(3000.0, sr)
+    h.slur = 1.0 - math.ExpF64(-1.0 / (0.006 * sr))
+    h.splitDecay = math.ExpF64(-1.0 / (0.016 * sr)) as f32
+    h.bloomDecay = math.ExpF64(-1.0 / (0.055 * sr)) as f32
+    h.onsetDecay = math.ExpF64(-1.0 / (0.036 * sr)) as f32
+    p.BellAlphaTick = lowpass(low[k] + 0.35 * (high[k] - low[k]), sr)
+    p.DcR = math.ExpF64(-TAU * 15.0 / sr)
+    for j in 0..3 {
+        let f = freq[k * 3 + j] * scale
+        let r = math.ExpF64(-3.141592653589793 * f / ((q[k] as f64) * sr))
+        let pair = math.SinCosF64(TAU * f / sr)
+        p.FormantB[j] = (2.0 * r * pair.cos) as f32
+        p.FormantC[j] = (-r * r) as f32
+        p.FormantCoeff[j] = math.min(
+            24.0f32,
+            gains[k * 3 + j] * ((1.0 - r) as f32) * 1.4f32 / ((2.0 * math.max(pair.sin, 0.02)) as f32),
+        )
+    }
+}
+
+func register(p: &banddsp.BrassParams, note: i32) -> f32 {
+    return math.ClampF32(((note - p.LowMinMidi) as f32) / ((p.HighMaxMidi - p.LowMinMidi) as f32), 0.0, 1.0)
+}
+
+func cycles(p: &banddsp.BrassParams, note: i32) -> f32 {
+    let diff = 1.22f32 - p.LipStiffness
+    let low = 22.0f32 + diff * 14.0f32
+    let high = 9.0f32 + diff * 6.0f32
+    return low + (high - low) * register(p, note)
+}
+
+func horn_pitch(h: &mut Horn, note: i32, cents: f32) {
+    h.note = note
+    h.target = 440.0 * math.Exp2F64(((note as f64) - 69.0) / 12.0 + (cents as f64) / 1200.0)
+    h.attackCycles = math.ClampF32(cycles(&h.params, note) / cycles(&h.params, 60), 0.82, 1.35)
+}
+
+func bell_refresh(h: &mut Horn) {
+    let p = &mut h.params
+    let sr = p.Rate
+    let open = h.state.PrevOpenFrac as f64
+    let low = (h.bellMin + open * ((p.BellLowpassHz as f64) - h.bellMin)) * (h.bell as f64)
+    var limit = h.freq * (3.4 + 2.4 * open)
+    if p.LowMinMidi == 52 {
+        let pos = register(p, h.note) as f64
+        if pos > 0.45 {
+            limit *= 1.0 + 0.15 * (math.ClampF32(((pos - 0.45) / 0.55) as f32, 0.0, 1.0) as f64)
+        }
+    }
+    limit = math.min(limit, (p.BellLowpassHz as f64) * 1.15 * (h.bell as f64))
+    p.BellAlphaTick = lowpass(math.max(limit, low), sr)
+    let f = math.ClampF64(h.freq, 24.0, 0.42 * sr)
+    let fc = math.ClampF64(f * 6.0, 800.0, 8000.0)
+    p.LoopAlpha = lowpass(fc, sr)
+    p.LoopLagSamples = math.ClampF64(math.AtanF64(f / fc) / TAU * (sr / f), 0.0, 0.12 * sr / f)
+    p.EdgeAlpha = lowpass(math.ClampF64(2.10 * h.freq, 1600.0, 4200.0), sr)
+}

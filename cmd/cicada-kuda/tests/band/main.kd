@@ -1,0 +1,162 @@
+pkg bandtest
+
+import (
+    cicada.band
+    lib.math
+)
+
+func controls() -> bool {
+    var p = band.Defaults(true)
+    if p.Desks != 4 || !band.Valid(&p) || band.Set(&mut p, "section", "trumpet") || band.Set(&mut p, "desks", "8.5") || band.Set(&mut p, "desks", "9") {
+        return false
+    }
+    if !band.Set(&mut p, "desks", "8") || band.Set(&mut p, "desks", "1") || !band.Set(&mut p, "dynamic", "ff") || !band.Set(&mut p, "section", "contrabass") {
+        return false
+    }
+    if band.Set(&mut p, "spread", "100Hz") || band.Set(&mut p, "cohesion", "1.01") || !band.Set(&mut p, "spread", "90%") || !band.Set(&mut p, "cohesion", "0.4") {
+        return false
+    }
+    return p.Spread == 0.9f32 && p.Cohesion == 0.4f32 && p.Desks == 8 && p.Profile == 19 && p.Dynamic == 3 && band.Valid(&p)
+}
+
+func phrase(track: usize) {
+    band.NoteOn(track, 62, 92, false, false)
+    band.NoteOn(track, 67, 92, false, false)
+    band.Pressure(track, 0.66)
+}
+
+func check_model(p: &band.Params, rate: u32) -> bool {
+    var l: [7003]f32
+    var r: [7003]f32
+    var a: [7003]f32
+    var b: [7003]f32
+    if !band.Begin(0, rate, 7, p) || !band.Begin(1, rate, 7, p) {
+        return false
+    }
+    if band.Block(0, l[..1], r[..2]) {
+        return false
+    }
+    phrase(0)
+    if !band.Block(0, l[..], r[..]) {
+        return false
+    }
+    a[6] = 1.0
+    if !band.Block(1, a[..], b[..]) {
+        return false
+    }
+    for i in 0..a.len {
+        if a[i] != 0.0 || b[i] != 0.0 {
+            return false
+        }
+    }
+    if !band.Begin(0, rate, 7, p) {
+        return false
+    }
+    phrase(0)
+    var pos: usize = 0
+    while pos < a.len {
+        var end = pos + 137
+        if end > a.len {
+            end = a.len
+        }
+        if !band.Block(0, a[pos..end], b[pos..end]) {
+            return false
+        }
+        pos = end
+    }
+    var heard = false
+    var stereo = false
+    for i in 0..l.len {
+        if !(l[i] > -8.0 && l[i] < 8.0 && r[i] > -8.0 && r[i] < 8.0) {
+            return false
+        }
+        if math.f32_bits(a[i]) != math.f32_bits(l[i]) || math.f32_bits(b[i]) != math.f32_bits(r[i]) {
+            return false
+        }
+        heard = heard || l[i] != 0.0
+        stereo = stereo || l[i] != r[i]
+    }
+    if !heard || !stereo {
+        return false
+    }
+    band.NoteOn(0, 64, 96, true, true)
+    band.Pressure(0, 0.8)
+    if !band.Block(0, l[..], r[..]) {
+        return false
+    }
+    band.NoteOff(0, 64)
+    for j in 0..32 {
+        if !band.Block(0, l[..], r[..]) {
+            return false
+        }
+    }
+    for i in 0..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+// A single centered player has no stereo spread. Changing only the
+// pressure lane must still alter the response of that same player.
+func pressure(bowed: bool) -> bool {
+    var p = band.Defaults(bowed)
+    p.Desks = 1
+    var l: [5001]f32
+    var r: [5001]f32
+    var a: [5001]f32
+    var b: [5001]f32
+    if band.Begin(32, 48000, 0, &p) || band.Begin(31, 0, 0, &p) {
+        return false
+    }
+    if !band.Begin(31, 48000, 4, &p) {
+        return false
+    }
+    band.NoteOn(31, 69, 96, false, false)
+    band.Pressure(31, 0.1)
+    if !band.Block(31, l[..], r[..]) {
+        return false
+    }
+    if !band.Begin(31, 48000, 4, &p) {
+        return false
+    }
+    band.NoteOn(31, 69, 96, false, false)
+    band.Pressure(31, 0.95)
+    if !band.Block(31, a[..], b[..]) {
+        return false
+    }
+    var changed = false
+    for i in 0..l.len {
+        if l[i] != r[i] || a[i] != b[i] {
+            return false
+        }
+        changed = changed || l[i] != a[i]
+    }
+    return changed
+}
+
+func main() -> i32 {
+    if !pressure(true) || !pressure(false) {
+        return 2
+    }
+    if !controls() {
+        return 1
+    }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..4 {
+        var p = band.Defaults(true)
+        p.Profile = i + 16
+        if !check_model(&p, rates[i % 3]) {
+            return 10 + (i as i32)
+        }
+    }
+    for j in 0..6 {
+        var q = band.Defaults(false)
+        q.Profile = j
+        if !check_model(&q, rates[j % 3]) {
+            return 20 + (j as i32)
+        }
+    }
+    return 0
+}

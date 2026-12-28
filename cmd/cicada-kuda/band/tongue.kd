@@ -1,0 +1,193 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+func unit(x: f32) -> f32 {
+    return math.ClampF32(x, 0.0, 1.0)
+}
+
+func horn_state(seed: u32, mix: u32) -> banddsp.BrassState {
+    return banddsp.BrassState.{
+        Rng: mix | 1,
+        Phase: ((mix & 65535) as f64) / 65536.0,
+        DriftPhaseA: (((seed * 0x9e3779b1u32 ^ 0x85ebca6bu32) & 65535) as f64) / 65536.0,
+        DriftPhaseB: ((((seed + 1u32) * 0xc2b2ae35u32 ^ 0x27d4eb2fu32) & 65535) as f64) / 65536.0,
+        VibPhase: (((mix >> 16) & 255) as f64) / 256.0,
+    }
+}
+
+func horn_attack(d: &Desk, h: &mut Horn, gain: f32) {
+    let line = &mut delays[d.index]
+    for i in 0..2048 {
+        line.bridge[i] = 0.0
+    }
+    horn_pitch(h, d.note as i32, 0.0)
+    h.freq = h.target
+    h.midi = d.note as f32
+    h.slurBreak = 0.0
+    h.slurBloom = 0.0
+    h.hold = 0
+    h.bloomDelay = 0
+    h.pending = 0.0
+    h.dip = 0.0
+    h.onset = h.bloom
+    h.velocity = d.velocity
+    h.gain = gain
+    h.strike += 1
+    let seed = d.seed
+    let mix = seed ^ (h.strike * 0x9e3779b1u32) ^ ((d.note as u32) * 0x85ebca6bu32)
+    h.state = horn_state(seed, mix)
+    h.age = 0
+    h.ampAge = 0
+    h.ampStart = 0.0
+    h.edgeStart = 0.0
+    h.tick = 0
+    h.env = 0.0
+    h.edgeEnv = 0.0
+    let drive = unit(0.55f32 * h.velocity + 0.45f32 * h.pressure)
+    h.lockCents = h.lock * (0.75f32 + 0.25f32 * drive)
+    h.chiffLevel = 0.70f32 + 0.50f32 * drive
+    h.chiff = 0.0
+    h.smooth = h.pressure
+    h.edgeReq = h.edge
+    h.gate = true
+}
+
+func horn_hold(h: &mut Horn) {
+    if !h.gate && h.env > 0.0 {
+        h.ampAge = 0
+        h.ampStart = h.env
+        h.edgeStart = h.edgeEnv
+    }
+    h.gate = true
+}
+
+func horn_join(h: &mut Horn, pitch: u8) {
+    let delta = (pitch as i32) - h.note
+    horn_pitch(h, pitch as i32, h.cents)
+    let sr = h.params.Rate
+    h.lockCents *= 0.3
+    if h.gate && delta != 0 {
+        var interval = delta as f32
+        if delta < 0 {
+            interval = -interval
+        }
+        let height = register(&h.params, h.note)
+        let speed = 0.48 + 1.48 * (((h.speed as f64) - 0.60) / 0.95)
+        let tau = (13.0 + 2.6 * math.min(8.0, interval as f64)) * (1.0 + 0.35 * (height as f64)) * speed
+        h.slur = 1.0 - math.ExpF64(-1.0 / (math.ClampF64(tau, 9.0, 88.0) * 0.001 * sr))
+        var x = h.state.Rng
+        if x == 0 {
+            x = 0x12345678
+        }
+        x = x ^ (x << 13)
+        x = x ^ (x >> 17)
+        x = x ^ (x << 5)
+        h.state.Rng = x
+        let noise = ((x as i32) as f32) / 2147483648.0f32
+        let rnd = 0.82f32 + 0.36f32 * (0.5f32 + 0.5f32 * noise)
+        let amp = math.ClampF32(h.lockScale, 0.8, 1.2) * (0.90f32 + 0.20f32 * height)
+        h.slurBreak = math.ClampF32((0.10f32 + 0.025f32 * interval) * amp, 0.12, 0.24)
+        h.slurBloom = math.ClampF32((0.06f32 + 0.015f32 * interval) * amp, 0.07, 0.14)
+        if h.holdMS > 0.0 {
+            h.hold = ((h.holdMS as f64) * 0.001 * sr) as usize
+            h.dip = 0.14f32 * h.slurBreak
+        }
+        h.bloomDelay = ((h.delayMS as f64) * 0.001 * sr) as usize
+        h.pending = h.slurBloom
+        h.chiff = math.max(h.chiff, 0.14f32)
+        var lock: f32 = 4.5
+        if delta > 0 {
+            lock = -(10.5f32 + 5.5f32 * height)
+            if h.bias != 0.0 {
+                lock = -(11.0f32 + 5.0f32 * height) * (1.0f32 - 0.55f32 * h.bias) + 7.5f32 * h.bias
+            }
+        }
+        h.lockCents = lock * h.lockScale * rnd
+    } else if delta == 0 {
+        h.slur = 1.0 - math.ExpF64(-1.0 / (0.006 * sr))
+    }
+    horn_hold(h)
+    h.tick = 63
+}
+
+// Preserve the phase and the stored bore pressure when a slur changes
+// pitch. A new tongue attack starts with a cleared bore instead.
+func horn_control(h: &mut Horn, gain: f32) -> bool {
+    if !h.gate && h.env <= 0.0001 {
+        return false
+    }
+    let p = &h.params
+    let sr = p.Rate
+    var a = h.slur
+    if h.hold > 0 {
+        a *= 0.08
+        h.hold -= 1
+    } else if h.holdMS > 0.0 {
+        a *= 1.45
+    }
+    h.freq += a * (h.target - h.freq)
+    if h.midi == 0.0 {
+        h.midi = h.note as f32
+    }
+    h.midi += (a as f32) * ((h.note as f32) - h.midi)
+    h.slurBreak = math.FlushSubnormalF32(h.slurBreak * h.splitDecay)
+    h.slurBloom = math.FlushSubnormalF32(h.slurBloom * h.bloomDecay)
+    h.dip = math.FlushSubnormalF32(h.dip * h.splitDecay)
+    h.tick = (h.tick + 1) & 63
+    if h.tick == 0 {
+        bell_refresh(h)
+    }
+    h.edgeReq += p.ControlAlpha * (h.edge - h.edgeReq)
+    h.lockCents *= h.lockDecay
+    if !h.gate {
+        h.env *= h.release
+        h.smooth *= h.releasePress
+        h.edgeEnv *= h.releaseEdge
+        h.chiff *= h.chiffDecay
+        if h.env < 0.0001 {
+            h.env = 0.0
+            return false
+        }
+        return true
+    }
+    var target = h.pressure
+    if h.bloomDelay > 0 {
+        h.bloomDelay -= 1
+    } else if h.pending != 0.0 {
+        target = unit(target + 0.08f32 * h.pending)
+        h.pending = math.FlushSubnormalF32(h.pending * h.bloomDecay)
+    }
+    h.smooth += p.ControlAlpha * (target - h.smooth)
+    h.age += 1
+    h.ampAge += 1
+    h.gain += h.dynLag * (gain - h.gain)
+    let amp = h.velocity * h.gain * (1.0f32 - h.dip)
+    let attack = math.ClampF64(
+        (h.attack as f64) * (0.95 - 0.25 * (unit(h.smooth) as f64)) * (h.attackCycles as f64),
+        6.0,
+        90.0,
+    ) as f32
+    let n = math.max(8.0, (attack as f64) * (h.attackScale as f64) * (h.attackMul as f64)) * 0.001 * sr
+    let bloom = h.onset
+    h.onset *= h.onsetDecay
+    let u = unit(((h.ampAge as f64) / n) as f32)
+    h.env = amp * (u * u * (3.0f32 - 2.0f32 * u)) * (1.0f32 + bloom)
+    if h.ampStart > 0.0 && (h.ampAge as f64) < n {
+        h.env = h.ampStart * (1.0f32 - u) + h.env * u
+    }
+    let z = unit(((h.ampAge as f64) / ((h.rise as f64) * sr / 1000.0)) as f32)
+    h.edgeEnv = h.edgeReq * (z * z * (3.0f32 - 2.0f32 * z))
+    if h.edgeStart > 0.0 {
+        h.edgeEnv = h.edgeStart * (1.0f32 - z) + h.edgeEnv * z
+    }
+    if h.age <= ((0.002 * sr) as usize) {
+        h.chiff = math.min(1.0f32, h.chiff + h.chiffRise)
+    } else {
+        h.chiff *= h.chiffDecay
+    }
+    return true
+}

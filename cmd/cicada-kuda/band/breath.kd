@@ -1,0 +1,242 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+func brass_tick(d: &mut Desk) {
+    let h = &mut horns[d.index]
+    update(&mut d.pressure, &mut d.rng)
+    update(&mut h.fatigue, &mut d.rng)
+    update(&mut h.embouchure, &mut d.rng)
+    update(&mut d.tuning, &mut d.rng)
+    update(&mut h.wander, &mut d.rng)
+}
+
+func drift_at(d: &Drift, t: f32) -> f32 {
+    return (d.prev + (d.now - d.prev) * t) * d.scale
+}
+
+func pressure_step(s: &Section, i: usize) {
+    let d = &s.desks[i]
+    let h = &mut horns[d.index]
+    let t = (s.tick as f32) / 64.0f32
+    let fatigue = drift_at(&h.fatigue, t) + unit((s.age as f32) / (s.rate as f32) / 10.0f32) * 0.06f32
+    let press = unit(
+        s.pressure + h.pressTilt + h.breathTilt + 0.25f32 * drift_at(&s.shared, t) + 0.75f32 * drift_at(&d.pressure, t) - fatigue,
+    )
+    let wander = math.ClampF32(drift_at(&h.wander, t), -0.17, 0.17)
+    let edge = unit(s.edge + d.edgeBias + h.edgeTilt + s.tilt + s.crest + h.breathTilt + wander)
+    h.pressure += h.pressureLag * (press - h.pressure)
+    h.edge += h.edgeLag * (edge - h.edge)
+    h.detune = math.ClampF32(
+        d.staticTune + h.phraseTune + drift_at(&d.tuning, t) + drift_at(&h.embouchure, t) + h.drift,
+        -100.0,
+        100.0,
+    )
+}
+
+func brass_expression(s: &Section) {
+    for i in 0..s.cfg.Desks {
+        pressure_step(s, i)
+    }
+}
+
+// One breath cycle spans the period of the nominal note. Even during
+// rests each player recovers individually for the next entry.
+func breathe(s: &mut Section, i: usize, gain: f32) -> bool {
+    let d = &mut s.desks[i]
+    let h = &mut horns[d.index]
+    if d.active {
+        h.reserve += h.expend * h.pressure * h.stamina * (0.56f32 - h.reserve)
+    } else {
+        h.reserve += h.recover * (1.06f32 - h.reserve)
+        if !d.sounding {
+            return false
+        }
+    }
+    var alpha = s.gainAlpha
+    if !d.active && d.release == 0 {
+        alpha = s.releaseAlpha
+    }
+    d.gain += alpha * (d.target - d.gain)
+    if d.attack != 0 {
+        d.attack -= 1
+        if d.attack == 0 {
+            horn_attack(d, h, gain)
+            pressure_step(s, i)
+        }
+    }
+    if d.join != 0 {
+        d.join -= 1
+        if d.join == 0 {
+            horn_join(h, d.note)
+            pressure_step(s, i)
+        }
+    }
+    if d.release != 0 {
+        d.release -= 1
+        if d.release == 0 {
+            d.target = 0.0
+            h.gate = false
+        }
+    }
+    if !d.active && d.release == 0 && (h.env < 0.0001 || d.gain < 0.0001) {
+        d.sounding = false
+        d.gain = 0.0
+        return false
+    }
+    h.position += 1
+    if h.position >= h.cycle {
+        h.position = 0
+        h.drift = ((2.0 * next(&mut d.rng) - 1.0) as f32) * h.jitter
+        h.shimmer = 1.0f32 + ((2.0 * next(&mut d.rng) - 1.0) as f32) * h.shimmerWidth
+    }
+    pressure_step(s, i)
+    return horn_control(h, gain)
+}
+
+// The four phrase contours vary intensity independently of brightness.
+func contour(s: &mut Section) {
+    if s.phrase == 0 {
+        return
+    }
+    let mode = (s.phrase - 1) % 4
+    let t = math.min(0.9f32, (s.age as f32) / (s.rate as f32))
+    let short = !s.slide && s.cfg.Profile != 3 && s.cfg.Profile != 5
+    var amp: f32 = 1.0
+    if mode == 0 {
+        if s.phrase >= 5 && short {
+            if t < 0.30 {
+                amp = 0.78f32 + 0.24f32 * (t / 0.30f32)
+                s.crest = -0.18f32 + 0.16f32 * (t / 0.30f32)
+            } else {
+                amp = 1.02f32 - 0.54f32 * unit((t - 0.30f32) / 0.10f32)
+                s.crest = -0.02f32 - 0.44f32 * unit((t - 0.30f32) / 0.065f32)
+            }
+        } else if t / 0.62f32 > 1.0 {
+            amp = 0.96f32 - 0.06f32 * unit((t - 0.62f32) / 0.23f32)
+            s.crest = -0.08
+        } else {
+            amp = 0.74f32 + 0.22f32 * (t / 0.62f32)
+            s.crest = -0.24f32 + 0.16f32 * (t / 0.62f32)
+        }
+    } else if mode == 1 {
+        if s.phrase < 5 {
+            amp = 1.09f32 - 0.17f32 * unit((t - 0.18f32) / 0.37f32)
+            if t < 0.18 {
+                amp = 0.98f32 + 0.11f32 * (t / 0.18f32)
+            }
+            s.crest = 0.12f32 + 0.12f32 * unit(t / 0.35f32)
+        } else if short {
+            amp = 1.14f32 - 0.64f32 * unit((t - 0.14f32) / 0.14f32)
+            if t < 0.06 {
+                amp = 1.04f32 + 0.10f32 * (t / 0.06f32)
+            }
+            s.crest = 0.18f32 - 0.56f32 * unit((t - 0.13f32) / 0.13f32)
+        } else {
+            amp = 1.10f32 - 0.34f32 * unit((t - 0.08f32) / 0.36f32)
+            if t < 0.08 {
+                amp = 1.0f32 + 0.10f32 * (t / 0.08f32)
+            }
+            s.crest = 0.12f32 + 0.10f32 * unit(t / 0.35f32) - 0.26f32 * unit((t - 0.10f32) / 0.34f32)
+        }
+    } else if mode == 2 {
+        if t < 0.16 {
+            amp = 0.90f32 - 0.20f32 * (t / 0.16f32)
+            s.crest = -0.02f32 - 0.02f32 * (t / 0.16f32)
+        } else if t < 0.38 {
+            amp = 0.70f32 + 0.28f32 * ((t - 0.16f32) / 0.22f32)
+            s.crest = -0.04
+        } else {
+            let taper = unit((t - 0.38f32) / 0.47f32)
+            amp = 0.98f32 - 0.26f32 * taper
+            s.crest = -0.04f32 - 0.30f32 * taper
+        }
+    } else {
+        let rise = unit(t / 0.40f32)
+        let lift = unit((t - 0.40f32) / 0.42f32)
+        amp = 1.04f32 + 0.28f32 * rise + 0.14f32 * lift
+        s.crest = 0.14f32 + 0.20f32 * rise
+        if lift > 0.0 {
+            s.crest = 0.34f32 + 0.12f32 * lift
+        }
+    }
+    s.shape += s.gainAlpha * (amp - s.shape)
+    s.age += 1
+}
+
+struct Frames {
+    data: [64]banddsp.BrassFrame,
+    used: usize,
+}
+
+func brass_span(s: &mut Section, left: []mut f32, right: []mut f32) {
+    var frames: [8]Frames
+    let gain = dynamic_gain(s)
+    var pos: usize = 0
+    let start = s.tick
+    while pos < left.len {
+        var n = left.len - pos
+        for i in 0..s.cfg.Desks {
+            let d = &s.desks[i]
+            n = before(n, d.attack)
+            n = before(n, d.join)
+            n = before(n, d.release)
+            let until = 64 - horns[d.index].tick
+            if until > 1 {
+                n = before(n, until)
+            }
+            frames[i].used = 0
+        }
+        for j in 0..n {
+            for k in 0..s.cfg.Desks {
+                if !breathe(s, k, gain) {
+                    continue
+                }
+                let desk = &s.desks[k]
+                let h = &horns[desk.index]
+                frames[k].data[j] = banddsp.BrassFrame.{
+                    Freq: h.freq,
+                    Midi: h.midi,
+                    Pressure: h.smooth,
+                    Velocity: h.velocity,
+                    AmpEnv: h.env,
+                    AgeMS: ((h.age as f64) * 1000.0 / s.rate) as f32,
+                    DetuneCents: h.detune,
+                    LipLockCents: h.lockCents,
+                    EdgeEnv: h.edgeEnv,
+                    ChiffEnv: h.chiff,
+                    SlurBreakEnv: h.slurBreak,
+                    SlurBloomEnv: h.slurBloom,
+                    Gain: desk.gain,
+                    Shimmer: h.shimmer,
+                    Phrase: s.shape,
+                    Gate: h.gate,
+                }
+                frames[k].used = j + 1
+            }
+            contour(s)
+            s.tick += 1
+        }
+        for i in 0..s.cfg.Desks {
+            if frames[i].used == 0 {
+                continue
+            }
+            let idx = s.desks[i].index
+            let h = &mut horns[idx]
+            h.params.ChiffScale = h.chiffLevel * h.chiffDesk * math.ClampF32(1.0f32 / h.attackMul, 0.72, 1.38)
+            banddsp.BrassBlock(
+                &mut h.state,
+                &h.params,
+                frames[i].data[..frames[i].used],
+                delays[idx].bridge[..2048],
+                left[pos..pos + n],
+                right[pos..pos + n],
+            )
+        }
+        pos += n
+    }
+    s.tick = start
+}

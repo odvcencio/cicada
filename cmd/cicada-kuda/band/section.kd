@@ -1,0 +1,393 @@
+pkg cicada.band
+
+import lib.math
+
+const TAU: f64 = 6.283185307179586
+
+const STEP: u64 = 0x9e3779b97f4a7c15u64
+
+// A one-pole drift process on the 64-frame control grid. Scale the
+// uniform innovations to give a specified long-term RMS variation.
+struct Drift {
+    alpha: f32,
+    scale: f32,
+    prev: f32,
+    now: f32,
+}
+
+func drift(rate: f64, ms: f64, rms: f32) -> Drift {
+    let alpha = math.ExpF64(-64.0 / (rate * (ms * 0.001))) as f32
+    let a = alpha as f64
+    let std = math.PowF64((1.0 - a) / (1.0 + a) / 3.0, 0.5) as f32
+    return Drift.{ alpha: alpha, scale: rms / std }
+}
+
+func avalanche(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
+    let b = (a ^ (a >> 27)) * 0x94d049bb133111ebu64
+    return b ^ (b >> 31)
+}
+
+func unit_hash(x: u64) -> f64 {
+    return ((avalanche(x) >> 11) as f64) / 9007199254740992.0
+}
+
+func next(rng: &mut u64) -> f64 {
+    *rng = *rng + STEP
+    return unit_hash(*rng)
+}
+
+func update(d: &mut Drift, rng: &mut u64) {
+    let u = (2.0 * next(rng) - 1.0) as f32
+    d.prev = d.now
+    d.now = d.alpha * d.now + (1.0f32 - d.alpha) * u
+}
+
+func smooth(x: f64) -> f32 {
+    if x <= 0.0 {
+        return 0.0
+    }
+    if x >= 1.0 {
+        return 1.0
+    }
+    return (x * x * (3.0 - 2.0 * x)) as f32
+}
+
+func lag(rate: f64, seconds: f64) -> f32 {
+    return (1.0 - math.ExpF64(-1.0 / (seconds * rate))) as f32
+}
+
+func lowpass(hz: f64, rate: f64) -> f32 {
+    let u = math.ClampF64(hz / rate, 0.0, 0.48) as f32
+    return (1.0 - math.ExpF64(-TAU * (u as f64))) as f32
+}
+
+struct Desk {
+    index: usize,
+    rng: u64,
+    key: u64,
+    attack: usize,
+    join: usize,
+    release: usize,
+    pressure: Drift,
+    tuning: Drift,
+    seed: u32,
+    gain: f32,
+    target: f32,
+    panL: f32,
+    panR: f32,
+    velocity: f32,
+    staticTune: f32,
+    edgeBias: f32,
+    edgeMS: f32,
+    note: u8,
+    active: bool,
+    sounding: bool,
+}
+
+struct Section {
+    cfg: Params,
+    rate: f64,
+    seed: u64,
+    rng: u64,
+    phrase: u64,
+    tick: usize,
+    age: usize,
+    swell: usize,
+    dynamic: usize,
+    lastDynamic: usize,
+    count: usize,
+    desks: [8]Desk,
+    shared: Drift,
+    gainAlpha: f32,
+    energy: f32,
+    shape: f32,
+    tilt: f32,
+    crest: f32,
+    releaseAlpha: f32,
+    pressure: f32,
+    edge: f32,
+    velocity: f32,
+    previous: f32,
+    expression: f32,
+    notes: [8]u8,
+    slide: bool,
+    accent: bool,
+    expressed: bool,
+}
+
+struct Delay {
+    bridge: [4096]f32,
+    neck: [4096]f32,
+}
+
+// The two families never share a player. A horn uses the first 2048
+// samples of that player's first rail as its bore.
+var sections: [32]Section
+
+var delays: [256]Delay
+
+func pressure_for(s: &Section, level: usize) -> f32 {
+    let bow: [4]f32 = [0.28, 0.48, 0.70, 0.92]
+    if s.cfg.Bowed {
+        return bow[level]
+    }
+    return ((level + 1) as f32) * 0.25f32
+}
+
+func dynamic_gain(s: &Section) -> f32 {
+    let bow: [4]f32 = [0.26, 0.48, 0.74, 1.0]
+    let horn: [4]f32 = [0.24, 0.45, 0.70, 1.0]
+    if s.cfg.Bowed {
+        return bow[s.dynamic]
+    }
+    return horn[s.dynamic]
+}
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= sections.len || !Valid(p) || (rate != 44100 && rate != 48000 && rate != 96000) {
+        return false
+    }
+    sections[track] = Section.{
+        cfg: *p,
+        rate: rate as f64,
+        velocity: 0.75,
+        previous: 0.8,
+        dynamic: 1,
+        lastDynamic: p.Dynamic,
+    }
+    let s = &mut sections[track]
+    if s.cfg.Spread == 0.0 {
+        s.cfg.Spread = 0.7
+    }
+    if s.cfg.Cohesion == 0.0 {
+        s.cfg.Cohesion = 0.35
+    }
+    s.gainAlpha = lag(s.rate, 0.025)
+    s.seed = (seed as u64) ^ (((track + 1) as u64) * STEP) ^ ((p.Profile as u64) << 32)
+    s.pressure = pressure_for(s, 1)
+    if p.Bowed {
+        s.edge = 0.5
+        let key = s.seed ^ 0xc0ac29b7c97c50ddu64
+        s.shared = drift(s.rate, 300.0 + 400.0 * unit_hash(key ^ STEP), 0.035)
+        s.rng = avalanche(key)
+    } else {
+        s.edge = 0.6
+        let key = s.seed ^ 0x2ffd72dbd01adfb7u64
+        s.shared = drift(s.rate, 350.0 + 350.0 * unit_hash(key ^ STEP), 0.045)
+        s.rng = avalanche(key)
+    }
+    for i in 0..p.Desks {
+        let d = &mut s.desks[i]
+        d.index = track * 8 + i
+        d.key = s.seed ^ (((i + 1) as u64) * STEP)
+        d.rng = avalanche(d.key ^ 0x243f6a8885a308d3u64)
+        var domain = 0xb8e1afed6a267e96u64
+        if p.Bowed {
+            domain = 0x3f84d5b5b5470917u64
+        }
+        d.seed = (avalanche(s.seed ^ domain ^ (((i + 1) as u64) * 0x85ebca6bu64)) >> 32) as u32
+        if d.seed == 0 {
+            d.seed = 1
+        }
+        var pan: f32 = 0.0
+        if p.Desks > 1 {
+            pan = (((2 * i) as f32) / ((p.Desks - 1) as f32) - 1.0f32) * s.cfg.Spread * 0.95f32
+        }
+        let angle = ((pan as f64) + 1.0) * (TAU / 8.0)
+        d.panL = math.CosRadiansF64(angle) as f32
+        d.panR = math.SinRadiansF64(angle) as f32
+        if p.Bowed {
+            bow_init(s, i)
+        }
+    }
+    if !p.Bowed {
+        brass_init(s)
+    }
+    return true
+}
+
+func note_level(base: usize, vel: f32, accent: bool) -> usize {
+    if accent {
+        if vel >= 0.80 || base >= 2 {
+            return 3
+        }
+        return base + 1
+    }
+    if vel < 0.35 && base > 0 {
+        return base - 1
+    }
+    if vel >= 0.95 {
+        if base == 0 {
+            return 2
+        }
+        return 3
+    }
+    if vel >= 0.85 && base < 3 {
+        return base + 1
+    }
+    return base
+}
+
+// Contiguous onsets at one timestamp form a chord. Defer allocation
+// until the first sample to assign all pitches together.
+func NoteOn(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    if track >= sections.len || note > 127 || velocity > 127 {
+        return
+    }
+    let s = &mut sections[track]
+    if s.count >= s.cfg.Desks {
+        return
+    }
+    for i in 0..s.count {
+        if s.notes[i] == note {
+            return
+        }
+    }
+    if s.count == 0 {
+        s.velocity = (velocity as f32) / 127.0f32
+        s.slide = slide
+        s.accent = accent
+    }
+    s.notes[s.count] = note
+    s.count += 1
+}
+
+func set_pressure(s: &mut Section, value: f32) {
+    var level = s.lastDynamic
+    let base = pressure_for(s, level)
+    var p = base
+    if value > 0.0 {
+        p = 0.55f32 * base + 0.45f32 * value
+        if value > base + 0.25f32 {
+            if value >= 0.85 {
+                level = 3
+            } else if value >= 0.65 && level < 2 {
+                level = 2
+            } else if value >= 0.40 && level < 1 {
+                level = 1
+            }
+        } else if value < 0.18 && level > 0 {
+            level -= 1
+        }
+    }
+    let edge = 0.5f32 + 0.5f32 * s.velocity
+    s.dynamic = level
+    s.pressure = p
+    s.edge = p * edge
+    if value > 0.0 {
+        s.edge = 0.60f32 * (base * edge) + 0.40f32 * (p * edge)
+    }
+    if !s.cfg.Bowed {
+        brass_expression(s)
+    }
+}
+
+func Pressure(track: usize, value: f32) {
+    if track >= sections.len || !(value >= 0.0 && value <= 1.0) {
+        return
+    }
+    let s = &mut sections[track]
+    if s.cfg.Desks == 0 {
+        return
+    }
+    if s.count > 0 {
+        s.expressed = true
+        s.expression = value
+    } else {
+        set_pressure(s, value)
+    }
+}
+
+func NoteOff(track: usize, note: u8) {
+    if track >= sections.len {
+        return
+    }
+    let s = &mut sections[track]
+    for i in 0..s.count {
+        if s.notes[i] == note {
+            ReleaseAll(track)
+            return
+        }
+    }
+    for j in 0..s.cfg.Desks {
+        if s.desks[j].active && s.desks[j].note == note {
+            ReleaseAll(track)
+            return
+        }
+    }
+}
+
+func ReleaseAll(track: usize) {
+    if track >= sections.len {
+        return
+    }
+    let s = &mut sections[track]
+    s.count = 0
+    s.expressed = false
+    if s.cfg.Desks == 0 {
+        return
+    }
+    var any = false
+    for i in 0..s.cfg.Desks {
+        any = any || s.desks[i].active
+    }
+    if !any {
+        return
+    }
+    if s.cfg.Bowed {
+        bow_release(s)
+    } else {
+        brass_release(s)
+    }
+}
+
+func tick(s: &mut Section) {
+    update(&mut s.shared, &mut s.rng)
+    for i in 0..s.cfg.Desks {
+        let d = &mut s.desks[i]
+        if s.cfg.Bowed {
+            bow_tick(d)
+        } else {
+            brass_tick(d)
+        }
+    }
+}
+
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if track >= sections.len || left.len != right.len {
+        return false
+    }
+    let s = &mut sections[track]
+    if s.cfg.Desks == 0 {
+        return false
+    }
+    if left.len == 0 {
+        return true
+    }
+    if s.count > 0 {
+        chord(s)
+    }
+    for i in 0..left.len {
+        left[i] = 0.0
+        right[i] = 0.0
+    }
+    var at: usize = 0
+    while at < left.len {
+        if s.tick == 0 {
+            tick(s)
+        }
+        var n = 64 - s.tick
+        if n > left.len - at {
+            n = left.len - at
+        }
+        if s.cfg.Bowed {
+            bow_span(s, left[at..at + n], right[at..at + n])
+        } else {
+            brass_span(s, left[at..at + n], right[at..at + n])
+        }
+        at += n
+        s.tick = (s.tick + n) & 63
+    }
+    return true
+}

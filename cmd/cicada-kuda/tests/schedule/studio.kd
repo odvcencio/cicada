@@ -1,0 +1,145 @@
+// These expectations come from the scores at 48 kHz. Each sixteenth
+// lasts 720000 / BPM frames. Round up only after locating the step.
+pkg scheduletest
+
+import cicada.schedule
+
+func studio_track(name: str) -> usize {
+    for track in 0..schedule.Tracks() {
+        if schedule.Name(track) == name { return track }
+    }
+    return schedule.Tracks()
+}
+
+// Named sends use the physical slot of the effect, even when a track
+// only uses the second reverb. Check the Studio mode and predelay to
+// distinguish the two rooms both here and in the processed return list.
+func room_at(slot: usize, mode: u32, delay: f64) -> bool {
+    if schedule.ReturnSlot(slot) != slot { return false }
+    let room = schedule.ReturnStage(slot)
+    return room.Kind == schedule.Reverb && room.Studio.Active && room.Studio.Mode == mode && room.Predelay == delay
+}
+
+func two_rooms(name: str, plate: f64, hall: f64) -> bool {
+    if schedule.ReturnCount() != 3 || schedule.ReturnSlot(0) != 0 { return false }
+    if schedule.ReturnStage(0).Kind != schedule.Delay || !room_at(1, 2, plate) || !room_at(2, 1, hall) { return false }
+    let track = studio_track(name)
+    let route = schedule.Route(track)
+    if schedule.Kind(track) != schedule.Analog || route.Count != 1 || route.Targets[0] != 2 { return false }
+    // The post-fader send is -12 dB, or 10^(-12/20) in linear amplitude.
+    if route.Pre[0] || route.Gains[0] != 0.25118864f32 { return false }
+    let kit = schedule.Route(studio_track("kit"))
+    return kit.Count == 1 && kit.Targets[0] == 1 && !kit.Pre[0] && kit.Gains[0] == 0.1f32
+}
+
+func copper_routes() -> bool {
+    if schedule.ReturnCount() != 2 || !room_at(1, 3, 16.0) { return false }
+    let kit = schedule.Route(studio_track("kit"))
+    let bass = schedule.Route(studio_track("bass"))
+    let arpg = schedule.Route(studio_track("arpg"))
+    // Both dry signals enter the rhythm group. Only the kit feeds the
+    // room. The arpeggio bypasses that group and feeds echo and room.
+    if kit.Group == 0 || kit.Group != bass.Group || bass.Count != 0 { return false }
+    if kit.Count != 1 || kit.Targets[0] != 1 || arpg.Group != 0 || arpg.Count != 2 { return false }
+    return arpg.Targets[0] == 0 && arpg.Targets[1] == 1
+}
+
+// At @5.1.1 tone and resonance land on different targets at the same
+// instant. At @13.1.1 both sweep back toward the lower end of the range.
+func prophet_at(step: usize, tone: f32, res: f32) -> bool {
+    let track = studio_track("prophet")
+    let frame = (step * 720000 + 117) / 118
+    var cutoff = false
+    var resonance = false
+    for i in 0..schedule.ControlCount(track) {
+        let c = schedule.ControlAt(track, i)
+        if c.Frame > frame { break }
+        if c.Frame != frame || c.Kind != schedule.StudioChange { continue }
+        let field = schedule.StudioField(c.Lane)
+        if field == "tone" {
+            if cutoff || c.Value != tone as f64 { return false }
+            cutoff = true
+        } else if field == "res" {
+            if resonance || c.Value != res as f64 { return false }
+            resonance = true
+        }
+    }
+    return cutoff && resonance
+}
+
+// The first koto pattern starts in bar two. Its second attack bends
+// up 30 cents, then the tie returns to zero without a new attack.
+func koto_bend() -> bool {
+    let t = studio_track("koto")
+    if schedule.Kind(t) != schedule.Solo || schedule.At(t, 0).Frame != 130910 { return false }
+    let hit = schedule.At(t, 3)
+    let tie = schedule.At(t, 4)
+    if !hit.On || !hit.HasExpression || hit.Frame != 147273 || hit.Bend != 30.0 { return false }
+    if tie.On || !tie.Expression || !tie.HasExpression || tie.Frame != 155455 || tie.Bend != 0.0 { return false }
+    if hit.Note != tie.Note || hit.Pressure != 0.5 || tie.Pressure != 0.5 { return false }
+    let off = schedule.At(t, 5)
+    return !off.On && !off.Expression && off.Frame == 163637 && off.Note == hit.Note
+}
+
+func flute_slide() -> bool {
+    let t = studio_track("flute")
+    if schedule.Kind(t) != schedule.Wind { return false }
+    let first = schedule.At(t, 0)
+    if !first.On || first.Frame != 0 || first.Pressure != 0.34 { return false }
+    let pressures: [2]f32 = [0.42, 0.50]
+    for i in 0..pressures.len {
+        let tie = schedule.At(t, i + 1)
+        if tie.On || !tie.Expression || tie.Note != first.Note || tie.Frame != (i + 1) * 8000 { return false }
+        if tie.Pressure != pressures[i] { return false }
+    }
+    let off = schedule.At(t, 3)
+    let next = schedule.At(t, 4)
+    let glide = schedule.At(t, 5)
+    if off.On || off.Expression || off.Note != first.Note || off.Frame != 24000 { return false }
+    if !next.On || next.Slide || next.Frame != 24000 || next.Pressure != 0.56 { return false }
+    // Adjacent events prove there was no intervening release.
+    return glide.On && glide.Slide && glide.Frame == 32000 && glide.Pressure == 0.60 && glide.Note != next.Note
+}
+
+func choir_chord() -> bool {
+    let t = studio_track("vox")
+    if schedule.Kind(t) != schedule.Choir { return false }
+    // Three voices enter in bar two and sustain across frame 131072.
+    // Six tied cells update all three notes. The eighth cell is a rest.
+    let pressures: [7]f32 = [0.24, 0.30, 0.38, 0.46, 0.52, 0.56, 0.50]
+    var active: [128]bool
+    for step in 0..pressures.len {
+        var seen: [128]bool
+        for i in 0..3 {
+            let e = schedule.At(t, step * 3 + i)
+            if e.Frame != 128000 + step * 8000 || e.On != (step == 0) || e.Expression != (step != 0) { return false }
+            if !e.HasExpression || e.Pressure != pressures[step] || e.Note > 127 { return false }
+            let key = e.Note as usize
+            if seen[key] || (step != 0 && !active[key]) { return false }
+            active[key] = true
+            seen[key] = true
+        }
+    }
+    for i in 0..3 {
+        let e = schedule.At(t, 21 + i)
+        if e.Frame != 184000 || e.On || e.Expression || e.Note > 127 || !active[e.Note as usize] { return false }
+        active[e.Note as usize] = false
+    }
+    let next = schedule.At(t, 24)
+    return next.On && next.Frame == 192000
+}
+
+func studio_scores(tables: []u8) -> i32 uses /fs:ro {
+    if !load("examples/songs/midnight-pulse.cicada", tables, 48000) { return 39 }
+    if !two_rooms("juno", 14.0, 24.0) { return 55 }
+    if !load("examples/songs/velvet-hour.cicada", tables, 48000) { return 56 }
+    if !two_rooms("pad", 16.0, 28.0) { return 57 }
+    if !load("examples/songs/copper-horizon.cicada", tables, 48000) || !copper_routes() { return 58 }
+    if !load("examples/songs/neon-overdrive.cicada", tables, 48000) { return 59 }
+    if !prophet_at(64, 0.46, 0.28) || !prophet_at(192, 0.26, 0.30) { return 86 }
+    if !load("examples/songs/silk-and-cedar.cicada", tables, 48000) || !koto_bend() { return 87 }
+    if !load("examples/songs/starlight-overture.cicada", tables, 48000) { return 88 }
+    if !flute_slide() { return 89 }
+    if !choir_chord() { return 109 }
+    return 0
+}

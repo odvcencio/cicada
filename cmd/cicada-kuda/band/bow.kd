@@ -1,0 +1,251 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+struct Bow {
+    params: banddsp.BowedParams,
+    state: banddsp.BowedState,
+    vibrato: Drift,
+    tilt: Drift,
+    swell: Drift,
+    driftA: f64,
+    driftB: f64,
+    phaseA: f64,
+    phaseB: f64,
+    vibPhase: f64,
+    damp: f64,
+    highpass: f64,
+    joinAlpha: f64,
+    attackMS: f64,
+    attack: f64,
+    rise: f64,
+    base: f64,
+    length: f64,
+    target: f64,
+    age: usize,
+    ampAge: usize,
+    edgeAge: usize,
+    tick: usize,
+    total: usize,
+    vibSpeed: f32,
+    vibDepth: f32,
+    vibDelay: f32,
+    pressureAlpha: f32,
+    edgeAlpha: f32,
+    dynAlpha: f32,
+    lift: f32,
+    turnAlpha: f32,
+    releaseDecay: f32,
+    bite: f32,
+    biteDecay: f32,
+    stroke: f32,
+    initial: f32,
+    bright: f32,
+    beta: f32,
+    strikes: u32,
+    smooth: f32,
+    edge: f32,
+    edgeEnv: f32,
+    edgeStart: f32,
+    gain: f32,
+    velocity: f32,
+    env: f32,
+    ampStart: f32,
+    engage: f32,
+    biteEnv: f32,
+    turn: f32,
+    position: f32,
+    direction: f32,
+    gate: bool,
+}
+
+var bows: [256]Bow
+
+func bow_init(s: &mut Section, index: usize) {
+    let d = &mut s.desks[index]
+    let key = d.key
+    let sr = s.rate
+    let kind = s.cfg.Profile - 16
+    bows[d.index] = Bow.{ smooth: 0.48, edge: 0.5, turn: 0.55, direction: 1.0 }
+    let b = &mut bows[d.index]
+    d.pressure = drift(sr, 250.0 + 550.0 * unit_hash(key ^ 0x13198a2e03707344u64), 0.05)
+    b.tilt = drift(sr, 200.0 + 500.0 * unit_hash(key ^ 0xa4093822299f31d0u64), 0.055)
+    let tune = key ^ 0x082efa98ec4e6c89u64
+    d.tuning = drift(sr, 600.0 + 1200.0 * unit_hash(tune), (1.2 + 1.6 * unit_hash(tune ^ 0x51abu64)) as f32)
+    let pitchKey = key ^ 0x452821e638d01377u64
+    d.staticTune = (1.0 + 3.0 * unit_hash(pitchKey)) as f32
+    if unit_hash(pitchKey ^ 0x51abu64) < 0.5 {
+        d.staticTune = -d.staticTune
+    }
+    let vib = key ^ 0xbe5466cf34e90c6cu64
+    b.vibDepth = (14.0 + 12.0 * unit_hash(vib)) as f32
+    if kind == 3 {
+        b.vibDepth = (7.0 + 5.0 * unit_hash(vib)) as f32
+    }
+    b.vibSpeed = (4.9 + 1.5 * unit_hash(vib ^ 0x51abu64)) as f32
+    b.vibDelay = (110.0 + 250.0 * unit_hash(vib ^ 0x9e37u64)) as f32
+    b.vibrato = drift(sr, 1200.0 + 1800.0 * unit_hash(key ^ 0x7669627261746531u64), 0.25)
+    let timbre = key ^ 0x74696d6272657631u64
+    let body = (0.90 + 0.20 * unit_hash(timbre)) as f32
+    b.bright = (0.85 + 0.31 * unit_hash(timbre ^ 0x51abu64)) as f32
+    let attacks: [4]f64 = [48.0, 60.0, 74.0, 94.0]
+    let attack = (0.8 + 0.5 * unit_hash(timbre ^ 0x9e37u64)) as f32
+    b.attackMS = attacks[kind] * (attack as f64)
+    let tau: [4]f64 = [0.017, 0.020, 0.036, 0.048]
+    let rel: [4]f64 = [0.78, 0.82, 0.95, 1.05]
+    let widths: [4]f64 = [0.30, 0.34, 0.40, 0.40]
+    let release = (rel[kind] + widths[kind] * unit_hash(key ^ 0x72656c6561736564u64)) as f32
+    b.releaseDecay = math.Exp2F64(-1.0 / (tau[kind] * (release as f64) * sr)) as f32
+    b.stroke = (1.05 + 1.30 * unit_hash(key ^ 0x626f777374726f6bu64)) as f32
+    b.initial = unit_hash(key ^ 0x626f77696e697431u64) as f32
+    b.position = b.initial
+    let press = (25.0 + 165.0 * unit_hash(key ^ 0x70726573736c6167u64)) as f32
+    let dyn = (40.0 + 210.0 * unit_hash(key ^ 0x64796e6c616731u64)) as f32
+    b.pressureAlpha = lag(sr, (press as f64) * 0.001)
+    b.dynAlpha = lag(sr, (dyn as f64) * 0.001)
+    b.bite = (0.55 + 1.25 * unit_hash(key ^ 0x626f776361746368u64)) as f32
+    let decay = (28.0 + 44.0 * unit_hash(key ^ 0x6361746368646563u64)) as f32
+    b.biteDecay = math.Exp2F64(-1.0 / ((decay as f64) * 0.001 * sr)) as f32
+    let swellMS = (650.0 + 1550.0 * unit_hash(key ^ 0x7377656c6c746175u64)) as f32
+    b.swell = drift(sr, swellMS as f64, (0.05 + 0.07 * unit_hash(key ^ 0x7377656c6c303131u64)) as f32)
+    let edge = key ^ 0x6564676562696173u64
+    let rise: [4]f32 = [45.0, 55.0, 68.0, 85.0]
+    d.edgeBias = (-0.08 + 0.16 * unit_hash(edge)) as f32
+    d.edgeMS = math.ClampF32(rise[kind] * ((0.85 + 0.35 * unit_hash(edge ^ 0x51abu64)) as f32), 25.0, 90.0)
+    b.rise = (d.edgeMS as f64) * 0.001 * sr
+    b.lift = math.Exp2F64(-1.0 / (0.010 * sr)) as f32
+    b.edgeAlpha = lag(sr, 0.018)
+    b.turnAlpha = lag(sr, 0.045)
+    b.joinAlpha = 1.0 - math.ExpF64(-1.0 / (0.006 * sr))
+    let a = (d.seed + 2u32) * 0x9e3779b1u32 ^ 0x27d4eb2fu32
+    let h = (d.seed + 3u32) * 0xc2b2ae35u32 ^ 0x85ebca6bu32
+    let u = ((h & 65535) as f64) / 65535.0 * 2.0 - 1.0
+    b.driftA = 0.11 * (1.0 + 0.25 * u)
+    b.driftB = 0.073 * (1.0 - 0.25 * u)
+    let center = 1.0 + 0.035 * (((a & 65535) as f64) / 65535.0 * 2.0 - 1.0)
+    bow_body(b, kind, sr, center * (body as f64))
+    b.params.GainL = d.panL
+    b.params.GainR = d.panR
+}
+
+// Four resonances model the air cavity, two plate modes and bridge.
+func bow_body(b: &mut Bow, k: usize, sr: f64, scale: f64) {
+    let hz: [16]f64 = [
+        275.0,
+        460.0,
+        530.0,
+        2600.0,
+        225.0,
+        380.0,
+        450.0,
+        2400.0,
+        100.0,
+        185.0,
+        245.0,
+        1450.0,
+        62.0,
+        115.0,
+        165.0,
+        920.0,
+    ]
+    let gains: [16]f32 = [
+        0.32,
+        0.34,
+        0.34,
+        0.96,
+        0.28,
+        0.28,
+        0.28,
+        1.24,
+        0.28,
+        0.19,
+        0.18,
+        0.30,
+        0.44,
+        0.32,
+        0.28,
+        0.36,
+    ]
+    let q: [4]f32 = [2.2, 2.0, 1.8, 1.6]
+    let beta: [4]f32 = [0.088, 0.115, 0.135, 0.16]
+    let bite: [4]f32 = [0.32, 0.31, 0.22, 0.20]
+    let rosin: [4]f32 = [0.055, 0.056, 0.040, 0.038]
+    let damp: [4]f64 = [5800.0, 4700.0, 3000.0, 2100.0]
+    let hp: [4]f64 = [55.0, 45.0, 35.0, 25.0]
+    let mult: [4]f32 = [6.4, 8.4, 5.5, 3.0]
+    let frac: [4]f32 = [0.85, 0.50, 0.28, 0.14]
+    let lift: [4]f32 = [0.95, 0.45, 0.25, 0.1]
+    let dip: [4]i32 = [-1, 0, 2, -1]
+    b.beta = beta[k]
+    b.damp = damp[k]
+    b.highpass = hp[k]
+    let p = &mut b.params
+    p.DcR = math.ExpF64(-TAU * 15.0 / sr)
+    p.RosinFloor = rosin[k]
+    p.BiteGain = bite[k]
+    p.RosinHPAlpha = lowpass(1600.0, sr)
+    p.RosinLPAlpha = lowpass(3900.0, sr)
+    p.FloorMul = mult[k]
+    p.FloorFrac = frac[k]
+    p.SoftLiftMax = lift[k]
+    p.Dip = dip[k]
+    p.Flush = true
+    for i in 0..4 {
+        let f = hz[k * 4 + i] * scale
+        let r = math.ExpF64(-3.141592653589793 * f / ((q[k] as f64) * sr))
+        let pair = math.SinCosF64(TAU * f / sr)
+        p.BodyB[i] = (2.0 * r * pair.cos) as f32
+        p.BodyC[i] = (-r * r) as f32
+        let sn = math.max(pair.sin, 0.02)
+        p.BodyCoeff[i] = math.min(24.0f32, gains[k * 4 + i] * ((1.0 - r) as f32) * 1.4f32 / ((2.0 * sn) as f32))
+    }
+}
+
+func bow_tick(d: &mut Desk) {
+    let b = &mut bows[d.index]
+    update(&mut d.pressure, &mut d.rng)
+    update(&mut b.tilt, &mut d.rng)
+    update(&mut d.tuning, &mut d.rng)
+    update(&mut b.vibrato, &mut d.rng)
+    update(&mut b.swell, &mut d.rng)
+}
+
+func bow_tune(sr: f64, d: &Desk, b: &mut Bow, snap: bool) {
+    let driftCents = 1.2 * math.SinRadiansF64(TAU * b.phaseA) + 0.9 * math.SinRadiansF64(TAU * b.phaseB)
+    let age = (b.age as f64) * 1000.0 / sr
+    var vibrato = 0.0
+    if b.gate && age > (b.vibDelay as f64) {
+        vibrato = (b.vibDepth as f64) * math.min(1.0, (age - (b.vibDelay as f64)) / 350.0) * math.SinRadiansF64(TAU * b.vibPhase)
+    }
+    let detune = math.ClampF32(d.staticTune + d.tuning.now * d.tuning.scale, -100.0, 100.0)
+    let cents = (detune as f64) + driftCents + vibrato
+    let freq = math.ClampF64(b.base * math.Exp2F64(cents / 1200.0), 20.0, 0.25 * sr)
+    let damp = b.damp * (b.bright as f64)
+    let loopHz = math.ClampF64(damp * (0.85 + 0.75 * (b.smooth as f64)), 300.0, 0.4 * sr)
+    let pole = math.ExpF64(-TAU * loopHz / sr)
+    let p = &mut b.params
+    p.LoopAlpha = (1.0 - pole) as f32
+    let w = TAU * freq / sr
+    let wave = math.SinCosF64(w)
+    let lagFrames = math.AtanF64(pole * wave.sin / (1.0 - pole * wave.cos)) / w
+    let period = sr / freq
+    b.target = math.ClampF64(period - math.ClampF64(lagFrames, 0.0, 0.45 * period), 2.0, 4092.0)
+    let beta = math.ClampF64(
+        (b.beta as f64) * (1.0 - 0.45 * (b.edgeEnv as f64)) * (1.0 + 0.10 * (b.smooth as f64)),
+        0.03,
+        0.35,
+    ) as f32
+    if snap {
+        b.length = b.target
+        p.BetaSmooth = beta
+    } else {
+        p.BetaSmooth += (b.joinAlpha as f32) * (beta - p.BetaSmooth)
+    }
+    p.HpAlpha = lowpass(math.min(b.highpass, 0.45 * freq), sr)
+    let out = damp * (0.70 + 0.60 * (b.smooth as f64)) * (0.75 + 0.55 * (b.edgeEnv as f64))
+    p.OutLPAlpha = lowpass(math.ClampF64(out, 400.0, 0.42 * sr), sr)
+    p.OutLP2Alpha = p.OutLPAlpha
+}

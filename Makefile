@@ -314,6 +314,7 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/neural
 	"$(KUDA)" run cmd/cicada-kuda/tests/analog
 	"$(KUDA)" run cmd/cicada-kuda/tests/pluck
+	"$(KUDA)" run cmd/cicada-kuda/tests/band
 	"$(KUDA)" run cmd/cicada-kuda/tests/solo
 	"$(KUDA)" run cmd/cicada-kuda/tests/wind
 	"$(KUDA)" run cmd/cicada-kuda/tests/perc

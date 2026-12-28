@@ -1,0 +1,150 @@
+pkg cicada.band
+
+import lib.math
+
+func brass_chord(s: &mut Section, a: &Allocation) {
+    let base = s.seed + s.phrase * STEP
+    let n = s.cfg.Desks
+    let v = ((s.phrase - 1) % 12) as usize
+    let mode = v % 4
+    let contour: [12]f32 = [0.84, 0.92, 1.04, 0.96, 0.88, 0.97, 1.05, 1.01, 0.95, 1.06, 1.13, 1.18]
+    let edge: [12]f32 = [-0.08, -0.04, 0.04, -0.02, -0.05, 0.01, 0.06, 0.02, -0.01, 0.06, 0.11, 0.14]
+    let bloom: [12]f32 = [0.04, 0.09, 0.14, 0.08, 0.06, 0.11, 0.16, 0.12, 0.09, 0.15, 0.19, 0.23]
+    let attack: [12]f32 = [1.26, 1.06, 0.90, 1.08, 1.16, 1.00, 0.88, 0.96, 1.04, 0.88, 0.80, 0.74]
+    let rise: [12]f32 = [58.0, 42.0, 34.0, 27.0, 50.0, 40.0, 32.0, 36.0, 46.0, 34.0, 29.0, 25.0]
+    let attacks: [4]f32 = [1.14, 0.94, 1.05, 0.86]
+    let blooms: [4]f32 = [0.88, 1.08, 0.96, 1.18]
+    let rises: [4]f32 = [1.25, 0.85, 1.15, 0.78]
+    s.energy = math.ClampF32(contour[v] + perturb(base ^ STEP, 0x706872456e657267u64, 0.06), 0.78, 1.18)
+    s.tilt = edge[v] + perturb(base ^ STEP, 0x7365634564676531u64, 0.05)
+    let vel = unit(s.previous * (0.94f32 + 0.06f32 * s.energy))
+    var leader: usize = 0
+    if s.slide {
+        var moving: [8]usize
+        var count: usize = 0
+        for j in 0..n {
+            let member = &s.desks[a.desk[j]]
+            if member.active && member.note != a.note[j] {
+                moving[count] = j
+                count += 1
+            }
+        }
+        if count > 0 {
+            leader = moving[(unit_hash(base ^ STEP ^ 0x6c6561644d6f7631u64) * (count as f64)) as usize]
+        }
+    } else if n > 1 && vel >= 0.85 {
+        leader = (unit_hash(base ^ STEP ^ 0x7a65726f536c6f31u64) * (n as f64)) as usize
+    }
+    for j in 0..n {
+        let i = a.desk[j]
+        let d = &mut s.desks[i]
+        let h = &mut horns[d.index]
+        let pitch = a.note[j]
+        let old = d.note
+        let joined = s.slide && d.active
+        let hold = d.sounding && d.release != 0 && h.env > 0.12 && old == pitch
+        let salt = ((i + 1) as u64) * STEP
+        let key = base ^ salt
+        h.breathTilt = math.ClampF32((h.reserve - 0.92f32) * 0.18f32, -0.05, 0.05)
+        h.pressTilt = perturb(key, 0x70687250726573u64, 0.09)
+        h.edgeTilt = perturb(key, 0x70687245646765u64, 0.14)
+        h.phraseTune = perturb(key, 0x70687244657475u64, 3.5)
+        let pm = (45.0 + 215.0 * unit_hash(key ^ 0x70747250617373u64)) as f32
+        let em = (55.0 + 245.0 * unit_hash(key ^ 0x65746765746175u64)) as f32
+        h.pressureLag = lag(s.rate, (pm as f64) * 0.001)
+        h.edgeLag = lag(s.rate, (em as f64) * 0.001)
+        let intensity = (0.88 + 0.24 * unit_hash(key ^ 0x706872456e657267u64 ^ 0x1357u64)) as f32
+        let drive = (0.86 + 0.34 * unit_hash(key ^ 0x70747250617373u64 ^ 0x2468u64)) as f32
+        h.attackScale = math.ClampF32(h.nominal * drive, 0.75, 1.35)
+        if !s.slide {
+            h.bloom = math.ClampF32(
+                bloom[v] * blooms[mode] * ((0.78 + 0.44 * unit_hash(key ^ 0x706872426c6f6f6du64)) as f32),
+                0.01,
+                0.24,
+            )
+            h.attackMul = math.ClampF32(
+                attack[v] * attacks[mode] * ((0.86 + 0.28 * unit_hash(key ^ 0x70687241746b5363u64)) as f32),
+                0.72,
+                1.45,
+            )
+            h.rise = rise[v]
+            if v >= 4 {
+                h.rise = math.ClampF32(h.rise * rises[mode], 25.0, 90.0)
+            }
+            let rot = ((((i + v) % 4) as f32) / 3.0f32 * 2.0f32 - 1.0f32) * 0.10f32
+            h.edgeTilt = math.ClampF32(h.edgeTilt + rot, -0.1, 0.1)
+        }
+        activate(
+            d,
+            pitch,
+            a.gain[j] * (0.86f32 + 0.22f32 * (s.energy - 0.78f32) / 0.40f32),
+            unit(vel * intensity),
+        )
+        h.cycle = (s.rate / (440.0 * math.Exp2F64(((pitch as f64) - 69.0) / 12.0)) + 0.5) as usize
+        h.position = 0
+        h.drift = 0.0
+        h.shimmer = 1.0
+        h.cents = 0.0
+        if joined {
+            if old == pitch || j == leader {
+                horn_join(h, pitch)
+            } else {
+                d.join = ((5.0 + 20.5 * unit_hash(key ^ 0x6a6f696e44656c31u64)) * 0.001 * s.rate) as usize
+                h.cents = perturb(key, 0x6a6f696e43656e31u64, 2.5)
+            }
+        } else if hold {
+            h.velocity = d.velocity
+            horn_hold(h)
+        } else if j == leader {
+            if vel < 0.85 {
+                d.attack = (3.5 * unit_hash(key ^ 0x61747461636b6431u64 ^ 0x1357u64) * 0.001 * s.rate) as usize
+            }
+            if d.attack == 0 {
+                horn_attack(d, h, dynamic_gain(s))
+            }
+        } else {
+            let u = unit_hash((base + 0x61746bu64) ^ 0x61747461636b6431u64 ^ salt)
+            var ms = 5.0 + 23.0 * u
+            if vel >= 0.85 {
+                ms = 3.0 + 15.0 * u
+            }
+            d.attack = (ms * 0.001 * s.rate) as usize
+        }
+    }
+    brass_expression(s)
+}
+
+func perturb(key: u64, domain: u64, amount: f64) -> f32 {
+    return ((2.0 * unit_hash(key ^ domain) - 1.0) * amount) as f32
+}
+
+func brass_release(s: &mut Section) {
+    let times: [6]f64 = [0.068, 0.080, 0.085, 0.085, 0.118, 0.155]
+    let key = s.seed ^ (s.phrase * STEP + 0x72656cu64) ^ 0x85ebca6b27d4eb2fu64
+    for i in 0..s.cfg.Desks {
+        let pos = rank(s, i, 0, key)
+        let d = &mut s.desks[i]
+        let h = &mut horns[d.index]
+        if pos == 0 {
+            h.gate = false
+            d.release = 0
+            d.target = 0.0
+        } else {
+            let u = unit_hash(
+                (s.seed + s.phrase * STEP) ^ 0x85ebca6b27d4eb2fu64 ^ 0x51abu64 ^ (((i + 1) as u64) * STEP),
+            )
+            let t = (((pos - 1) as f64) + 0.2 + 0.6 * u) / ((s.cfg.Desks - 1) as f64)
+            let frames = (t * times[s.cfg.Profile] * s.rate) as i32
+            let ms = math.ClampF32((h.reserve - 1.0f32) * 1250.0f32, -40.0, 75.0)
+            let delay = frames + (((ms as f64) * 0.001 * s.rate) as i32)
+            d.release = 1
+            if delay > 1 {
+                d.release = delay as usize
+            }
+        }
+        d.attack = 0
+        d.join = 0
+        d.sounding = d.gain >= 0.0001 || d.release > 0 || h.env >= 0.0001
+        d.active = false
+    }
+}

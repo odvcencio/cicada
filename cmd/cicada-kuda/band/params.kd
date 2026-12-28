@@ -1,0 +1,112 @@
+// An ensemble is one section of players, each with its own tuning,
+// timing and pressure drift. Desks count players, not chord notes.
+pkg cicada.band
+
+import lib.text
+
+struct Params {
+    Desks: usize,
+    Profile: usize,
+    Dynamic: usize,
+    Spread: f32,
+    Cohesion: f32,
+    Bowed: bool,
+    seen: [5]bool,
+}
+
+func Defaults(bowed: bool) -> Params {
+    var p = Params.{ Desks: 4, Dynamic: 1, Spread: 0.7, Cohesion: 0.35, Bowed: bowed }
+    if bowed {
+        p.Profile = 16
+    }
+    return p
+}
+
+func Valid(p: &Params) -> bool {
+    if p.Bowed {
+        if p.Profile < 16 || p.Profile > 19 {
+            return false
+        }
+    } else if p.Profile > 5 {
+        return false
+    }
+    return p.Desks >= 1 && p.Desks <= 8 && p.Dynamic <= 3 && p.Spread >= 0.0 && p.Spread <= 1.0 && p.Cohesion >= 0.0 && p.Cohesion <= 1.0
+}
+
+func Set(p: &mut Params, field: str, value: str) -> bool {
+    let names: [5]str = ["section", "dynamic", "desks", "spread", "cohesion"]
+    for i in 0..names.len {
+        if names[i] == field {
+            if p.seen[i] || !set_value(p, field, value) {
+                return false
+            }
+            p.seen[i] = true
+            return true
+        }
+    }
+    return false
+}
+
+func set_value(p: &mut Params, field: str, value: str) -> bool {
+    if field == "section" {
+        if p.Bowed {
+            let viols: [4]str = ["violin", "viola", "cello", "contrabass"]
+            for i in 0..viols.len {
+                if viols[i] == value {
+                    p.Profile = i + 16
+                    return true
+                }
+            }
+        } else {
+            let horns: [6]str = ["trumpet", "mellophone", "trombone", "sousaphone", "french_horn", "tuba"]
+            for i in 0..horns.len {
+                if horns[i] == value {
+                    p.Profile = i
+                    return true
+                }
+            }
+        }
+        return false
+    }
+    if field == "dynamic" {
+        let levels: [4]str = ["p", "mf", "f", "ff"]
+        for i in 0..levels.len {
+            if levels[i] == value {
+                p.Dynamic = i
+                return true
+            }
+        }
+        return false
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed > value.len {
+        return false
+    }
+    var x = n.val
+    if n.consumed != value.len {
+        if field == "desks" || str.slice(value, n.consumed, value.len) != "%" {
+            return false
+        }
+        let ratio = text.ParseF64Scaled(value.bytes()[..n.consumed], -2)
+        if !ratio.ok {
+            return false
+        }
+        x = ratio.val
+    }
+    if field == "desks" {
+        if !(x >= 1.0 && x <= 8.0) || ((x as usize) as f64) != x {
+            return false
+        }
+        p.Desks = x as usize
+        return true
+    }
+    if !(x >= 0.0 && x <= 1.0) {
+        return false
+    }
+    if field == "spread" {
+        p.Spread = x as f32
+    } else {
+        p.Cohesion = x as f32
+    }
+    return true
+}

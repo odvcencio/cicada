@@ -4,10 +4,11 @@ pkg cicada.schedule
 
 import (
     cicada.analog
+    cicada.band
     cicada.perc
-    cicada.wind
-    cicada.solo
     cicada.pluck
+    cicada.solo
+    cicada.wind
 )
 
 const Analog: u32 = 44
@@ -18,11 +19,14 @@ const Orch: u32 = 48
 const Wind: u32 = 49
 const Choir: u32 = 50
 const Solo: u32 = 51
+const Bowed: u32 = 52
+const Brass: u32 = 53
 const StudioChange: u32 = 25
 
 var perc_params: [32]perc.Params
 var wind_params: [32]wind.Params
 var solo_params: [32]solo.Params
+var band_params: [32]band.Params
 var analog_params: [32]analog.Params
 var pluck_params: [32]pluck.Params
 
@@ -30,6 +34,7 @@ func StudioVoice(kind: u32) -> bool {
     if kind == Hand || kind == Orch { return true }
     if kind == Wind || kind == Choir { return true }
     if kind == Solo { return true }
+    if kind == Bowed || kind == Brass { return true }
     return kind == Analog || kind == Pluck || kind == Bass
 }
 
@@ -59,6 +64,16 @@ func studio_defaults(track: usize, t: &mut Track) {
         t.Octave = 4
         return
     }
+    if t.Kind == Bowed {
+        band_params[track] = band.Defaults(true)
+        t.Octave = 2
+        return
+    }
+    if t.Kind == Brass {
+        band_params[track] = band.Defaults(false)
+        t.Octave = 2
+        return
+    }
     if t.Kind == Analog {
         analog_params[track] = analog.Defaults()
         t.Octave = 4
@@ -75,6 +90,7 @@ func studio_option(track: usize, kind: u32, key: str, value: str) -> bool {
     if kind == Hand || kind == Orch { return perc.Set(&mut perc_params[track], key, value) }
     if kind == Wind || kind == Choir { return wind.Set(&mut wind_params[track], key, value) }
     if kind == Solo { return solo.Set(&mut solo_params[track], key, value) }
+    if kind == Bowed || kind == Brass { return band.Set(&mut band_params[track], key, value) }
     if kind == Analog { return analog.Set(&mut analog_params[track], key, value) }
     return pluck.Set(&mut pluck_params[track], key, value)
 }
@@ -83,6 +99,7 @@ func studio_valid(track: usize, kind: u32) -> bool {
     if kind == Hand || kind == Orch { return perc.Valid(&perc_params[track]) }
     if kind == Wind || kind == Choir { return wind.Valid(&wind_params[track]) }
     if kind == Solo { return solo.Valid(&solo_params[track]) }
+    if kind == Bowed || kind == Brass { return band.Valid(&band_params[track]) }
     if kind == Analog { return analog.Valid(&analog_params[track]) }
     return pluck.Valid(&pluck_params[track])
 }
@@ -97,6 +114,9 @@ func BeginStudio(track: usize, rate: u32) -> bool {
     }
     if tracks[track].Kind == Solo {
         return solo.Begin(track, rate, seed as u32, &solo_params[track])
+    }
+    if tracks[track].Kind == Bowed || tracks[track].Kind == Brass {
+        return band.Begin(track, rate, seed as u32, &band_params[track])
     }
     if tracks[track].Kind == Analog {
         return analog.Begin(track, rate, seed as u32, &analog_params[track])
@@ -143,6 +163,7 @@ func studio_lane(kind: u32, field: str) -> u32 {
         if field == "glide" { return 19 }
         return 0
     }
+    if kind == Bowed || kind == Brass { return 0 }
     if field == "tone" { return 1 }
     if field == "width" { return 5 }
     if kind == Analog {

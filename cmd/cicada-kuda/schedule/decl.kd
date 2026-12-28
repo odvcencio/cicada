@@ -126,6 +126,8 @@ func add_track(node: usize) -> bool {
     if kind == "wind" { t.Kind = Wind }
     if kind == "choir" { t.Kind = Choir }
     if kind == "solo" { t.Kind = Solo }
+    if kind == "bowed" { t.Kind = Bowed }
+    if kind == "brass" { t.Kind = Brass }
     if kind == "analog" { t.Kind = Analog }
     if kind == "pluck" { t.Kind = Pluck }
     if kind == "bass" { t.Kind = Bass }

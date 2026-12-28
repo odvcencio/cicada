@@ -1,0 +1,210 @@
+pkg cicada.band
+
+import (
+    banddsp
+    lib.math
+)
+
+struct Horn {
+    params: banddsp.BrassParams,
+    state: banddsp.BrassState,
+    age: usize,
+    ampAge: usize,
+    tick: usize,
+    cycle: usize,
+    position: usize,
+    hold: usize,
+    bloomDelay: usize,
+    freq: f64,
+    target: f64,
+    slur: f64,
+    bellMin: f64,
+    strike: u32,
+    note: i32,
+    fatigue: Drift,
+    embouchure: Drift,
+    wander: Drift,
+    pressureLag: f32,
+    edgeLag: f32,
+    dynLag: f32,
+    pressure: f32,
+    edge: f32,
+    detune: f32,
+    drift: f32,
+    jitter: f32,
+    shimmerWidth: f32,
+    shimmer: f32,
+    pressTilt: f32,
+    edgeTilt: f32,
+    breathTilt: f32,
+    phraseTune: f32,
+    reserve: f32,
+    stamina: f32,
+    expend: f32,
+    recover: f32,
+    bell: f32,
+    attack: f32,
+    nominal: f32,
+    attackScale: f32,
+    attackCycles: f32,
+    rise: f32,
+    release: f32,
+    releaseEdge: f32,
+    releasePress: f32,
+    lock: f32,
+    lockCents: f32,
+    lockDecay: f32,
+    lockScale: f32,
+    chiff: f32,
+    chiffLevel: f32,
+    chiffDesk: f32,
+    chiffRise: f32,
+    chiffDecay: f32,
+    speed: f32,
+    holdMS: f32,
+    bias: f32,
+    delayMS: f32,
+    splitDecay: f32,
+    bloomDecay: f32,
+    slurBreak: f32,
+    slurBloom: f32,
+    pending: f32,
+    dip: f32,
+    bloom: f32,
+    attackMul: f32,
+    onset: f32,
+    onsetDecay: f32,
+    cents: f32,
+    gain: f32,
+    velocity: f32,
+    ampStart: f32,
+    env: f32,
+    edgeStart: f32,
+    edgeEnv: f32,
+    edgeReq: f32,
+    smooth: f32,
+    midi: f32,
+    gate: bool,
+}
+
+var horns: [256]Horn
+
+// Rank a desk in a stable, seeded ordering. Exclude the lead chair
+// when staggering control lag, slide timing and breath changes.
+func rank(s: &Section, i: usize, start: usize, key: u64) -> usize {
+    let own = unit_hash(key ^ (((i + 1) as u64) * STEP))
+    var pos: usize = 0
+    for j in start..s.cfg.Desks {
+        let other = unit_hash(key ^ (((j + 1) as u64) * STEP))
+        if other < own || (other == own && j < i) {
+            pos += 1
+        }
+    }
+    return pos
+}
+
+func fraction(s: &Section, i: usize, start: usize, domain: u64) -> f64 {
+    if s.cfg.Desks <= start + 1 {
+        return 0.5
+    }
+    return (rank(s, i, start, s.seed ^ domain) as f64) / ((s.cfg.Desks - start - 1) as f64)
+}
+
+func brass_init(s: &mut Section) {
+    s.releaseAlpha = lag(s.rate, 0.055)
+    s.shape = 1.0
+    s.energy = 1.0
+    let sr = s.rate
+    for i in 0..s.cfg.Desks {
+        let d = &mut s.desks[i]
+        let key = d.key
+        horns[d.index] = Horn.{
+            reserve: 1.0,
+            shimmer: 1.0,
+            pressure: s.pressure,
+            edge: s.edge,
+            attackMul: 1.0,
+            bloom: 0.055,
+            chiffLevel: 1.0,
+        }
+        let h = &mut horns[d.index]
+        let p = &mut h.params
+        p.GainL = d.panL
+        p.GainR = d.panR
+        p.Rate = sr
+        p.Trombone = s.cfg.Profile == 2
+        p.Sousa = s.cfg.Profile == 3
+        p.Tuba = s.cfg.Profile == 5
+        p.Drift = true
+        d.pressure = drift(sr, 250.0 + 550.0 * unit_hash(key ^ 0x13198a2e03707344u64), 0.13)
+        h.fatigue = drift(sr, 250.0 + 550.0 * unit_hash(key ^ 0xa4093822299f31d0u64), 0.05)
+        h.embouchure = drift(sr, 35.0 + 55.0 * unit_hash(key ^ 0x082efa98ec4e6c89u64), 2.4)
+        let rms = (1.8 + 2.2 * unit_hash(key ^ 0xc0ac29b7c97c50ddu64)) as f32
+        d.tuning = drift(sr, 600.0 + 1200.0 * unit_hash(key ^ 0x452821e638d01377u64), rms)
+        h.wander = drift(sr, 450.0 + 850.0 * unit_hash(key ^ 0x6564676577616e64u64), 0.17)
+        let tune = 2.0 * fraction(s, i, 0, 0x74756e655065726du64) - 1.0
+        let vib = key ^ 0x3f84d5b5b5470917u64
+        if p.Sousa || p.Tuba {
+            d.staticTune = (tune * 4.5) as f32
+            p.VibDepth = (3.0 + 3.0 * unit_hash(vib)) as f32
+            p.VibRateHz = (5.0 + 0.3 * unit_hash(vib ^ 0x51abu64)) as f32
+            p.VibDelayMS = (230.0 + 90.0 * unit_hash(vib ^ 0x9e37u64)) as f32
+        } else {
+            d.staticTune = (tune * 8.5) as f32
+            p.VibDepth = (5.0 + 7.0 * unit_hash(vib)) as f32
+            p.VibRateHz = (4.7 + 0.9 * unit_hash(vib ^ 0x51abu64)) as f32
+            p.VibDelayMS = (180.0 + 270.0 * unit_hash(vib ^ 0x9e37u64)) as f32
+        }
+        h.jitter = (0.5 + 1.1 * unit_hash(key ^ 0x9216d5d98979f81bu64)) as f32
+        h.shimmerWidth = (0.02 + 0.04 * unit_hash(key ^ 0xd1310ba698dfb5acu64)) as f32
+        h.pressureLag = lag(sr, (45.0 + 215.0 * unit_hash(key ^ 0x27d4eb2f165667c5u64)) * 0.001)
+        h.edgeLag = lag(sr, (55.0 + 245.0 * unit_hash(key ^ STEP)) * 0.001)
+        let timbre = key ^ 0x74696d6272657631u64
+        let formant = (0.86 + 0.29 * unit_hash(timbre)) as f32
+        let bell = unit_hash(timbre ^ 0x51abu64)
+        let attack = unit_hash(timbre ^ 0x9e37u64)
+        let edge = unit_hash(key ^ 0x6564676562696173u64)
+        var control: f32 = 0.0
+        if i == 0 {
+            h.rise = (28.0 + 14.0 * unit_hash(key ^ STEP ^ 0x51abu64)) as f32
+            h.bell = (1.04 + 0.12 * bell) as f32
+            h.nominal = (0.78 + 0.12 * attack) as f32
+            control = (13.0 + 7.0 * unit_hash(key ^ 0x63746c6c616731u64)) as f32
+            h.speed = (0.62 + 0.14 * unit_hash(key ^ 0x736c757253706565u64)) as f32
+            h.holdMS = (3.0 * unit_hash(key ^ 0x736c7572486f6c64u64)) as f32
+            h.bias = (0.35 + 0.30 * unit_hash(key ^ 0x736c757243617463u64)) as f32
+            h.delayMS = (8.0 + 14.0 * unit_hash(key ^ 0x736c7572426c6f6du64)) as f32
+            d.edgeBias = (0.04 + 0.08 * edge) as f32
+        } else {
+            h.rise = (36.0 + 52.0 * unit_hash(key ^ STEP ^ 0x9e37u64)) as f32
+            h.bell = (0.84 + 0.24 * bell) as f32
+            h.nominal = (0.90 + 0.45 * attack) as f32
+            control = (24.0 + 60.0 * fraction(s, i, 1, 0x63746c6c616731u64)) as f32
+            h.speed = (0.80 + 0.72 * fraction(s, i, 1, 0x736c757253706565u64)) as f32
+            h.holdMS = (6.5 + 17.3 * fraction(s, i, 1, 0x736c7572486f6c64u64)) as f32
+            h.bias = (-0.74 + 1.03 * fraction(s, i, 1, 0x736c757243617463u64)) as f32
+            h.delayMS = (25.5 + 62.0 * fraction(s, i, 1, 0x736c7572426c6f6du64)) as f32
+            d.edgeBias = (-0.20 + 0.26 * edge) as f32
+        }
+        p.ControlAlpha = lag(sr, (control as f64) * 0.001)
+        let dynamic = (45.0 + 145.0 * unit_hash(key ^ 0x64796e6c616731u64)) as f32
+        h.dynLag = lag(sr, (dynamic as f64) * 0.001)
+        h.lockScale = (0.58 + 0.90 * unit_hash(key ^ 0x6c69704c6f636b31u64)) as f32
+        h.chiffDesk = (0.68 + 0.74 * unit_hash(key ^ 0x6368696666446573u64)) as f32
+        h.stamina = (0.85 + 0.33 * unit_hash(key ^ 0x7374616d696e6131u64)) as f32
+        h.expend = lag(sr, 3.8)
+        h.recover = lag(sr, 0.34)
+        let a = (d.seed + 2u32) * 0x9e3779b1u32 ^ 0x27d4eb2fu32
+        let b = (d.seed + 3u32) * 0xc2b2ae35u32 ^ 0x85ebca6bu32
+        let u = ((b & 65535) as f64) / 65535.0 * 2.0 - 1.0
+        p.DriftRateA = 0.43 * (1.0 + 0.035 * u)
+        p.DriftRateB = 0.71 * (1.0 - 0.035 * u)
+        let center = 1.0 + 0.035 * (((a & 65535) as f64) / 65535.0 * 2.0 - 1.0)
+        var rel = (0.78 + 0.50 * unit_hash(key ^ 0x72656c5363616c65u64)) as f32
+        if p.Sousa {
+            rel *= 1.18
+        }
+        bell_setup(h, s.cfg.Profile, sr, center * (formant as f64), math.min(1.35f32, rel) as f64)
+    }
+    brass_expression(s)
+}

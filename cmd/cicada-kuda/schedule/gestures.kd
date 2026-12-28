@@ -45,7 +45,7 @@ func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
     else if field == "vibrato" { bit = 2 }
     else if field == "pressure" { bit = 4 }
     else if field == "timbre" { bit = 8 }
-    let pressure_only = kind == Analog || kind == Wind || kind == Choir
+    let pressure_only = kind == Analog || kind == Wind || kind == Choir || kind == Bowed || kind == Brass
     if bit == 0 || (kind != 6 && kind != 41 && kind != Solo && !pressure_only) { return reject("unsupported expression row") }
     if (*seen & bit) != 0 { return reject("duplicate expression row") }
     *seen = *seen | bit
