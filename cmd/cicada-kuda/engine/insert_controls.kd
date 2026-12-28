@@ -20,6 +20,10 @@ func change_insert(s: &mut InsertState, event: schedule.Control) {
             fx_fault = true
         }
     } else if event.Kind == schedule.DecayChange && s.Kind == schedule.Reverb {
+        if s.Studio {
+            room_decay(&mut studio_rooms[s.StudioRoom], v, fx_rate as f64)
+            return
+        }
         let length = v / 1000.0 * (fx_rate as f64)
         for i in 0..8 {
             s.Reverb.Gain[i] = math.PowF64(10.0, -3.0 * s.Reverb.NewLength[i] / length)

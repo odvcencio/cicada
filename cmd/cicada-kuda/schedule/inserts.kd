@@ -224,7 +224,13 @@ func effect_defaults(kind: str) -> Insert {
         }
     }
     if kind == "limiter" {
-        return Insert.{ Kind: Limiter, Ceiling: -1.0, Lookahead: 3.0, Release: 100.0 }
+        return Insert.{
+            Kind: Limiter,
+            Studio: Studio.{ Link: 1.0 },
+            Ceiling: -1.0,
+            Lookahead: 3.0,
+            Release: 100.0,
+        }
     }
     if kind == "clipper" {
         return Insert.{ Kind: Clipper, Mix: 1.0, Oversample: true, Knee: 3.0 }
@@ -245,7 +251,7 @@ func effect_defaults(kind: str) -> Insert {
         return Insert.{ Kind: Eq, Attack: 5.0, Release: 80.0 }
     }
     if kind == "drive" {
-        return Insert.{ Kind: Drive, Tone: 12000.0, Mix: 1.0 }
+        return Insert.{ Kind: Drive, Studio: Studio.{ Air: 0.5 }, Tone: 12000.0, Mix: 1.0 }
     }
     if kind == "delay" {
         return Insert.{
@@ -271,7 +277,15 @@ func effect_defaults(kind: str) -> Insert {
         }
     }
     if kind == "reverb" {
-        return Insert.{ Kind: Reverb, Size: 1.0, Decay: 2400.0, Damp: 8000.0, Highpass: 120.0, Mix: 1.0 }
+        return Insert.{
+            Kind: Reverb,
+            Studio: Studio.{ Diffusion: 0.7, BassDecay: 1.0, Spread: 1.0 },
+            Size: 1.0,
+            Decay: 2400.0,
+            Damp: 8000.0,
+            Highpass: 120.0,
+            Mix: 1.0,
+        }
     }
     return Insert.{  }
 }

@@ -31,6 +31,8 @@ struct InsertState {
     Split: proeffectsdsp.MultibandParams,
     Phaser: proeffectsdsp.PhaserState,
     Sweep: proeffectsdsp.PhaserParams,
+    StudioPhaser: proeffectsdsp.StudioPhaserState,
+    StudioSweep: proeffectsdsp.StudioSweep,
     Transient: TransientState,
     Amp: AmpState,
     Chorus: ChorusState,
@@ -55,6 +57,7 @@ struct InsertState {
     BankEnd: usize,
     Reverb: sendfxdsp.ReverbParams,
     Room: sendfxdsp.ReverbState,
+    StudioRoom: usize,
     Deess: effectsdsp.DeessParams,
     Sibilance: effectsdsp.DeessState,
     Comp: effectsdsp.CompParams,
@@ -103,6 +106,9 @@ func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
             Mix: p.Mix,
             Stages: p.Stages,
             Enabled: true,
+        }
+        if state.Studio {
+            prepare_studio_phaser(&mut state, p, rate)
         }
         return state
     }
@@ -155,6 +161,9 @@ func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
     }
     if p.Kind == schedule.Reverb {
         prepare_room(&mut state, p, rate)
+        if !fx_fault && state.Studio {
+            prepare_studio_room(&mut state, p, rate)
+        }
         return state
     }
     if p.Kind == schedule.Comp {
@@ -209,6 +218,10 @@ func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f
         }
     } else if s.Kind == schedule.Transient {
         transient_block(&mut s.Transient, left, right)
+    } else if s.Kind == schedule.Phaser && s.Studio {
+        if proeffectsdsp.StudioPhaser(&mut s.StudioPhaser, &s.Sweep, &s.StudioSweep, left, right) != left.len {
+            fx_fault = true
+        }
     } else if s.Kind == schedule.Phaser {
         if proeffectsdsp.Phaser(&mut s.Phaser, &s.Sweep, left, right) != left.len {
             fx_fault = true
@@ -233,10 +246,14 @@ func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f
         dynamic_eq(s, at, left, right)
     } else if s.Kind == schedule.Eq {
         run_filters(s, left, right)
+    } else if s.Kind == schedule.Drive && s.Studio {
+        studio_drive_block(&mut s.Drive, left, right)
     } else if s.Kind == schedule.Drive {
         drive_block(&mut s.Drive, left, right)
     } else if s.Kind == schedule.Delay || s.Kind == schedule.Tape {
         delay_block(s, left, right)
+    } else if s.Kind == schedule.Reverb && s.Studio {
+        studio_room_span(s, left, right)
     } else if s.Kind == schedule.Reverb {
         if fx_fault {
             return

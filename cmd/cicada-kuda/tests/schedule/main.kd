@@ -639,8 +639,52 @@ func automation_units(tables: []u8) -> i32 {
     return 0
 }
 
+func modulation(tables: []u8) -> i32 uses /fs:ro {
+    if !load("language/testdata/modulators.cicada", tables, 48000) { return 248 }
+    let drift = schedule.ModSource("drift")
+    let swell = schedule.ModSource("swell")
+    if !schedule.HasModulation() || drift != 0 || swell != 4 || schedule.ModSource("missing") != 32 { return 249 }
+    // At 120 BPM a bar is 96000 frames. The four-bar contour rises
+    // from -1 to +1 over the first bar. The eight-bar sine peaks two
+    // bars in. Hold each source through the following 127 frames.
+    schedule.StepModulation(0)
+    if schedule.ModValue(drift) != 0.0 || schedule.ModValue(swell) != -1.0 { return 250 }
+    schedule.StepModulation(48000)
+    if schedule.ModValue(swell) != 0.0 { return 250 }
+    schedule.StepModulation(96000)
+    schedule.StepModulation(96127)
+    if schedule.ModValue(swell) != 1.0 { return 250 }
+    schedule.StepModulation(192000)
+    if schedule.ModValue(drift) != 1.0 || schedule.Modulated(0, schedule.MOD_PAN, 0.95) != 1.0 { return 250 }
+    // A silent transport isolates the previous interval's stereo peak.
+    // At 125 BPM the triangle reaches its peak in 45 grid intervals.
+    let data = b"cicada 2 tempo 125 track t acid {} track side drums {} lfo wave { rate = 1/4 wave = triangle } envelope detector { source = side attack = 0ms release = 0ms } mod wave -> t.level depth = 1dB mod wave -> t.level depth = 0.25 multiply scene s {} song { s }"
+    let root = kudac.GtsParse(tables, data)
+    if root == 0 || !schedule.Compile(data, tables, root, 48000) || !schedule.Followed(1) { return 251 }
+    let left: [2]f32 = [-0.75, 0.25]
+    let right: [2]f32 = [0.25, -1.0]
+    schedule.StepModulation(0)
+    schedule.Observe(1, left[..], right[..], 1.0, 0.5)
+    schedule.StepModulation(127)
+    if schedule.ModValue(1) != 0.0 { return 252 }
+    schedule.StepModulation(128)
+    if schedule.ModValue(1) != 0.75 { return 252 }
+    schedule.StepModulation(256)
+    if schedule.ModValue(1) != 0.0 { return 252 }
+    schedule.StepModulation(5760)
+    // (-9 + 1) * (1 + 0.25) = -10. Clamp only after both routes.
+    if schedule.Modulated(0, schedule.MOD_GAIN, -9.0) != -10.0 { return 253 }
+    let feedback = b"cicada 2 track t acid {} envelope detector { source = t } mod detector -> t.level depth = 1dB scene s {} song { s }"
+    if !rejects(feedback, tables, "an envelope cannot modulate its own track") { return 254 }
+    let fast = b"cicada 2 tempo 120 track t acid {} sway motion { rate = 1/32 octaves = 2 } mod motion -> t.pan depth = 1 scene s {} song { s }"
+    if !rejects(fast, tables, "routed modulation rate exceeds 20 Hz") { return 255 }
+    return 0
+}
+
 func main() -> i32 uses /fs:ro {
     let tables = kudac.GrammarTables()
+    let mod_check = modulation(tables)
+    if mod_check != 0 { return mod_check }
     let units = automation_units(tables)
     if units != 0 { return units }
     let sampled = sampled_keys(tables)

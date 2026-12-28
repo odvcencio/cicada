@@ -356,6 +356,7 @@ func read_song(node: usize) -> bool {
 func declarations() -> bool {
     reset_notation()
     reset_kits()
+    if !register_sources() { return false }
     instrument_count = 0
     preset_count = 0
     var decl = 2usize
@@ -364,16 +365,16 @@ func declarations() -> bool {
         if tree[decl].Kind == N_INSTRUMENT_DECL && !add_instrument(decl) { return false }
         decl = tree[decl].After
     }
-    // Lane programs can be declared after their kit.
-    decl = 2
-    while decl < tree[1].After {
-        if tree[decl].Kind == N_KIT_DECL && !add_kit(decl) { return false }
-        decl = tree[decl].After
-    }
+    // A kit can refer to a graph or sampler declared later in the file.
     pack_count = 0
     decl = 2
     while decl < tree[1].After {
         if tree[decl].Kind == N_SAMPLER_DECL && !add_sampler(decl) { return false }
+        decl = tree[decl].After
+    }
+    decl = 2
+    while decl < tree[1].After {
+        if tree[decl].Kind == N_KIT_DECL && !add_kit(decl) { return false }
         decl = tree[decl].After
     }
     imported_keys = false
@@ -404,6 +405,8 @@ func declarations() -> bool {
         } else if kind == N_MIDI_DECL {
             if midi != 0 || edition != 2 { return reject("MIDI requires edition 2 and one block") }
             midi = i
+        } else if (kind >= N_LFO_DECL && kind <= N_CONTOUR_DECL) || kind == N_MOD_DECL {
+            if edition != 2 { return reject("modulators require edition 2") }
         } else if kind == N_AUTOMATE_DECL {
             if edition != 2 { return reject("automation requires edition 2") }
             if !add_automation(i) { return false }

@@ -71,6 +71,7 @@ func reset_buses(rate: u32) {
     next_limiter = 0
     gate_next = 0
     room_next = 0
+    studio_room_count = 0
     echo_next = 0
     grain_count = 0
     latency_max = 0
@@ -178,6 +179,7 @@ func mix_routed(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: 
         route_groups(track, &route, at, left, right, gl, gr)
     }
     align_output(&mut aligned[track], left, right)
+    if schedule.Followed(track) { schedule.Observe(track, left, right, gl, gr) }
     if route.Count != 0 || music_stage.Sidechain == track + 1 || route.Sfx {
         var f = mixingdsp.Fader.{
             Left: gl,

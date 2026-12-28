@@ -1,0 +1,246 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    lib.sci
+)
+
+// All score controls are static. Set the filter and oscillator steps
+// once and keep the feedback and interpolation histories across spans.
+struct ChorusLine {
+    Filter: sci.BiquadCoeffsF64,
+    States: [2]sci.BiquadStateF64,
+    Previous: [2]f64,
+    Blocked: [2]f64,
+    Feedback: [2]f64,
+    DC: f64,
+    Depth: f64,
+    Scale: f64,
+    Warmth: f64,
+    Return: f64,
+    Triangle: f64,
+    Round: f64,
+    Mode: u32,
+    Frames: u32,
+    Steps: [3]u32,
+    Active: bool,
+}
+
+func prepare_chorus_line(s: &mut ChorusState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let sp = &p.Studio
+    let i = sp.Mode as usize
+    let base: [5]f64 = [6500.0, 7500.0, 10500.0, 6800.0, 14000.0]
+    let warm: [5]f64 = [3200.0, 3600.0, 4500.0, 3400.0, 4200.0]
+    let amount: [5]f64 = [0.0, 0.22, 0.14, 0.25, 0.08]
+    let feedback: [5]f64 = [0.72, 0.72, 0.65, 0.70, 1.0]
+    let cutoff = base[i] + (warm[i] - base[i]) * sp.Warmth
+    s.Studio = ChorusLine.{
+        Filter: drive_filter(design_band(rate, cutoff, 0.7071067811865476, 0.0, 4)),
+        DC: math.ExpF64(-6.283185307179586 * 25.0 / sr),
+        Round: 1.0 - math.ExpF64(-6.283185307179586 * 12.0 / sr),
+        Warmth: amount[i] + (1.0 - amount[i]) * sp.Warmth,
+        Return: sp.Feedback * feedback[i],
+        Mode: sp.Mode,
+        Active: true,
+        Scale: sr / 1000.0,
+        Depth: p.Depth,
+    }
+    let scale = 4294967296.0 / sr
+    let ratio: [3]f64 = [1.0, 1.205, 1.410]
+    for k in 0..3 {
+        var hz = p.Rate
+        if i == 0 {
+            hz *= ratio[k]
+        }
+        if i == 2 {
+            hz *= 0.5
+        }
+        if i == 3 {
+            s.Phases[k + 6] = (5.93 * scale + 0.5) as u32
+        }
+        s.Studio.Steps[k] = (hz * scale + 0.5) as u32
+    }
+}
+
+func chorus_sine(phase: u32) -> f64 {
+    var x = phase & 1073741823
+    if (phase & 1073741824) != 0 {
+        x = 1073741824 - x
+    }
+    let i = (x >> 20) as usize
+    var value = mod_wave[i] as i64
+    if i < 1024 {
+        value += (((mod_wave[i + 1] as i64) - value) * ((x & 1048575) as i64)) >> 20
+    }
+    if phase >= 2147483648 {
+        value = -value
+    }
+    return (value as f64) / 1073741824.0
+}
+
+func chorus_read(s: &ChorusState, ms: f64, ch: usize) -> f64 {
+    let n = s.Size / 2
+    let frames = math.max(2.0, math.min((n - 4) as f64, ms * s.Studio.Scale))
+    let whole = frames as usize
+    let t = frames - (whole as f64)
+    let at = s.Position + n - whole
+    let a = s.Samples[2 * ((at + 1) % n) + ch] as f64
+    let b = s.Samples[2 * (at % n) + ch] as f64
+    let c = s.Samples[2 * ((at - 1) % n) + ch] as f64
+    let d = s.Samples[2 * ((at - 2) % n) + ch] as f64
+    let c1 = 0.5 * (c - a)
+    let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d
+    let c3 = 0.5 * (d - a) + 1.5 * (b - c)
+    return b + t * (c1 + t * (c2 + t * c3))
+}
+
+struct ChorusTaps {
+    Left: f64,
+    Right: f64,
+}
+
+func chorus_taps(s: &ChorusState) -> ChorusTaps {
+    let depth = s.Studio.Depth
+    let mode = s.Studio.Mode
+    let phase = s.Phases[0]
+    var wet: ChorusTaps
+    if mode == 1 {
+        let dev = depth * 0.55
+        var base = 3.5
+        if dev > 2.3 {
+            base = 1.2 + dev
+        }
+        let offset = dev * s.Studio.Triangle
+        wet.Left = chorus_read(s, base + offset, 0)
+        wet.Right = chorus_read(s, base - offset, 1)
+    } else if mode == 2 {
+        let dev = math.min(1.0, depth * 0.18)
+        let a = chorus_read(s, 5.2 + dev * chorus_sine(phase), 0)
+        let b = chorus_read(s, 6.9 + dev * chorus_sine(phase + 1073741824), 0)
+        let c = chorus_read(s, 8.6 + dev * chorus_sine(phase + 2147483648), 1)
+        let d = chorus_read(s, 10.3 + dev * chorus_sine(phase + 3221225472), 1)
+        wet.Left = 0.45 * (a - c) + 0.45 * (b - d)
+        wet.Right = -wet.Left
+    } else if mode == 3 {
+        let slow = math.min(4.5, depth * 0.75)
+        let fast = 0.45 + depth * 0.08
+        let bases: [3]f64 = [9.0, 10.6, 12.2]
+        let weight: [3]f64 = [0.55, 0.33, 0.12]
+        for i in 0..3 {
+            let ms = bases[i] + slow * chorus_sine(s.Phases[i]) + fast * chorus_sine(s.Phases[i + 3])
+            wet.Left += chorus_read(s, math.max(1.5, ms), 0) * weight[i]
+            wet.Right += chorus_read(s, math.max(1.5, ms), 1) * weight[2 - i]
+        }
+    } else if mode == 4 {
+        let span = math.min(5.6, depth * 1.1)
+        let spread = s.Values[2]
+        let a = chorus_sine(phase)
+        let b = a * (1.0 - spread) + chorus_sine(phase + 1073741824) * spread
+        let x = 0.5 * (1.0 + a)
+        let y = 0.5 * (1.0 + b)
+        wet.Left = chorus_read(s, 0.4 + span * (x * (0.35 + 0.65 * x)), 0)
+        wet.Right = chorus_read(s, 0.4 + span * (y * (0.35 + 0.65 * y)), 1)
+    } else {
+        let base: [3]f64 = [16.0, 17.3, 18.6]
+        for i in 0..s.Voices {
+            let offset = depth * chorus_sine(s.Phases[i]) + 0.65 * chorus_sine(s.Phases[i + 3])
+            wet.Left += chorus_read(s, base[i] + offset, 0)
+            wet.Right += chorus_read(s, base[i] - offset, 1)
+        }
+        let inv = 1.0 / (s.Voices as f64)
+        wet.Left *= inv
+        wet.Right *= inv
+    }
+    return wet
+}
+
+func chorus_input(c: &mut ChorusLine, x: f32, ch: usize) -> f64 {
+    var v = x as f64
+    if c.Return > 0.0 {
+        let fb = c.Feedback[ch] * c.Return
+        let dc = fb - c.Previous[ch] + c.DC * c.Blocked[ch]
+        c.Previous[ch] = fb
+        c.Blocked[ch] = dc
+        v += math.TanhPadeF64(dc * 1.15) / 1.15
+    }
+    let y = sci.BiquadStepF64(v, &c.Filter, &mut c.States[ch])
+    if c.Warmth == 0.0 {
+        return y
+    }
+    let gain = 1.0 + 1.3 * c.Warmth
+    return y * (1.0 - c.Warmth) + (math.TanhPadeF64(y * gain) / gain) * c.Warmth
+}
+
+func chorus_sweep(c: &mut ChorusLine) {
+    c.Triangle = math.FlushSubnormalF64(c.Triangle)
+    for i in 0..2 {
+        c.States[i].Z1 = math.FlushSubnormalF64(c.States[i].Z1)
+        c.States[i].Z2 = math.FlushSubnormalF64(c.States[i].Z2)
+        c.Feedback[i] = math.FlushSubnormalF64(c.Feedback[i])
+        c.Blocked[i] = math.FlushSubnormalF64(c.Blocked[i])
+        c.Previous[i] = math.FlushSubnormalF64(c.Previous[i])
+    }
+}
+
+func chorus_span(s: &mut ChorusState, left: []mut f32, right: []mut f32) {
+    let c = &mut s.Studio
+    let spread = s.Values[2]
+    let mix = s.Values[3]
+    let comp = 1.0 + 0.10 * c.Warmth
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) {
+            fx_fault = true
+            return
+        }
+        let l = chorus_input(c, left[i], 0)
+        let r = chorus_input(c, right[i], 1)
+        s.Samples[2 * s.Position] = math.FlushSubnormalF32(l as f32)
+        s.Samples[2 * s.Position + 1] = math.FlushSubnormalF32(r as f32)
+        if c.Mode == 1 {
+            let phase = s.Phases[0] + 1073741824
+            let half = (phase as f64) / 1073741824.0
+            var triangle = half - 1.0
+            if phase >= 2147483648 {
+                triangle = 3.0 - half
+            }
+            c.Triangle += (triangle - c.Triangle) * c.Round
+        }
+        var wet = chorus_taps(s)
+        if c.Return > 0.0 {
+            c.Feedback[0] = math.TanhPadeF64(wet.Left * 0.85) / 0.85
+            c.Feedback[1] = math.TanhPadeF64(wet.Right * 0.85) / 0.85
+        }
+        if c.Mode == 2 {
+            wet.Left = 0.92 * l + wet.Left
+            wet.Right = 0.92 * r + wet.Right
+        }
+        for j in 0..3 {
+            s.Phases[j] += c.Steps[j]
+            s.Phases[j + 3] += s.Phases[j + 6]
+        }
+        s.Position += 1
+        if s.Position == s.Size / 2 {
+            s.Position = 0
+        }
+        c.Frames += 1
+        if (c.Frames & 255) == 0 {
+            chorus_sweep(c)
+        }
+        if mix == 0.0 {
+            continue
+        }
+        let a = wet.Left * comp
+        let b = wet.Right * comp
+        let mid = (a + b) * 0.5
+        let x = (1.0 - mix) * (left[i] as f64) + mix * ((1.0 - spread) * mid + spread * a)
+        let y = (1.0 - mix) * (right[i] as f64) + mix * ((1.0 - spread) * mid + spread * b)
+        if !math.IsFiniteF32(x as f32) || !math.IsFiniteF32(y as f32) {
+            fx_fault = true
+            return
+        }
+        left[i] = math.FlushSubnormalF32(x as f32)
+        right[i] = math.FlushSubnormalF32(y as f32)
+    }
+}

@@ -1,0 +1,75 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+// The topology sets the all-pass frequency ratios. The two larger
+// configurations use quadrature between the left and right sweeps.
+func phase_controls(p: &schedule.Insert) -> proeffectsdsp.SweepControls {
+    let warmth = p.Studio.Warmth
+    if p.Studio.Mode == 1 {
+        return proeffectsdsp.SweepControls.{
+            W4: 1.0,
+            Warmth: 0.42 + 0.58 * warmth,
+            Stereo: 0.25 * p.Spread,
+            Warp: 0.12,
+            Ratio: [0.84, 0.95, 1.06, 1.19, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        }
+    }
+    if p.Studio.Mode == 2 {
+        return proeffectsdsp.SweepControls.{
+            W8: 1.0,
+            Warmth: 0.15 + 0.85 * warmth,
+            Stereo: 0.25,
+            Ratio: [0.70, 0.78, 0.87, 0.96, 1.05, 1.15, 1.27, 1.41, 1.0, 1.0, 1.0, 1.0],
+        }
+    }
+    if p.Studio.Mode == 3 {
+        return proeffectsdsp.SweepControls.{
+            W12: 1.0,
+            Warmth: 0.35 + 0.65 * warmth,
+            Stereo: 0.25,
+            Warp: 0.08,
+            BiMix: 1.0,
+            Ratio: [0.54, 0.60, 0.66, 0.72, 0.79, 0.87, 1.10, 1.24, 1.40, 1.58, 1.78, 2.00],
+        }
+    }
+    var c = proeffectsdsp.SweepControls.{ Warmth: warmth, Stereo: 0.25 * p.Spread }
+    for i in 0..12 {
+        c.Ratio[i] = 1.0
+    }
+    if p.Stages == 4 {
+        c.W4 = 1.0
+    } else if p.Stages == 6 {
+        c.W6 = 1.0
+    } else {
+        c.W8 = 1.0
+    }
+    return c
+}
+
+func prepare_studio_phaser(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let controls = phase_controls(p)
+    let f = math.TanhPadeF64(0.36)
+    let w = math.TanhPadeF64(0.48)
+    s.StudioSweep = proeffectsdsp.StudioSweep.{
+        Target: controls,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.012 * sr)),
+        PhaseIncB: p.Rate * 0.6180339887498949 / sr,
+        FeedbackLP: 1.0 - math.ExpF64(-6.283185307179586 * 6500.0 / sr),
+        HighLP: 1.0 - math.ExpF64(-6.283185307179586 * 10500.0 / sr),
+        DC: math.ExpF64(-6.283185307179586 * 15.0 / sr),
+        FeedbackBias: f,
+        FeedbackNorm: 1.0 / (0.85 * (1.0 - f * f)),
+        WetBias: w,
+        WetNorm: 1.0 / (0.72 * (1.0 - w * w)),
+        SweepMask: 255,
+        Flush: true,
+    }
+    let b = design_band(rate, math.min(12000.0, sr * 0.15625), 0.7071067811865476, 0.0, 4)
+    s.StudioPhaser = proeffectsdsp.StudioPhaserState.{ Control: controls, FeedbackSat: b, WetSat: b }
+}

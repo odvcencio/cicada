@@ -1,0 +1,186 @@
+// The 128-frame clock follows song time even when a render page starts
+// partway through a grid interval. Phases use Q32, source levels Q30.
+pkg cicada.schedule
+
+import lib.math
+
+var mod_levels: [32]i64
+var mod_peaks: [16]f32
+var mod_sine: [1025]i64
+var mod_sine_ready: bool
+
+func HasModulation() -> bool { return ready && mod_count != 0 }
+func Followed(track: usize) -> bool { return HasModulation() && track < track_count && mod_watched[track] }
+
+func Observe(track: usize, left: []f32, right: []f32, gl: f32, gr: f32) {
+    if !Followed(track) || left.len != right.len { return }
+    var peak = mod_peaks[track]
+    for i in 0..left.len {
+        let l = left[i] * gl
+        let r = right[i] * gr
+        if l > peak { peak = l }
+        if -l > peak { peak = -l }
+        if r > peak { peak = r }
+        if -r > peak { peak = -r }
+    }
+    mod_peaks[track] = peak
+}
+
+// Split the fraction into two 16-bit divisions. A sample rate in
+// microhertz fits in 37 bits, but shifting its remainder by 32 may wrap.
+func phase_fraction(rem: u64, den: u64) -> u64 {
+    let high = rem << 16
+    return ((high / den) << 16) + (((high % den) << 16) / den)
+}
+
+func mod_sin(phase: u64) -> i64 {
+    if !mod_sine_ready {
+        for i in 0..mod_sine.len {
+            let value = math.SinPiF64((i as f64) / 2048.0)
+            mod_sine[i] = (value * 1073741824.0 + 0.5) as i64
+        }
+        mod_sine_ready = true
+    }
+    var x = phase & 1073741823
+    if (phase & 1073741824) != 0 { x = 1073741824 - x }
+    let i = (x >> 20) as usize
+    var n = mod_sine[i]
+    if i != 1024 { n += ((mod_sine[i + 1] - n) * ((x & 1048575) as i64)) >> 20 }
+    if phase >= 2147483648 { return -n }
+    return n
+}
+
+func mod_random(domain: u64, index: usize, octave: usize, cycle: u64) -> i64 {
+    let prefix = seed ^ (domain << 56) ^ (255u64 << 32) ^ ((index as u64) << 40) ^ ((octave as u64) << 48)
+    let step = 0x9e3779b97f4a7c15u64
+    let bits = random_bits((prefix ^ (cycle * step)) + step)
+    return 2 * ((bits >> 34) as i64) - (MOD_ONE - 1)
+}
+
+func smooth_phase(t: u64) -> u64 {
+    let squared = (t * t) >> 32
+    return (squared * (3 * MOD_CYCLE - 2 * t)) >> 32
+}
+
+func mod_signal(index: usize, sample: u64, tick: u64, fraction: u64) -> i64 {
+    let spec = mod_specs[index]
+    if spec.Kind == N_ENVELOPE_DECL {
+        let level = mod_levels[index]
+        let peak = mod_peaks[spec.Watched]
+        var input = MOD_ONE
+        if peak < 1.0 { input = (peak * 1073741824.0) as i64 }
+        var coeff = spec.Release
+        if input > level { coeff = spec.Attack }
+        let result = level + (((input - level) * coeff) >> 32)
+        mod_levels[index] = result
+        return result
+    }
+    var cycle = 0u64
+    var phase = 0u64
+    if spec.Period != 0 {
+        cycle = tick / spec.Period
+        phase = (((tick % spec.Period) << 32) + fraction) / spec.Period
+    } else {
+        let divisor = sample_rate * 1000000
+        let part = (sample % divisor) * spec.MicroHz
+        cycle = (sample / divisor) * spec.MicroHz + part / divisor
+        phase = phase_fraction(part % divisor, divisor)
+    }
+    if spec.Kind == N_LFO_DECL {
+        phase += spec.Offset
+        if phase >= MOD_CYCLE {
+            phase -= MOD_CYCLE
+            cycle += 1
+        }
+        if spec.Wave == 0 { return mod_sin(phase) }
+        if spec.Wave == 1 {
+            if phase < 1073741824 { return phase as i64 }
+            if phase < 3221225472 { return 2147483648 - (phase as i64) }
+            return (phase as i64) - 4294967296
+        }
+        if spec.Wave == 2 {
+            if phase < 2147483648 { return MOD_ONE }
+            return -MOD_ONE
+        }
+        return mod_random(1, index, 0, cycle)
+    }
+    if spec.Kind == N_SWAY_DECL {
+        var sum = 0i64
+        for k in 0..spec.Octaves {
+            let a = mod_random(2, index, k, cycle)
+            let b = mod_random(2, index, k, cycle + 1)
+            let amount = smooth_phase(phase) as i64
+            sum = sum * 2 + a + (((b - a) * amount) >> 32)
+            cycle = cycle * 2 + (phase >> 31)
+            phase = (phase * 2) % MOD_CYCLE
+        }
+        return sum / ((1i64 << spec.Octaves) - 1)
+    }
+    var j = index * 64
+    let end = j + spec.Points
+    while j + 2 < end && mod_points[j + 1].Phase <= phase { j += 1 }
+    let a = mod_points[j]
+    let b = mod_points[j + 1]
+    if b.Shape == 1 { return a.Level }
+    var t = ((phase - a.Phase) << 32) / (b.Phase - a.Phase)
+    if b.Shape == 2 { t = smooth_phase(t) }
+    return a.Level + (((b.Level - a.Level) * (t as i64)) >> 32)
+}
+
+func StepModulation(frame: usize) {
+    if !HasModulation() || frame >= total_frames || frame % 128 != 0 { return }
+    if frame == 0 {
+        for i in 0..mod_count { mod_levels[i] = 0 }
+        for i in 0..track_count { mod_peaks[i] = 0.0 }
+    }
+    let sample = frame as u64
+    var base = 0u64
+    var origin = 0u64
+    var tempo = tempo_milli
+    for i in 0..anchor_count {
+        if anchors[i].Sample > sample { break }
+        base = anchors[i].Sample
+        origin = anchors[i].Tick
+        tempo = anchors[i].Step.Milli as u64
+    }
+    let den = 125 * sample_rate
+    let n = (sample - base) * 2 * tempo
+    let tick = origin + n / den
+    let fraction = phase_fraction(n % den, den)
+    for i in 0..mod_count {
+        mod_values[i] = (mod_signal(i, sample, tick, fraction) as f32) / 1073741824.0
+    }
+    for i in 0..track_count { mod_peaks[i] = 0.0 }
+}
+
+func ModTargets(track: usize) -> u32 {
+    if !HasModulation() || track >= track_count { return 0 }
+    return mod_targets[track]
+}
+
+func Modulated(track: usize, kind: u32, base: f32) -> f32 {
+    var value = base
+    if (ModTargets(track) & kind) == 0 { return value }
+    for i in 0..mod_route_count {
+        let route = mod_routes[i]
+        if route.Track != track || route.Kind != kind { continue }
+        let amount = route.Depth * mod_values[route.Source]
+        if route.Multiply { value *= 1.0 + amount } else { value += amount }
+    }
+    var low = -1.0f32
+    var high = 1.0f32
+    if kind == MOD_GAIN {
+        low = -60.0
+        high = 6.0
+    } else if kind == MOD_CUTOFF {
+        low = 20.0
+        high = 8000.0
+    }
+    if value < low { return low }
+    if value > high { return high }
+    return value
+}
+
+func ModBalance(phase: u64) -> f32 {
+    return (mod_sin(phase % MOD_CYCLE) as f32) / 1073741824.0
+}

@@ -1,0 +1,32 @@
+pkg cicada.engine
+
+import (
+    cicada.acid
+    cicada.schedule
+    lib.math
+)
+
+var base_cutoff: [16]f32
+
+func modulated_track(track: usize, rate: u32, snap: bool, f: &mut Fader) {
+    let targets = schedule.ModTargets(track)
+    if (targets & schedule.MOD_CUTOFF) != 0 {
+        let hz = schedule.Modulated(track, schedule.MOD_CUTOFF, base_cutoff[track])
+        if snap { acid.SnapCutoff(hz) }
+        else { acid.SetCutoff(hz) }
+    }
+    if (targets & (schedule.MOD_GAIN | schedule.MOD_PAN)) == 0 { return }
+    let level = schedule.Modulated(track, schedule.MOD_GAIN, f.Level)
+    let pan = schedule.Modulated(track, schedule.MOD_PAN, f.Pan)
+    let gain = math.Exp2ChebyshevF64((level as f64) * 0.16609640474436813) as f32
+    let phase = (((pan as f64) + 1.0) * 536870912.0) as u64
+    f.TargetLeft = gain * schedule.ModBalance(phase + 1073741824)
+    f.TargetRight = gain * schedule.ModBalance(phase)
+    if snap {
+        f.Left = f.TargetLeft
+        f.Right = f.TargetRight
+        f.Alpha = 0.0
+    } else {
+        f.Alpha = (1.0 - math.ExpF64(-1.0 / (0.005 * (rate as f64)))) as f32
+    }
+}

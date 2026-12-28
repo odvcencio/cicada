@@ -385,7 +385,10 @@ func graph_span(id: usize, frames: usize, frame: usize, v: &mut slot) {
     }
     for i in 4..spec.Count {
         let op = program[i].Op
-        if op == .Pressure || op == .Timbre || op == .Bend {
+        if op == .Mod {
+            let value = schedule.ModValue(program[i].Arg[0])
+            for j in 0..count { columns[i].Samples[j] = value }
+        } else if op == .Pressure || op == .Timbre || op == .Bend {
             var value = v.Control.Pressure
             if op == .Timbre { value = v.Control.Timbre }
             if op == .Bend { value = v.Control.Bend }

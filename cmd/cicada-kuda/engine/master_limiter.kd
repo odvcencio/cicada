@@ -16,6 +16,10 @@ struct PeakLimiter {
     Upper: [1024]proeffectsdsp.LimitPoint,
     Lower: [1024]proeffectsdsp.LimitPoint,
     Average: [960]f64,
+    OtherMinimum: [2048]proeffectsdsp.LimitPoint,
+    OtherUpper: [1024]proeffectsdsp.LimitPoint,
+    OtherLower: [1024]proeffectsdsp.LimitPoint,
+    OtherAverage: [960]f64,
     Left: [1025]f32,
     Right: [1025]f32,
     Window: usize,
@@ -24,6 +28,72 @@ struct PeakLimiter {
 var limiters: [8]PeakLimiter
 
 var next_limiter: usize
+
+func release_step(ms: f64, sr: f64) -> f64 {
+    return 1.0 - math.ExpF64(-1.0 / (ms * 0.001 * sr))
+}
+
+func studio_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let sp = &p.Studio
+    var c = proeffectsdsp.LimitControls.{
+        Clip: sp.Clip,
+        Link: sp.Link,
+        Knee: 0.72,
+        Cap: 1.02,
+        FastRelease: s.Params.Release,
+        SlowRelease: s.Params.Release,
+        SlowAttack: 1.0,
+    }
+    let rel = p.Release
+    if sp.Mode == 1 {
+        c.Knee = 0.74
+        c.FastRelease = release_step(math.max(8.0, math.min(45.0, rel * 0.24)), sr)
+        c.SlowRelease = release_step(math.max(140.0, math.min(1500.0, rel * 2.4)), sr)
+        c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.045 * sr))
+    } else if sp.Mode == 2 {
+        c.Clip = 0.5 + 0.5 * sp.Clip
+        c.Knee = 0.68
+        c.Cap = 1.0
+        c.FastRelease = release_step(math.max(6.0, math.min(30.0, rel * 0.16)), sr)
+        c.SlowRelease = release_step(math.max(85.0, math.min(800.0, rel * 1.35)), sr)
+        c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.065 * sr))
+    } else if sp.Mode == 3 {
+        c.Clip = 0.38 + 0.62 * sp.Clip
+        c.Knee = 0.56
+        c.Cap = 1.04
+        c.Warmth = 0.45 + 0.25 * sp.Clip
+        c.FastRelease = release_step(math.max(12.0, math.min(55.0, rel * 0.32)), sr)
+        c.SlowRelease = release_step(math.max(160.0, math.min(1400.0, rel * 2.1)), sr)
+        c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.038 * sr))
+    }
+    s.Params.Target = c
+    s.Params.Studio = true
+    s.Params.Flush = true
+    s.Params.SweepMask = 255
+    s.Params.Inverse = 1.0 / s.Params.Ceiling
+    s.Params.Smooth = 1.0 - math.ExpF64(-1.0 / (0.012 * sr))
+    s.Params.DC = math.ExpF64(-6.283185307179586 * 15.0 / sr)
+    s.Params.Drive = 0.85
+    s.Params.Bias = 0.52
+    s.Params.Bound = 3.0
+    let t = math.TanhPadeF64(0.52)
+    s.Params.Zero = t
+    s.Params.Norm = 1.0 / (0.85 * (1.0 - t * t))
+    s.State.Saturation = design_band(rate, math.min(12000.0, sr * 0.15625), 0.7071067811865476, 0.0, 4)
+    s.State.Control = c
+    s.State.Other = s.State.Envelope
+    for i in 0..2 {
+        s.State.Fast[i] = 1.0
+        s.State.Slow[i] = 1.0
+        s.State.Applied[i] = 1.0
+    }
+    s.OtherUpper[0] = s.Upper[0]
+    s.OtherLower[0] = s.Lower[0]
+    for i in 0..s.Window {
+        s.OtherAverage[i] = 1.0
+    }
+}
 
 func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
     let sr = rate as f64
@@ -41,6 +111,9 @@ func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
     s.State.Envelope.Lower.Count = 1
     s.Upper[0] = proeffectsdsp.LimitPoint.{ Frame: -1, Value: 1.0 }
     s.Lower[0] = proeffectsdsp.LimitPoint.{ Frame: -1, Value: 1.0 }
+    if p.Studio.Active {
+        studio_peak(s, p, rate)
+    }
     for phase in 0..7 {
         let fraction = ((phase + 1) as f64) / 8.0
         var sum = 0.0
@@ -49,7 +122,10 @@ func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
             let a = 3.141592653589793 * x
             let sinc = math.SinRadiansF64(a) / a
             let pos = (i as f64) / 63.0
-            let window = 0.42 - 0.5 * math.CosRadiansF64(6.283185307179586 * pos) + 0.08 * math.CosRadiansF64(12.566370614359172 * pos)
+            var window = 0.5 - 0.5 * math.CosRadiansF64(6.283185307179586 * pos)
+            if !s.Params.Studio {
+                window = 0.42 - 0.5 * math.CosRadiansF64(6.283185307179586 * pos) + 0.08 * math.CosRadiansF64(12.566370614359172 * pos)
+            }
             s.Detector.Taps[i][phase] = sinc * window
             sum += sinc * window
         }
@@ -61,10 +137,6 @@ func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
 
 func limit_master(s: &mut PeakLimiter, left: []mut f32, right: []mut f32) {
     let n = s.Window
-    var m: [1]proeffectsdsp.LimitPoint
-    var x: [1]proeffectsdsp.LimitPoint
-    var y: [1]proeffectsdsp.LimitPoint
-    var other: [1]f64
     var meter: [1]f64
     let valid = proeffectsdsp.StudioLimiterBank(
         &mut s.State,
@@ -78,10 +150,10 @@ func limit_master(s: &mut PeakLimiter, left: []mut f32, right: []mut f32) {
         s.Upper[..],
         s.Lower[..],
         s.Average[..n],
-        m[..0],
-        x[..0],
-        y[..0],
-        other[..0],
+        s.OtherMinimum[..],
+        s.OtherUpper[..],
+        s.OtherLower[..],
+        s.OtherAverage[..n],
         meter[..0],
     )
     if valid != left.len {

@@ -4,13 +4,22 @@ import lib.text
 
 struct Studio {
     Warmth: f64,
+    Feedback: f64,
     Air: f64,
     Punch: f64,
     SideHP: f64,
     Mod: f64,
     Duck: f64,
     Drive: f64,
+    HeadBump: f64,
+    Bias: f64,
+    Clip: f64,
+    Link: f64,
     Spread: f64,
+    Early: f64,
+    Diffusion: f64,
+    BassDecay: f64,
+    Shimmer: f64,
     Mode: u32,
     Active: bool,
 }
@@ -69,7 +78,80 @@ func studio_setting(s: &mut Studio, kind: u32, key: str, value: str) -> u32 {
         s.Active = s.Active || s.Mode != 0
         return 1
     }
-    if kind != Eq && kind != Comp && kind != Delay {
+    if kind == Reverb && key == "mode" {
+        if value == "hall" {
+            s.Mode = 1
+        } else if value == "plate" {
+            s.Mode = 2
+        } else if value == "room" {
+            s.Mode = 3
+        } else if value == "chamber" {
+            s.Mode = 4
+        } else if value == "shimmer" {
+            s.Mode = 5
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Limiter && key == "mode" {
+        if value == "transparent" {
+            s.Mode = 1
+        } else if value == "punch" {
+            s.Mode = 2
+        } else if value == "analog" {
+            s.Mode = 3
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Drive && key == "mode" {
+        if value == "tape" {
+            s.Mode = 1
+        } else if value == "console" {
+            s.Mode = 2
+        } else if value == "tube" {
+            s.Mode = 3
+        } else if value == "exciter" {
+            s.Mode = 4
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Phaser && key == "mode" {
+        if value == "vintage4" {
+            s.Mode = 1
+        } else if value == "studio8" {
+            s.Mode = 2
+        } else if value == "biphase" {
+            s.Mode = 3
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind == Chorus && key == "mode" {
+        if value == "juno" {
+            s.Mode = 1
+        } else if value == "dimension" {
+            s.Mode = 2
+        } else if value == "ensemble" {
+            s.Mode = 3
+        } else if value == "flanger" {
+            s.Mode = 4
+        } else if value != "legacy" {
+            return 0
+        }
+        s.Active = s.Active || s.Mode != 0
+        return 1
+    }
+    if kind != Chorus && kind != Phaser && kind != Drive && kind != Limiter && kind != Eq && kind != Comp && kind != Delay && kind != Reverb {
         return 0
     }
     let n = text.ParseF64Prefix(value.bytes())
@@ -104,22 +186,72 @@ func studio_setting(s: &mut Studio, kind: u32, key: str, value: str) -> u32 {
     } else if unit != "" {
         return 0
     }
+    if kind == Reverb {
+        if key == "width" && v >= 0.0 && v <= 2.0 {
+            s.Spread = v
+            s.Active = s.Active || v != 1.0
+            return 2
+        }
+        if key == "bass_decay" && v >= 0.25 && v <= 2.0 {
+            s.BassDecay = v
+            s.Active = s.Active || v != 1.0
+            return 4
+        }
+        if key == "diffusion" && v >= 0.0 && v <= 1.0 {
+            s.Diffusion = v
+            s.Active = s.Active || v != 0.7
+            return 8
+        }
+    }
     if v < 0.0 || v > 1.0 {
         return 0
     }
+    if kind == Limiter {
+        if key == "clip" {
+            s.Clip = v
+            s.Active = s.Active || v != 0.0
+            return 2
+        }
+        if key == "link" {
+            s.Link = v
+            s.Active = s.Active || v != 1.0
+            return 4
+        }
+        return 0
+    }
+    if kind == Drive && key == "air" {
+        s.Air = v
+        s.Active = s.Active || v != 0.5
+        return 2
+    }
     var bit = 0u32
-    if (kind == Eq || kind == Comp) && key == "warmth" {
+    if (kind == Eq || kind == Comp || kind == Phaser || kind == Chorus) && key == "warmth" {
         s.Warmth = v
         bit = 4
+    } else if kind == Chorus && key == "feedback" && v <= 0.85 {
+        s.Feedback = v
+        bit = 2
+    } else if kind == Drive && key == "head_bump" {
+        s.HeadBump = v
+        bit = 4
+    } else if kind == Drive && key == "bias" {
+        s.Bias = v
+        bit = 8
     } else if kind == Eq && key == "air" {
         s.Air = v
         bit = 8
     } else if kind == Eq && key == "punch" {
         s.Punch = v
         bit = 16
-    } else if kind == Delay && key == "mod" {
+    } else if kind == Reverb && key == "early" {
+        s.Early = v
+        bit = 16
+    } else if kind == Reverb && key == "shimmer" {
+        s.Shimmer = v
+        bit = 32
+    } else if (kind == Delay || kind == Reverb) && key == "mod" {
         s.Mod = v
-        bit = 2
+        bit = 64
     } else if kind == Delay && key == "duck" {
         s.Duck = v
         bit = 4

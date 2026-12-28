@@ -235,6 +235,12 @@ const N_AUTOMATION_POINT: u32 = 68
 const N_AUTOMATION_RECALL: u32 = 69
 const N_PERFORMED_GROUP: u32 = 70
 const N_PERFORMED_EXPRESSION: u32 = 71
+const N_LFO_DECL: u32 = 72
+const N_ENVELOPE_DECL: u32 = 73
+const N_SWAY_DECL: u32 = 74
+const N_CONTOUR_DECL: u32 = 75
+const N_CONTOUR_POINT: u32 = 76
+const N_MOD_DECL: u32 = 77
 
 const N_LIVE_DECL: u32 = 90
 const N_LIVE_LAND: u32 = 91
@@ -258,6 +264,12 @@ const N_MIDI_NOTE: u32 = 108
 const N_LETTER_PITCH: u32 = 109
 
 func tag(name: str) -> u32 {
+    if name == "lfo_decl" { return N_LFO_DECL }
+    if name == "envelope_decl" { return N_ENVELOPE_DECL }
+    if name == "sway_decl" { return N_SWAY_DECL }
+    if name == "contour_decl" { return N_CONTOUR_DECL }
+    if name == "contour_point" { return N_CONTOUR_POINT }
+    if name == "mod_decl" { return N_MOD_DECL }
     if name == "live_decl" { return N_LIVE_DECL }
     if name == "live_land" { return N_LIVE_LAND }
     if name == "live_phrase" { return N_LIVE_PHRASE }
@@ -397,6 +409,7 @@ func child(node: usize, index: usize) -> usize {
 
 func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
     ready = false
+    mod_count = 0
     problem_len = 0
     effect_count = 0
     reset_routes()
@@ -417,6 +430,7 @@ func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
     }
     sample_rate = rate as u64
     if !read_tree(src, tables, root) || !declarations() || !timeline() {
+        mod_count = 0
         return false
     }
     ready = true

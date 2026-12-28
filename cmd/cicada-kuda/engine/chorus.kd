@@ -8,6 +8,7 @@ import (
 
 // A 28ms fractional delay at up to 96kHz plus two interpolation frames.
 struct ChorusState {
+    Studio: ChorusLine,
     Samples: [5380]f32,
     Values: [6]f64,
     Target: [4]f64,
@@ -41,9 +42,16 @@ func prepare_chorus(s: &mut ChorusState, p: &schedule.Insert, rate: u32) {
         s.Phases[i + 3] = phase
         s.Phases[i + 6] = (frequencies[i] * step + 0.5) as u32
     }
+    if p.Studio.Active {
+        prepare_chorus_line(s, p, rate)
+    }
 }
 
 func chorus_block(s: &mut ChorusState, left: []mut f32, right: []mut f32) {
+    if s.Studio.Active {
+        chorus_span(s, left, right)
+        return
+    }
     s.Position = graphdsp.ChorusInterleaved(
         left,
         right,

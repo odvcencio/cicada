@@ -1,0 +1,121 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    kudadsp
+    lib.math
+    lib.sci
+    proeffectsdsp
+)
+
+// Match RMS after removing the DC component of each asymmetric
+// transfer curve. Calibration always uses zero bias at -12 dBFS.
+func studio_calibration(mode: u32, index: usize) -> f64 {
+    let pre = math.PowF64(10.0, (index as f64) * 36.0 / 640.0)
+    var samples: [1024]f64
+    var bias = 0.18
+    if mode == 3 {
+        bias = 0.48
+    }
+    let zero = kudadsp.Saturate(bias)
+    let slope = 1.0 - zero * zero
+    var mean = 0.0
+    for i in 0..samples.len {
+        let x = 0.251188643150958 * math.SinRadiansF64(6.283185307179586 * (i as f64) / 1024.0)
+        var y = 0.0
+        if mode == 1 {
+            let v = x * (pre * 1.25)
+            let soft = v / math.sqrt(1.0 + 0.5 * (v * v))
+            y = 0.65 * kudadsp.Saturate(v) + 0.35 * soft
+        } else if mode == 2 {
+            let v = x * (pre * 0.52)
+            let sat = (kudadsp.Saturate(v + bias) - zero) / slope
+            let clean = v / (1.0 + 0.16 * math.abs(v))
+            y = 0.68 * sat + 0.32 * clean
+        } else {
+            y = (kudadsp.Saturate(x * (pre * 1.05) + bias) - zero) / slope
+        }
+        samples[i] = y
+        mean += y
+    }
+    mean /= 1024.0
+    var power = 0.0
+    for i in 0..samples.len {
+        let y = samples[i] - mean
+        power += y * y
+    }
+    let rms = math.sqrt(power / 1024.0)
+    if rms <= 1.0e-12 {
+        return 1.0
+    }
+    return (0.251188643150958 / 1.4142135623730951) / rms
+}
+
+func drive_filter(b: proeffectsdsp.ProBiquad) -> sci.BiquadCoeffsF64 {
+    return sci.BiquadCoeffsF64.{ B0: b.B0, B1: b.B1, B2: b.B2, A1: b.A1, A2: b.A2 }
+}
+
+func prepare_studio_drive(s: &mut DriveStage, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let sp = &p.Studio
+    var control = kudadsp.DriveControls.{
+        Pre: s.Pre,
+        Post: s.Post,
+        Tone: s.Tone,
+        Mix: s.Mix,
+        Air: sp.Air,
+        HeadBump: sp.HeadBump,
+        Bias: sp.Bias,
+    }
+    if sp.Mode == 2 {
+        control.Sheen = 0.3
+    }
+    let hp = drive_filter(design_band(rate, 3000.0, 0.7071067811865476, 0.0, 3))
+    let bump = drive_filter(bandpass(rate, 85.0, 1.1))
+    s.Params = kudadsp.DriveParams.{
+        Mode: sp.Mode,
+        Shape: p.Shape,
+        Sweep: 256,
+        Target: control,
+        Smooth: s.Smooth,
+        ExciteIn: hp,
+        ExciteOut: hp,
+        Bump: bump,
+        TapeAtk: 1.0 - math.ExpF64(-1.0 / (0.002 * sr)),
+        TapeRel: 1.0 - math.ExpF64(-1.0 / (0.035 * sr)),
+        TapeOpen: 1.0 - math.ExpF64(-6.283185307179586 * 16000.0 / sr),
+        TapeHot: 1.0 - math.ExpF64(-6.283185307179586 * 4200.0 / sr),
+        DCCoeff: math.ExpF64(-6.283185307179586 * 15.0 / sr),
+        AirCoeff: 1.0 - math.ExpF64(-6.283185307179586 * 6500.0 / sr),
+    }
+    s.Studio.Control = control
+}
+
+func studio_drive_block(s: &mut DriveStage, left: []mut f32, right: []mut f32) {
+    s.Params.Target.Mix = s.Mix
+    run_drive(&mut s.Studio, &s.Params, s.Channels[..1], s.Channels[1..], left, right)
+}
+
+func run_drive(
+    state: &mut kudadsp.DriveState,
+    p: &kudadsp.DriveParams,
+    a: []mut DriveChannel,
+    b: []mut DriveChannel,
+    left: []mut f32,
+    right: []mut f32,
+) {
+    let valid = kudadsp.StudioDrive(
+        state,
+        p,
+        drive_coeff[..],
+        a[0].Up[..],
+        b[0].Up[..],
+        a[0].Down[..],
+        b[0].Down[..],
+        left,
+        right,
+    )
+    if valid != left.len {
+        fx_fault = true
+    }
+}

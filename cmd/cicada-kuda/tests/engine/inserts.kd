@@ -286,6 +286,21 @@ func dynamics_bypass() -> bool {
     return l[0] == 0.0 && l[1] == 0.0 && l[2] == 0.5 && l[3] == 0.125 && r[2] == 0.0
 }
 
+func studio_chain() -> bool {
+    let src = b"fx p phaser { mode = biphase warmth = 45% } fx ch chorus { mode = juno warmth = 42% feedback = 0.35 } fx d drive { mode = console gain = 3dB bias = 0.2 } fx r reverb { mode = hall width = 1.3 early = 50% } fx l limiter { mode = analog clip = 0.2 } track t acid { insert = p -> d -> ch send r = -9dB } master { insert = l } scene a { t = off } song { a }"
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 || !schedule.Compile(src, tables, root, 48000) {
+        return false
+    }
+    let phaser = schedule.TrackInsert(0, 0)
+    let drive = schedule.TrackInsert(0, 1)
+    let chorus = schedule.TrackInsert(0, 2)
+    let room = schedule.ReturnStage(0)
+    let limiter = schedule.MasterInsert(0)
+    return chorus.Studio.Mode == 1 && chorus.Studio.Warmth == 0.42 && chorus.Studio.Feedback == 0.35 && phaser.Studio.Mode == 3 && phaser.Studio.Warmth == 0.45 && drive.Studio.Active && drive.Studio.Mode == 2 && drive.Studio.Air == 0.5 && drive.Studio.Bias == 0.2 && room.Studio.Mode == 1 && room.Studio.BassDecay == 1.0 && room.Studio.Diffusion == 0.7 && room.Studio.Early == 0.5 && room.Studio.Spread == 1.3 && limiter.Studio.Mode == 3 && limiter.Studio.Link == 1.0 && limiter.Studio.Clip == 0.2
+}
+
 func studio_defaults() -> bool {
     let src = b"fx c comp { character = opto sc_highpass = 90Hz warmth = 22% } fx e eq { character = pultec punch = 0.4 } fx d delay { mode = tape time = 30ms mod = 0.25 } track t acid { insert = c -> e send d = -6dB } scene a { t = off } song { a }"
     let tables = kudac.GrammarTables()
@@ -306,7 +321,7 @@ func studio_defaults() -> bool {
 }
 
 func inserts() -> bool {
-    if !studio_defaults() {
+    if !studio_chain() || !studio_defaults() {
         return false
     }
     if !dynamics_bypass() || !studio_delay_response() {
@@ -378,6 +393,18 @@ func inserts() -> bool {
         return false
     }
     let bad = "invalid or repeated insert parameter"
+    if !refused(b"fx x drive { head_bump = 1.1 }", bad) || !refused(b"fx x limiter { link = -0.1 }", bad) {
+        return false
+    }
+    if !refused(b"fx x reverb { bass_decay = 0.15 }", bad) || !refused(b"fx x reverb { mode = room mode = plate }", bad) {
+        return false
+    }
+    if !refused(b"fx x chorus { mode = juno feedback = 0.86 }", bad) {
+        return false
+    }
+    if !refused(b"fx x phaser { mode = vintage4 warmth = 120% }", bad) {
+        return false
+    }
     if !refused(b"fx x bitcrush { bits = 4.5 }", bad) || !refused(b"fx x bitcrush { rate = 8000 }", bad) {
         return false
     }

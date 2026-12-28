@@ -20,6 +20,8 @@ struct DriveChannel {
 }
 
 struct DriveStage {
+    Studio: kudadsp.DriveState,
+    Params: kudadsp.DriveParams,
     Channels: [2]DriveChannel,
     Shape: u32,
     Pre: f64,
@@ -74,8 +76,15 @@ func prepare_drive(s: &mut DriveStage, p: &schedule.Insert, rate: u32) {
         index = 31
     }
     let frac = pos - (index as f64)
-    let a = drive_calibration(p.Shape, index)
-    let b = drive_calibration(p.Shape, index + 1)
+    var a = 1.0
+    var b = 1.0
+    if p.Studio.Mode == 0 {
+        a = drive_calibration(p.Shape, index)
+        b = drive_calibration(p.Shape, index + 1)
+    } else if p.Studio.Mode != 4 {
+        a = studio_calibration(p.Studio.Mode, index)
+        b = studio_calibration(p.Studio.Mode, index + 1)
+    }
     s.Shape = p.Shape
     s.Pre = math.PowF64(10.0, p.Gain / 20.0)
     s.Post = a * (1.0 - frac) + b * frac
@@ -84,6 +93,9 @@ func prepare_drive(s: &mut DriveStage, p: &schedule.Insert, rate: u32) {
     s.Smooth = 1.0 - math.ExpF64(-1.0 / (0.005 * (rate as f64)))
     for i in 0..2 {
         s.Channels[i].Mix = p.Mix
+    }
+    if p.Studio.Active {
+        prepare_studio_drive(s, p, rate)
     }
 }
 

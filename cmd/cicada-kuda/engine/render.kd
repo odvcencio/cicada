@@ -55,7 +55,7 @@ var track_l: [4096]f32
 
 var track_r: [4096]f32
 
-func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool) -> bool {
+func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: usize, last: bool) -> bool {
     if schedule.Muted(track) && !schedule.HasKeys() {
         return true
     }
@@ -79,6 +79,7 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
         }
     } else if kind == 6 {
         let patch = schedule.AcidParams(track)
+        base_cutoff[track] = patch.Cutoff as f32
         if !acid.Reset(rate, &patch) {
             return false
         }
@@ -118,6 +119,7 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
         if end > frames {
             end = frames
         }
+        let control_start = control_index
         // Scene controls take effect before notes on the same sample.
         while control_index < control_count {
             let change = schedule.ControlAt(track, control_index)
@@ -134,6 +136,7 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
             } else if change.Kind == schedule.GuitarChange {
                 voices.GuitarChange(change.Lane, change.Value as f32)
             } else if change.Kind == schedule.CutoffChange {
+                base_cutoff[track] = change.Value as f32
                 acid.SetCutoff(change.Value as f32)
             } else if change.Kind == schedule.ResonanceChange {
                 acid.SetResonance(change.Value as f32)
@@ -158,6 +161,9 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
                 return false
             }
             control_index += 1
+        }
+        if (at == 0 || control_index != control_start) && schedule.ModTargets(track) != 0 {
+            modulated_track(track, rate, base + at == 0, fader)
         }
         while index < count {
             let event = schedule.At(track, index)
@@ -234,11 +240,11 @@ func track_audio(track: usize, rate: u32, base: usize, frames: usize, last: bool
             }
             fader.Left = l
             fader.Right = r
-            finish_track(track, at + i, left[i..i + 1], right[i..i + 1], l, r)
+            finish_track(track, offset + at + i, left[i..i + 1], right[i..i + 1], l, r)
             i += 1
         }
         if i < left.len {
-            finish_track(track, at + i, left[i..], right[i..], fader.Left, fader.Right)
+            finish_track(track, offset + at + i, left[i..], right[i..], fader.Left, fader.Right)
         }
         at = end
     }
@@ -305,10 +311,22 @@ func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) 
         mix_l[i] = 0.0
         mix_r[i] = 0.0
     }
-    for track in 0..schedule.Tracks() {
-        if !track_audio(track, opts.Rate, base, input, last) {
-            return 0
+    // Complete all watched tracks before advancing a follower. Keep the
+    // ordinary page size for scores without modulation sources.
+    var offset = 0usize
+    while offset < input {
+        var frames = input - offset
+        if schedule.HasModulation() {
+            let span = 128 - (base + offset) % 128
+            if frames > span { frames = span }
+            schedule.StepModulation(base + offset)
         }
+        for track in 0..schedule.Tracks() {
+            if !track_audio(track, opts.Rate, base + offset, offset, frames, last && offset + frames == input) {
+                return 0
+            }
+        }
+        offset += frames
     }
     if !finish_buses(input) { return 0 }
     let size = delay + 1

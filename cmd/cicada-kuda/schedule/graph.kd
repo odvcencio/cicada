@@ -41,6 +41,7 @@ enum GraphOp : u8 {
     Pressure = 30,
     Timbre = 31,
     Bend = 32,
+    Mod = 33,
 }
 
 func graph_op(name: str) -> GraphOp {
@@ -281,6 +282,15 @@ func expression(node: usize) -> usize {
     }
     if tree[node].Kind != N_CALL_EXPR { return invalid }
     let name = source_text(first)
+    if name == "mod" {
+        let arg = child(node, 1)
+        if arg == 0 || child(node, 2) != 0 { return invalid }
+        let source_id = ModSource(source_text(arg))
+        if source_id >= 32 { return invalid }
+        var input = GraphNode.{ Op: GraphOp.Mod, Unit: UNIT_RATIO }
+        input.Arg[0] = source_id
+        return emit_node(input)
+    }
     if name == "lfo" {
         let frequency = graph_number(source_text(child(node, 1)))
         let wave = source_text(child(node, 2))

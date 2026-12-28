@@ -339,7 +339,7 @@ func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, r
 }
 
 func timeline() -> bool {
-    if !shared_shift() || !schedule_settings() { return false }
+    if !shared_shift() || !schedule_settings() || !compile_modulation() { return false }
     return score_events()
 }
 

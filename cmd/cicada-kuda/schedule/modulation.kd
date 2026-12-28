@@ -1,0 +1,301 @@
+pkg cicada.schedule
+
+import (
+    lib.math
+    lib.text as values
+    std.text
+)
+
+// Resolve all source names before lowering graph calls. A modulation source
+// and a track may share a name because they live in different namespaces.
+var mod_nodes: [32]usize
+var mod_count: usize
+var mod_values: [32]f32
+
+func ModSource(name: str) -> usize {
+    for i in 0..mod_count {
+        if source_text(child(mod_nodes[i], 0)) == name { return i }
+    }
+    return mod_nodes.len
+}
+
+func ModValue(index: usize) -> f32 {
+    if index >= mod_count { return 0.0 }
+    return mod_values[index]
+}
+
+func register_sources() -> bool {
+    mod_count = 0
+    var node = 2usize
+    while node < tree[1].After {
+        let kind = tree[node].Kind
+        if kind >= N_LFO_DECL && kind <= N_CONTOUR_DECL {
+            let name = source_text(child(node, 0))
+            if mod_count == mod_nodes.len || name.len == 0 || name.len > 64 || ModSource(name) != mod_nodes.len {
+                return reject("expected up to 32 unique modulation sources")
+            }
+            mod_nodes[mod_count] = node
+            mod_values[mod_count] = 0.0
+            mod_count += 1
+        }
+        node = tree[node].After
+    }
+    return true
+}
+
+struct ModSourceSpec {
+    Period: u64,
+    MicroHz: u64,
+    Attack: i64,
+    Release: i64,
+    Watched: usize,
+    Octaves: usize,
+    Points: usize,
+    Offset: u64,
+    Kind: u32,
+    Wave: u32,
+}
+
+struct ModPoint {
+    Phase: u64,
+    Level: i64,
+    Shape: u32,
+}
+
+struct ModRoute {
+    Track: usize,
+    Source: usize,
+    Kind: u32,
+    Depth: f32,
+    Multiply: bool,
+}
+
+const MOD_GAIN: u32 = 1
+const MOD_PAN: u32 = 2
+const MOD_CUTOFF: u32 = 4
+const MOD_ONE: i64 = 1073741824
+const MOD_CYCLE: u64 = 4294967296
+
+var mod_specs: [32]ModSourceSpec
+var mod_points: [2048]ModPoint
+var mod_routes: [64]ModRoute
+var mod_route_count: usize
+var mod_targets: [16]u32
+var mod_watched: [16]bool
+
+func mod_fraction(token: str) -> f64 {
+    let split = text.SplitNextEnd(token.bytes(), 0, 47)
+    let a = text.ParseF64(token.bytes()[..split])
+    if !a.ok || a.consumed != split { return -1.0 }
+    if split == token.len { return a.val }
+    let b = text.ParseU64(token.bytes()[split + 1..])
+    if !b.ok || b.consumed != token.len - split - 1 || b.val == 0 { return -1.0 }
+    return a.val / (b.val as f64)
+}
+
+func mod_rate(spec: &mut ModSourceSpec, value: str) -> bool {
+    if value.ends_with("bars") || value.ends_with("bar") {
+        var size = value.len - 3
+        if value.ends_with("bars") { size -= 1 }
+        let ticks = mod_fraction(str.slice(value, 0, size)) * (bar_ticks as f64)
+        if ticks < 1.0 || ticks > 268435456.0 || ((ticks as u64) as f64) != ticks { return false }
+        spec.Period = ticks as u64
+    } else if value.contains("/") {
+        spec.Period = grid_ticks(value) as u64
+        if spec.Period == 0 { return false }
+    } else {
+        if spec.Kind == N_CONTOUR_DECL { return false }
+        let hz = cutoff_value(value)
+        if hz < 0.01 || hz > 20.0 { return false }
+        spec.MicroHz = (hz * 1000000.0 + 0.5) as u64
+        if (spec.MicroHz as f64) / 1000000.0 != hz { return false }
+    }
+    return true
+}
+
+func follow_coefficient(ms: f64) -> i64 {
+    if ms <= 0.0 { return 4294967295 }
+    let c = 1.0 - math.ExpF64(-128.0 / (ms * 0.001 * (sample_rate as f64)))
+    if c >= 1.0 { return 4294967295 }
+    return (c * 4294967296.0) as i64
+}
+
+func add_mod_point(index: usize, node: usize, spec: &mut ModSourceSpec) -> bool {
+    if spec.Points >= 64 { return false }
+    let at = source_text(child(node, 0))
+    if at.len < 2 || at[0] != 64 { return false }
+    let phase = mod_fraction(str.slice(at, 1, at.len))
+    let token = source_text(child(node, 1))
+    let value = text.ParseF64(token.bytes())
+    if !value.ok || value.consumed != token.len || value.val < -1.0 || value.val > 1.0 ||
+        phase < 0.0 || phase > 1.0 { return false }
+    let id = index * 64 + spec.Points
+    let q = (phase * 4294967296.0 + 0.5) as u64
+    if spec.Points == 0 && q != 0 || spec.Points != 0 && mod_points[id - 1].Phase >= q { return false }
+    let shape = source_text(child(node, 2))
+    var p = ModPoint.{ Phase: q }
+    if shape == "step" { p.Shape = 1 }
+    else if shape == "smooth" { p.Shape = 2 }
+    else if shape == "exponential" { p.Shape = 3 }
+    else if shape != "" && shape != "linear" { return false }
+    if child(node, 3) != 0 { return false }
+    let raw = value.val * 1073741824.0
+    p.Level = (raw + 0.5) as i64
+    if raw < 0.0 { p.Level = (raw - 0.5) as i64 }
+    mod_points[id] = p
+    spec.Points += 1
+    return true
+}
+
+func parse_mod_source(index: usize) -> bool {
+    let node = mod_nodes[index]
+    let kind = tree[node].Kind
+    var spec = ModSourceSpec.{
+        Kind: kind, Octaves: 1, Watched: track_count,
+        Attack: follow_coefficient(10.0), Release: follow_coefficient(100.0),
+    }
+    var i = tree[child(node, 0)].After
+    while i < tree[node].After {
+        if tree[i].Kind == N_CONTOUR_POINT {
+            if !add_mod_point(index, i, &mut spec) { return reject("invalid or unordered contour point") }
+            i = tree[i].After
+            continue
+        }
+        let name = source_text(child(i, 0))
+        let token = child(i, 1)
+        let value = source_text(token)
+        if find_setting(node, name, false) != token { return reject("duplicate modulator setting") }
+        if (name == "rate" && (kind == N_LFO_DECL || kind == N_SWAY_DECL)) ||
+            (name == "period" && kind == N_CONTOUR_DECL) {
+            if !mod_rate(&mut spec, value) { return reject("invalid modulation period or rate") }
+        } else if name == "wave" && kind == N_LFO_DECL {
+            if value == "triangle" { spec.Wave = 1 }
+            else if value == "square" { spec.Wave = 2 }
+            else if value == "sample-hold" { spec.Wave = 3 }
+            else if value != "sine" { return reject("unsupported LFO wave") }
+        } else if name == "phase" && kind == N_LFO_DECL {
+            var phase = mod_fraction(value)
+            if value.ends_with("%") { phase = mod_fraction(str.slice(value, 0, value.len - 1)) / 100.0 }
+            if phase < 0.0 || phase >= 1.0 { return reject("modulation phase must be in [0,1)") }
+            spec.Offset = (phase * 4294967296.0) as u64
+        } else if name == "octaves" && kind == N_SWAY_DECL {
+            let n = text.ParseU64(value.bytes())
+            if !n.ok || n.consumed != value.len || n.val < 1 || n.val > 4 { return reject("sway needs 1 to 4 octaves") }
+            spec.Octaves = n.val as usize
+        } else if name == "source" && kind == N_ENVELOPE_DECL {
+            spec.Watched = find_track(value)
+        } else if (name == "attack" || name == "release") && kind == N_ENVELOPE_DECL {
+            let n = values.ParseF64Prefix(value.bytes())
+            if !n.ok { return reject("invalid follower time") }
+            let unit = str.slice(value, n.consumed, value.len)
+            var ms = n.val
+            if unit == "s" { ms *= 1000.0 }
+            else if unit != "ms" { return reject("follower time must use ms or s") }
+            if ms < 0.0 || ms > 10000.0 { return reject("follower time must be 0 to 10000 ms") }
+            if name == "attack" { spec.Attack = follow_coefficient(ms) }
+            else { spec.Release = follow_coefficient(ms) }
+        } else if name != "loop" || (value != "continue" && value != "wrap") || kind == N_ENVELOPE_DECL {
+            return reject("unsupported modulation setting")
+        }
+        // Offline playback makes one pass. Continue only fits a rate
+        // when the transport wraps a live loop.
+        i = tree[i].After
+    }
+    if kind == N_ENVELOPE_DECL {
+        if spec.Watched == track_count { return reject("envelope requires a declared track") }
+        mod_watched[spec.Watched] = true
+    } else if spec.Period == 0 && spec.MicroHz == 0 {
+        return reject("modulation requires a period or rate")
+    }
+    if kind == N_CONTOUR_DECL && (spec.Points < 2 || mod_points[index * 64 + spec.Points - 1].Phase != MOD_CYCLE) {
+        return reject("contour must run from @0 to @1")
+    }
+    mod_specs[index] = spec
+    return true
+}
+
+func read_mod_route(node: usize, fastest: u64) -> bool {
+    if mod_route_count == mod_routes.len { return reject("more than 64 modulation routes") }
+    let index = ModSource(source_text(child(node, 0)))
+    if index == mod_nodes.len { return reject("unknown modulation source") }
+    let spec = mod_specs[index]
+    let path = source_text(child(node, 1))
+    let split = control_separator(path)
+    if split >= path.len { return reject("expected a modulation destination") }
+    let track = find_track(str.slice(path, 0, split))
+    if track == track_count { return reject("unknown modulation track") }
+    if spec.Kind == N_ENVELOPE_DECL && spec.Watched == track { return reject("an envelope cannot modulate its own track") }
+    let factor = 1u64 << (spec.Octaves - 1)
+    if spec.MicroHz * factor > 20000000 || (spec.Period != 0 && fastest * 960 * factor > 1200000 * spec.Period) {
+        return reject("routed modulation rate exceeds 20 Hz")
+    }
+    let field = str.slice(path, split + 1, path.len)
+    let param = child(node, 2)
+    if tree[param].Kind != N_PARAM_DECL || source_text(child(param, 0)) != "depth" || child(node, 4) != 0 {
+        return reject("modulation requires a single depth")
+    }
+    let mode = source_text(child(node, 3))
+    if mode != "" && mode != "add" && mode != "multiply" { return reject("expected add or multiply") }
+    var route = ModRoute.{ Track: track, Source: index, Multiply: mode == "multiply" }
+    var limit = 2.0f32
+    var unit = UNIT_RATIO
+    if field == "level" {
+        route.Kind = MOD_GAIN
+        unit = 100
+        limit = 66.0
+    } else if field == "pan" && !strips[track].Dual {
+        route.Kind = MOD_PAN
+    } else if field == "cutoff" && tracks[track].Kind == 6 {
+        route.Kind = MOD_CUTOFF
+        unit = UNIT_HZ
+        limit = 7980.0
+    } else { return reject("unsupported modulation destination") }
+    if route.Multiply {
+        unit = UNIT_RATIO
+        limit = 4.0
+    }
+    let d = graph_number(source_text(child(param, 1)))
+    if d.Unit != unit || d.Value > limit || d.Value < -limit { return reject("incorrect modulation depth or unit") }
+    route.Depth = d.Value
+    for j in 0..mod_route_count {
+        let prior = mod_routes[j]
+        if prior.Track == track && prior.Kind == route.Kind && prior.Source == index && prior.Multiply == route.Multiply {
+            return reject("duplicate modulation route")
+        }
+    }
+    mod_routes[mod_route_count] = route
+    mod_route_count += 1
+    mod_targets[track] = mod_targets[track] | route.Kind
+    return true
+}
+
+func compile_modulation() -> bool {
+    mod_route_count = 0
+    for i in 0..track_count {
+        mod_watched[i] = false
+        mod_targets[i] = 0
+    }
+    for i in 0..mod_count {
+        if !parse_mod_source(i) { return false }
+    }
+    var fastest = tempo_milli
+    for i in 0..anchor_count {
+        if (anchors[i].Step.Milli as u64) > fastest { fastest = anchors[i].Step.Milli as u64 }
+    }
+    var node = 2usize
+    while node < tree[1].After {
+        if tree[node].Kind == N_MOD_DECL && !read_mod_route(node, fastest) { return false }
+        node = tree[node].After
+    }
+    for t in 0..track_count {
+        if tracks[t].Kind != 41 || !mod_watched[t] { continue }
+        let k = instrument_tracks[t]
+        for j in 0..instruments[k].Spec.Count {
+            let n = instruments[k].Nodes[j]
+            if n.Op == GraphOp.Mod && mod_specs[n.Arg[0]].Kind == N_ENVELOPE_DECL && mod_specs[n.Arg[0]].Watched == t {
+                return reject("an envelope cannot modulate its own graph")
+            }
+        }
+    }
+    return true
+}

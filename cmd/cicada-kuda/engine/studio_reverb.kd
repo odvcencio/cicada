@@ -1,0 +1,324 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    studiofxdsp
+)
+
+// The front diffusers use the shared room buffer. Each active Studio
+// effect also needs early reflections, extra diffusion, a modulated
+// feedback network and two 75 ms grains, sized here for 96 kHz.
+struct StudioTank {
+    State: studiofxdsp.StudioReverb,
+    Params: studiofxdsp.StudioRoom,
+    Bass: f64,
+    GrainSize: usize,
+    BankSize: usize,
+}
+
+struct RoomMemory {
+    Bank: [172000]f64,
+    Left: [14416]f64,
+    Right: [14416]f64,
+}
+
+var studio_rooms: [4]StudioTank
+
+var room_memory: [4]RoomMemory
+
+var studio_room_count: usize
+
+struct AcousticProfile {
+    Lines: [8]f64,
+    Left: [12]f64,
+    Right: [12]f64,
+    Gain: [12]f64,
+    Mod: f64,
+    Bass: f64,
+    Shimmer: f64,
+    Diffusion: f64,
+}
+
+func room_profile(mode: u32) -> AcousticProfile {
+    // Hall
+    if mode == 1 {
+        return AcousticProfile.{
+            Lines: [1553.0, 1789.0, 2029.0, 2287.0, 2557.0, 2833.0, 3119.0, 3413.0],
+            Left: [7.1, 12.7, 18.1, 25.3, 33.7, 41.9, 50.3, 58.9, 67.7, 76.1, 84.3, 93.7],
+            Right: [8.3, 14.9, 20.7, 28.1, 35.9, 44.3, 52.7, 61.3, 70.1, 78.7, 87.9, 97.1],
+            Gain: [0.30, -0.25, 0.22, -0.19, 0.17, 0.15, -0.14, 0.12, -0.11, 0.095, -0.08, 0.065],
+            Mod: 0.45,
+            Bass: 1.22,
+            Shimmer: 0.0,
+            Diffusion: 1.0,
+        }
+    }
+    // Plate
+    if mode == 2 {
+        return AcousticProfile.{
+            Lines: [887.0, 1031.0, 1187.0, 1361.0, 1511.0, 1693.0, 1847.0, 2017.0],
+            Left: [2.1, 4.3, 6.7, 9.1, 11.7, 14.3, 16.9, 19.7, 22.3, 25.1, 27.9, 31.3],
+            Right: [2.7, 4.9, 7.3, 9.9, 12.5, 15.1, 17.9, 20.9, 23.7, 26.3, 29.3, 32.7],
+            Gain: [0.26, -0.24, 0.23, -0.21, 0.19, -0.17, 0.16, 0.14, -0.13, 0.11, -0.095, 0.08],
+            Mod: 0.55,
+            Bass: 0.78,
+            Shimmer: 0.0,
+            Diffusion: 1.08,
+        }
+    }
+    // Room
+    if mode == 3 {
+        return AcousticProfile.{
+            Lines: [613.0, 739.0, 859.0, 991.0, 1123.0, 1277.0, 1409.0, 1559.0],
+            Left: [3.1, 5.9, 8.9, 12.3, 16.1, 19.9, 23.7, 27.9, 31.7, 35.9, 40.3, 44.9],
+            Right: [3.7, 6.7, 9.7, 13.7, 17.3, 21.1, 25.3, 29.3, 33.1, 37.3, 41.9, 46.7],
+            Gain: [0.34, -0.27, 0.23, 0.19, -0.16, 0.14, -0.12, 0.10, -0.085, 0.07, -0.055, 0.04],
+            Mod: 0.25,
+            Bass: 0.92,
+            Shimmer: 0.0,
+            Diffusion: 0.95,
+        }
+    }
+    // Chamber
+    if mode == 4 {
+        return AcousticProfile.{
+            Lines: [1069.0, 1231.0, 1423.0, 1609.0, 1783.0, 1993.0, 2179.0, 2381.0],
+            Left: [4.7, 8.3, 12.7, 17.9, 23.3, 28.9, 34.7, 40.9, 46.7, 52.3, 58.9, 64.7],
+            Right: [5.3, 9.7, 14.3, 19.3, 24.7, 30.7, 36.1, 42.1, 48.7, 54.1, 60.7, 67.3],
+            Gain: [0.30, -0.25, 0.22, -0.19, 0.17, 0.15, -0.14, 0.12, -0.11, 0.095, -0.08, 0.065],
+            Mod: 0.35,
+            Bass: 1.06,
+            Shimmer: 0.0,
+            Diffusion: 1.04,
+        }
+    }
+    // Shimmer
+    if mode == 5 {
+        return AcousticProfile.{
+            Lines: [1699.0, 1951.0, 2213.0, 2477.0, 2749.0, 3023.0, 3307.0, 3583.0],
+            Left: [6.7, 12.1, 17.9, 24.7, 31.9, 39.7, 47.9, 56.3, 64.9, 73.7, 82.9, 91.9],
+            Right: [7.9, 13.7, 19.9, 26.9, 34.1, 42.1, 50.9, 59.3, 67.9, 76.9, 85.7, 94.9],
+            Gain: [0.30, -0.25, 0.22, -0.19, 0.17, 0.15, -0.14, 0.12, -0.11, 0.095, -0.08, 0.065],
+            Mod: 0.62,
+            Bass: 1.12,
+            Shimmer: 0.30,
+            Diffusion: 1.08,
+        }
+    }
+    // Legacy
+    return AcousticProfile.{
+        Lines: [1237.0, 1381.0, 1607.0, 1753.0, 1871.0, 2053.0, 2237.0, 2411.0],
+        Left: [5.3, 9.7, 14.9, 21.1, 27.7, 34.9, 41.9, 49.1, 56.3, 63.1, 70.1, 76.9],
+        Right: [6.1, 11.3, 16.7, 22.9, 29.3, 36.7, 43.3, 50.9, 58.7, 65.3, 72.7, 79.7],
+        Gain: [0.34, -0.27, 0.23, 0.19, -0.16, 0.14, -0.12, 0.10, -0.085, 0.07, -0.055, 0.04],
+        Mod: 0.18,
+        Bass: 1.0,
+        Shimmer: 0.0,
+        Diffusion: 1.0,
+    }
+}
+
+func room_decay(t: &mut StudioTank, decay_ms: f64, sr: f64) {
+    let mid = decay_ms / 1000.0
+    let bass = math.min(24.0, math.max(0.2, mid * t.Bass))
+    for i in 0..8 {
+        let frames = t.Params.NewLength[i]
+        t.Params.MidGain[i] = math.PowF64(10.0, -3.0 * frames / (mid * sr))
+        t.Params.BassGain[i] = math.PowF64(10.0, -3.0 * frames / (bass * sr))
+    }
+}
+
+func reflection_time(ms: f64, p: &schedule.Insert, sr: f64, size: u32) -> u32 {
+    let tap = ((ms * p.Size + p.Predelay) * sr / 1000.0 + 0.5) as u32
+    if tap < 1 {
+        return 1
+    }
+    if tap > size - 2 {
+        return size - 2
+    }
+    return tap
+}
+
+func prepare_studio_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    if studio_room_count >= studio_rooms.len {
+        fx_fault = true
+        return
+    }
+    let slot = studio_room_count
+    studio_room_count += 1
+    s.StudioRoom = slot
+    let sr = rate as f64
+    let sp = &p.Studio
+    let profile = room_profile(sp.Mode)
+    let front = &s.Reverb
+    var shimmer = sp.Shimmer
+    if shimmer < profile.Shimmer {
+        shimmer = math.min(1.0, profile.Shimmer + shimmer * 0.7)
+    }
+    let modulation = math.min(1.0, profile.Mod * 0.65 + sp.Mod * 0.85)
+    var target = studiofxdsp.StudioRoom.{
+        OldPre: front.OldPre,
+        NewPre: front.NewPre,
+        PreSize: front.PreSize,
+        Smooth: front.Smooth,
+        FadeStep: front.FadeStep,
+        Damp: front.Damp,
+        Highpass: front.Highpass,
+        Mix: front.Mix,
+        Width: sp.Spread,
+        Shimmer: shimmer,
+        Early: sp.Early,
+        EarlySize: (math.CeilF64(0.38 * sr) as u32) + 16,
+        EarlyDamp: 1.0 - math.ExpF64(-6.283185307179586 * math.min(p.Damp * 1.15, 14000.0) / sr),
+        Depth: 12.0 * modulation * sr / 48000.0,
+        Diffusion: math.min(0.75, 0.75 * sp.Diffusion * profile.Diffusion),
+        Crossover: 1.0 - math.ExpF64(-6.283185307179586 * 250.0 / sr),
+        Flush: true,
+    }
+    for i in 0..12 {
+        target.EarlyGain[i] = profile.Gain[i]
+        target.Taps[0][i] = reflection_time(profile.Left[i], p, sr, target.EarlySize)
+        target.Taps[1][i] = reflection_time(profile.Right[i], p, sr, target.EarlySize)
+    }
+    let grain = math.max(64.0, math.FloorF64(0.075 * sr + 0.5))
+    var state = studiofxdsp.StudioReverb.{
+        Damp: front.Damp,
+        Highpass: front.Highpass,
+        Mix: front.Mix,
+        Width: target.Width,
+        Shimmer: shimmer,
+        Diffusion: target.Diffusion,
+        Early: target.Early,
+        EarlyDamp: target.EarlyDamp,
+        PreFade: 1.0,
+        LengthFade: 1.0,
+        Grain: studiofxdsp.OctaveGrain.{
+            Step: 1.0 / grain,
+            Length: grain,
+            Highpass: math.ExpF64(-6.283185307179586 * 300.0 / sr),
+            Lowpass: 1.0 - math.ExpF64(-6.283185307179586 * math.min(p.Damp, 7500.0) / sr),
+        },
+    }
+    let rates: [8]f64 = [0.23, 0.31, 0.37, 0.43, 0.53, 0.61, 0.71, 0.83]
+    let extra: [4]f64 = [523.0, 677.0, 829.0, 997.0]
+    var offset = 2 * target.EarlySize
+    for i in 0..8 {
+        let d = s.Room.Diffuser[i]
+        state.Front[i] = studiofxdsp.ReverbHead.{ Base: d.Start, Size: d.Size }
+        let size = (extra[i % 4] * sr / 48000.0 + 0.5) as u32
+        state.Extra[i] = studiofxdsp.ReverbHead.{ Base: offset, Size: size }
+        offset += size
+    }
+    let capacity = (math.CeilF64(5400.0 * sr / 48000.0) as u32) + 48
+    for i in 0..8 {
+        state.Lines[i] = studiofxdsp.ReverbHead.{ Base: offset, Size: capacity }
+        offset += capacity
+        let frames = profile.Lines[i] * p.Size * sr / 48000.0
+        target.NewLength[i] = frames
+        target.OldLength[i] = frames
+        target.Step[i] = 2.0 * rates[i] / sr
+        state.Phase[i] = (i as f64) * 0.25
+    }
+    let mem = &mut room_memory[slot]
+    let size = 2 * (grain as usize) + 16
+    if (offset as usize) > mem.Bank.len || size > mem.Left.len {
+        fx_fault = true
+        return
+    }
+    clear_ring(mem.Bank[..offset as usize])
+    clear_ring(mem.Left[..size])
+    clear_ring(mem.Right[..size])
+    prepare_hann()
+    let t = &mut studio_rooms[slot]
+    t.BankSize = offset as usize
+    t.GrainSize = size
+    t.Bass = math.min(2.0, math.max(0.25, profile.Bass * sp.BassDecay))
+    t.Params = target
+    room_decay(t, p.Decay, sr)
+    state.BassGain = t.Params.BassGain
+    state.MidGain = t.Params.MidGain
+    t.State = state
+}
+
+// Sweep only the last 256 writes. The processor stops at the exact
+// frame where silent input triggers a per-channel or tank sweep.
+func sweep_ring(ring: []mut f64, head: u32) {
+    var at = head as usize
+    var count = ring.len
+    if count > 256 {
+        count = 256
+    }
+    for i in 0..count {
+        if at == 0 {
+            at = ring.len
+        }
+        at -= 1
+        ring[at] = math.FlushSubnormalF64(ring[at])
+    }
+}
+
+func sweep_head(bank: []mut f64, h: studiofxdsp.ReverbHead) {
+    sweep_ring(bank[h.Base..h.Base + h.Size], h.Pos)
+}
+
+func sweep_room(t: &mut StudioTank, front: []mut f64, m: &mut RoomMemory) {
+    let s = &mut t.State
+    let size = t.Params.EarlySize as usize
+    for ch in 0..2 {
+        if (s.Sweep & (1u32 << (ch as u32))) == 0 {
+            continue
+        }
+        for j in 0..4 {
+            let i = 4 * ch + j
+            sweep_head(front, s.Front[i])
+            sweep_head(m.Bank[..], s.Extra[i])
+        }
+        sweep_ring(m.Bank[ch * size..ch * size + size], s.Reflections)
+        s.EarlyLP[ch] = math.FlushSubnormalF64(s.EarlyLP[ch])
+    }
+    if (s.Sweep & 4) == 0 {
+        return
+    }
+    for j in 0..8 {
+        sweep_head(m.Bank[..], s.Lines[j])
+        s.Damper[j] = math.FlushSubnormalF64(s.Damper[j])
+        s.Low[j] = math.FlushSubnormalF64(s.Low[j])
+        s.High[j] = math.FlushSubnormalF64(s.High[j])
+    }
+    for i in 0..2 {
+        s.Grain.Low[i] = math.FlushSubnormalF64(s.Grain.Low[i])
+        s.Grain.Input[i] = math.FlushSubnormalF64(s.Grain.Input[i])
+        s.Grain.Output[i] = math.FlushSubnormalF64(s.Grain.Output[i])
+    }
+    sweep_ring(m.Left[..t.GrainSize], s.Grain.Head)
+    sweep_ring(m.Right[..t.GrainSize], s.Grain.Head)
+}
+
+func studio_room_span(s: &mut InsertState, left: []mut f32, right: []mut f32) {
+    let t = &mut studio_rooms[s.StudioRoom]
+    let m = &mut room_memory[s.StudioRoom]
+    t.Params.Mix = s.Reverb.Mix
+    var at = 0usize
+    while at < left.len {
+        let n = studiofxdsp.StudioReverbBlock(
+            left[at..],
+            right[at..],
+            room_data[s.Buffer..s.BankEnd],
+            m.Bank[..t.BankSize],
+            m.Left[..t.GrainSize],
+            m.Right[..t.GrainSize],
+            hann[..],
+            &mut t.State,
+            &t.Params,
+        )
+        at += n
+        if n == 0 || (at < left.len && t.State.Sweep == 0) {
+            fx_fault = true
+            return
+        }
+        if t.State.Sweep != 0 {
+            sweep_room(t, room_data[s.Buffer..s.BankEnd], m)
+        }
+    }
+}

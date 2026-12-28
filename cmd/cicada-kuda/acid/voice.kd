@@ -181,6 +181,11 @@ func glide(seconds: f64) {
     v.ParamAlpha = ((1.0 - math.ExpF64(-1.0 / (seconds * v.Rate))) as f32) as f64
 }
 
+func SnapCutoff(hz: f32) {
+    patch.Cutoff = hz as f64
+    v.CutoffTarget = patch.Cutoff
+}
+
 func SetCutoff(hz: f32) {
     v.CutoffTarget = hz as f64
     glide(0.003)
