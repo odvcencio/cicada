@@ -1,6 +1,9 @@
 pkg drumtest
 
-import cicada.drums
+import (
+    cicada.drums
+    lib.math
+)
 
 // Isolate each default lane at velocity 100. Check frame 31 before the
 // track gain, then repeat with a boundary inside the first 128 frames.
@@ -275,10 +278,10 @@ func configured() -> i32 {
 }
 
 // Explicit default studio controls must render exactly like an omitted kit.
-// Any unsupported acoustic settings or duplicates must still fail.
+// Any invalid acoustic settings or duplicates must still fail.
 func legacy() -> i32 {
     var c: drums.Controls
-    if drums.SetControl(&mut c, "kit", "studio") || drums.SetControl(&mut c, "kit", "\"rock\"") {
+    if drums.SetControl(&mut c, "kit", "unknown") || drums.SetControl(&mut c, "kit", "\"rock!\"") {
         return 70
     }
     if drums.SetControl(&mut c, "kit", "\"leg\\x61cy!\"") || drums.SetControl(&mut c, "kit", "\"leg\\x6\"") {
@@ -287,7 +290,7 @@ func legacy() -> i32 {
     if !drums.SetControl(&mut c, "kit", "legacy") || drums.SetControl(&mut c, "kit", "legacy") {
         return 72
     }
-    if drums.SetControl(&mut c, "room", "34.99%") || drums.SetControl(&mut c, "punch", "0.45dB") {
+    if drums.SetControl(&mut c, "room", "100.01%") || drums.SetControl(&mut c, "punch", "0.45dB") {
         return 73
     }
     if !drums.SetControl(&mut c, "room", "35%") || drums.SetControl(&mut c, "room", "0.35") {
@@ -320,7 +323,187 @@ func legacy() -> i32 {
     return 0
 }
 
+// A single isolated impulse exercises the strike generator and the
+// room. Changing track must preserve the exact tail and noise history.
+func studio_kits() -> i32 {
+    let profiles: [9]str = ["studio", "vintage", "\"rock\"", "tight", "jazz", "trap", "club", "lofi", "cinematic"]
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    let rates: [3]u32 = [44100, 48000, 96000]
+    var l: [2304]f32
+    var r: [2304]f32
+    var x: [2304]f32
+    var y: [2304]f32
+    for k in 0..profiles.len {
+        var settings: drums.Controls
+        if !drums.SetControl(&mut settings, "kit", profiles[k]) || !drums.SetControl(&mut settings, "room", "34.99%") || !drums.SetControl(&mut settings, "tone", "0.46") || drums.SetControl(&mut settings, "kit", profiles[k]) {
+            return 81
+        }
+        for i in 0..notes.len {
+            let rate = rates[(k + i) % 3]
+            if !drums.ResetConfigured(rate, 2026, &settings) {
+                return 82
+            }
+            drums.Hit(notes[i], 0)
+            drums.Block(l[..17], r[..17])
+            for j in 0..17 {
+                if l[j] != 0.0 || r[j] != 0.0 {
+                    return 83
+                }
+            }
+            drums.Hit(notes[i], 97)
+            drums.Block(l[..37], r[..37])
+            drums.Save(1)
+            drums.Block(l[..], r[..])
+            if !drums.Reset(rate) {
+                return 84
+            }
+            drums.Load(1)
+            drums.Block(x[..19], y[..19])
+            drums.Block(x[19..], y[19..])
+            var audible = false
+            for j in 0..l.len {
+                if !math.IsFiniteF32(l[j]) || !math.IsFiniteF32(r[j]) || x[j] != l[j] || y[j] != r[j] {
+                    return 85
+                }
+                if k >= 5 && (math.abs(l[j] as f64) > 0.950001 || math.abs(r[j] as f64) > 0.950001) {
+                    return 86
+                }
+                if l[j] != 0.0 || r[j] != 0.0 {
+                    audible = true
+                }
+            }
+            if !audible {
+                return 87
+            }
+        }
+    }
+    return 0
+}
+
+// Compare to the scalar impulse hashes from kernel/voice/drum/studio_test.go.
+// Consecutive hits exercise velocity, accent, carry and hat choking. A
+// one-second tail checks the delay lines beyond several complete wraps.
+func sum_block(start: u64, count: usize) -> u64 {
+    var l: [1200]f32
+    var r: [1200]f32
+    var hash = start
+    var remaining = count
+    while remaining > 0 {
+        var n = remaining
+        if n > l.len {
+            n = l.len
+        }
+        drums.Block(l[..n], r[..n])
+        for i in 0..n {
+            hash = (hash ^ (math.f32_bits(l[i]) as u64)) * 1099511628211u64
+            hash = (hash ^ (math.f32_bits(r[i]) as u64)) * 1099511628211u64
+        }
+        remaining -= n
+    }
+    return hash
+}
+
+func drum_digest(rate: u32, settings: &drums.Controls, modern: bool) -> u64 {
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    if !drums.ResetConfigured(rate, 2026, settings) {
+        return 0
+    }
+    var hash = 14695981039346656037u64
+    for i in 0..notes.len {
+        var v = (70 + (i * 5) % 55) as u8
+        var next = 112u8
+        if modern {
+            v = (74 + (i * 7) % 52) as u8
+            next = 114
+        }
+        drums.HitAccent(notes[i], v, i % 4 == 0)
+        hash = sum_block(hash, 600)
+        drums.Hit(notes[i], next)
+        hash = sum_block(hash, 1200)
+    }
+    return sum_block(hash, rate as usize)
+}
+
+func studio_digests() -> i32 {
+    let expected: [30]u64 = [
+        0x4aa390fe584ffc47u64,
+        0x890cc41da6035826u64,
+        0x68c069bed63d64dbu64,
+        0x0fb2fc0c1141c852u64,
+        0x643bb2e0919d8755u64,
+        0xa3f038667b41a0c2u64,
+        0xe6b60c4d8dd89b2fu64,
+        0x108ed0334fb6c97fu64,
+        0x9aec062e4a119448u64,
+        0x5094b36fa8532c6cu64,
+        0x63f0b4bfa713ce7eu64,
+        0xe1e20bb109c676cfu64,
+        0x8f0f5cbf7225b60cu64,
+        0x69cf5837385f4735u64,
+        0x5c826ca99dd2066bu64,
+        0xbfcd32d52e655e31u64,
+        0x10f40f696471e9e1u64,
+        0xdf0092178bfc0c9eu64,
+        0xb4506bbb8c0b390au64,
+        0x3dc1781176128e8cu64,
+        0xf75ef025c8a4a98du64,
+        0xf009e7291999f8a2u64,
+        0x8f466bbbc36945c1u64,
+        0x8ff9e9d972cab607u64,
+        0x9db1377ea0fa8e38u64,
+        0x2a4cf8b377ada9e4u64,
+        0x061f396bfdff5ef8u64,
+        0x977a85682fe3ad27u64,
+        0xfe70147f114d29f7u64,
+        0x0272e8ef7b422289u64,
+    ]
+    let names: [10]str = [
+        "legacy",
+        "studio",
+        "vintage",
+        "rock",
+        "tight",
+        "jazz",
+        "trap",
+        "club",
+        "lofi",
+        "cinematic",
+    ]
+    let room: [6]str = ["0.62", "0.35", "0.45", "0.5", "0.25", "0.48"]
+    let punch: [6]str = ["0.71", "0.45", "0.55", "0.6", "0.5", "0.35"]
+    let width: [6]str = ["0.7", "0.7", "0.65", "0.8", "0.6", "0.75"]
+    let tight: [6]str = ["0.5", "0.5", "0.40", "0.35", "0.75", "0.42"]
+    let tone: [6]str = ["0.5", "0.5", "0.45", "0.6", "0.55", "0.52"]
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for k in 0..names.len {
+        var p: drums.Controls
+        if !drums.SetControl(&mut p, "kit", names[k]) {
+            return 88
+        }
+        if k < 6 {
+            if !drums.SetControl(&mut p, "room", room[k]) || !drums.SetControl(&mut p, "punch", punch[k]) || !drums.SetControl(&mut p, "width", width[k]) || !drums.SetControl(&mut p, "tightness", tight[k]) || !drums.SetControl(&mut p, "tone", tone[k]) {
+                return 89
+            }
+        }
+        for j in 0..3 {
+            let index = j * 10 + k
+            if drum_digest(rates[j], &p, k >= 6) != expected[index] {
+                return 90 + (index as i32)
+            }
+        }
+    }
+    return 0
+}
+
 func main() -> i32 {
+    let sample_check = studio_digests()
+    if sample_check != 0 {
+        return sample_check
+    }
+    let room = studio_kits()
+    if room != 0 {
+        return room
+    }
     let neutral = legacy()
     if neutral != 0 {
         return neutral

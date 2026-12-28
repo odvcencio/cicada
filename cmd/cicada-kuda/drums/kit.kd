@@ -50,6 +50,11 @@ func Bind(kit: &mut Kit, name: str, model: bool, target: str) -> bool {
         kit.Bindings[i] = Binding.{ Kind: 1, Profile: recipe }
         return true
     }
+    let role = battery_role(target)
+    if role < DRUM_COUNT {
+        kit.Bindings[i] = Binding.{ Kind: 5, Profile: role, Level: -6.0 }
+        return true
+    }
     let names: [17]str = [
         "kick",
         "snare",
@@ -200,7 +205,7 @@ func UseKit(kit: &Kit) -> bool {
 }
 
 func UseTrackKit(track: usize, kit: &Kit) -> bool {
-    if hz == 0.0 || track >= 16 {
+    if hz == 0.0 || track >= saved.len {
         return false
     }
     sampler.ResetKit(track)
@@ -208,8 +213,13 @@ func UseTrackKit(track: usize, kit: &Kit) -> bool {
     var bank: [11]Builtin
     for i in 0..lanes.len {
         let b = &kit.Bindings[i]
-        if b.Kind > 4 || (b.Kind == 1 && b.Profile >= bank.len) || (b.Kind == 2 && b.Profile >= 17) {
+        if b.Kind > 5 || (b.Kind == 1 && b.Profile >= bank.len) || (b.Kind == 2 && b.Profile >= 17) {
             return false
+        }
+        if b.Kind == 5 {
+            if acoustic.active || b.Profile >= DRUM_COUNT || !(b.Level >= -60.0 && b.Level <= 6.0 && b.Pan >= -1.0 && b.Pan <= 1.0) {
+                return false
+            }
         }
         if b.Kind == 4 {
             if !(b.Level >= -60.0 && b.Level <= 6.0 && b.Pan >= -1.0 && b.Pan <= 1.0) {
@@ -240,6 +250,19 @@ func UseTrackKit(track: usize, kit: &Kit) -> bool {
             lane.model.Binding = *b
             if b.Kind == 4 {
                 continue
+            }
+            if b.Kind == 5 {
+                if !line.Active {
+                    line.Active = true
+                    line.Frame = 0
+                    line.XL = 0.0
+                    line.XR = 0.0
+                    line.YL = 0.0
+                    line.YR = 0.0
+                    line.DC = math.ExpF64(-TURN * 20.0 / hz)
+                }
+                line.Drums[i] = Battery.{}
+                setup_drum(&mut line.Drums[i], b.Profile, hz, lane.current.Noise)
             }
             if b.Kind == 2 {
                 lane.model.Seed = lane.current.Noise

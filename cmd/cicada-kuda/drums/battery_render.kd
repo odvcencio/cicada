@@ -1,0 +1,209 @@
+pkg cicada.drums
+
+import (
+    lib.math
+    modeleddsp
+)
+
+// During a buzz, each rebound follows the membrane's current phase. Plate
+// modes drift and exchange energy. Ordinary strokes use BatteryBlock below.
+func ringing_modes(b: &mut Battery, pulse: f32) -> f32 {
+    let h = &b.Head
+    let p = &mut b.Bronze
+    let bronze = plate(b.Role)
+    if bronze {
+        for i in 0..3 {
+            rotate(&mut p.Phases[i])
+        }
+    }
+    var modal = 0.0
+    for i in 0..b.ModeCount {
+        let m = &mut b.Modes[i]
+        var d = ((m.Bend as f64) * (h.Tension as f64) + (h.Pitch as f64) * (m.Omega as f64)) as f32
+        if bronze {
+            var drift = 0.0046f32 * m.Omega * p.Phases[i % 3].Re
+            if i % 2 == 1 {
+                drift = -drift
+            }
+            d += drift
+        }
+        let bc = (1.0 - ((d * d) as f64) * 0.5) as f32
+        let c = m.Cos * bc - m.Sin * d
+        let s = m.Sin * bc + m.Cos * d
+        var re = c * m.Re - s * m.Im
+        let im = s * m.Re + c * m.Im
+        if p.Damping > 0 {
+            re *= 0.996f32
+        }
+        var er = pulse * m.Gain
+        var ei = er * m.Quad
+        if b.Roll.Dense && pulse != 0.0 {
+            let mag = (re as f64) * (re as f64) + (im as f64) * (im as f64)
+            if mag > 1.0e-8 {
+                let inv = 1.0 / math.PowF64(mag, 0.5)
+                let x = (re as f64) * inv
+                let y = (im as f64) * inv
+                let amount = (pulse as f64) * (m.Gain as f64)
+                er = (amount * (0.45 * x - 0.89 * y)) as f32
+                ei = (amount * (0.89 * x + 0.45 * y)) as f32
+            }
+        }
+        var rad = m.Radius
+        if b.Role == SNARE && i < 2 && b.Roll.Active {
+            if b.Frames >= ((0.020 * b.Rate) as usize) {
+                rad = b.Sustain[i]
+            } else if !b.Roll.Dense {
+                rad = ((rad as f64) * 0.9988) as f32
+            }
+        }
+        if p.Damping > 0 {
+            var band = 0usize
+            if i >= 6 {
+                band = 2
+            } else if i >= 2 {
+                band = 1
+            }
+            rad *= p.Noise[band].Brake
+        }
+        m.Re = math.FlushSubnormalF32(rad * re + er)
+        m.Im = math.FlushSubnormalF32(rad * im + ei)
+        modal += ((m.Weight * m.Re) as f64)
+    }
+    if bronze {
+        bend_plate(b)
+    }
+    return modal as f32
+}
+
+func ringing_sample(b: &mut Battery) -> f32 {
+    let h = &mut b.Head
+    let p = &mut b.Bronze
+    if b.Frames < 1073741824 {
+        b.Frames += 1
+    }
+    if p.Damping > 0 {
+        p.Damping -= 1
+        if p.Damping == 0 {
+            end_damping(b)
+        }
+    }
+    h.Tension = math.FlushSubnormalF32(h.Tension * h.Decay)
+    if b.Roll.Count > 0 {
+        advance_bounces(b)
+    }
+    var pulse: f32 = 0.0
+    if h.Position < h.Duration {
+        let u = (h.Position as f64) / (h.Duration as f64)
+        let env = ((1.0 - u) * (1.0 - u)) as f32
+        h.ContactSeed = advance32(h.ContactSeed)
+        pulse = ((h.Force as f64) * (env as f64) * (0.85 + 0.30 * (white32(h.ContactSeed) as f64))) as f32
+        h.Position += 1
+    }
+    let head = ringing_modes(b, pulse)
+    h.NoiseSeed = advance32(h.NoiseSeed)
+    let white = white32(h.NoiseSeed)
+    var out: f32 = 0.0
+    if plate(b.Role) {
+        out = ((head as f64) * (h.Level as f64) * 0.62) as f32
+        out = bronze_wash(b, out, white)
+        if p.Damping > 0 {
+            out = palm_noise(p, out, white)
+        }
+        let a = math.abs(out)
+        var alpha = p.Release
+        if a > p.Peak {
+            alpha = p.Attack
+        }
+        p.Peak = math.FlushSubnormalF32(smooth(p.Peak, a, alpha))
+    } else {
+        let delta = math.abs(head - h.PrevModal)
+        h.PrevModal = head
+        let target = math.max(0.0f32, math.min(0.95f32, (delta - h.Threshold) * 28.0f32))
+        var alpha = h.Release
+        if target > h.WireEnv {
+            alpha = h.Attack
+        }
+        h.WireEnv = math.FlushSubnormalF32(smooth(h.WireEnv, target, alpha))
+        h.WireLP = smooth(h.WireLP, white, h.WireLow)
+        h.WireLP2 = smooth(h.WireLP2, h.WireLP, h.WireLow)
+        h.WireHP = smooth(h.WireHP, h.WireLP2, h.WireHigh)
+        out = ((head as f64) * (h.Level as f64) * (h.HeadScale as f64)) as f32
+        out += (h.WireLP2 - h.WireHP) * h.WireEnv * h.Noise * 1.15f32 * h.WireScale
+        out += roll_noise(b)
+        if h.StickEnv != 0.0 {
+            h.StickLP = smooth(h.StickLP, white, h.StickLow)
+            h.StickHP = smooth(h.StickHP, h.StickLP, h.StickHigh)
+            out += (h.StickLP - h.StickHP) * h.StickEnv * h.StickGain * h.StickScale
+            h.StickEnv *= h.StickDecay
+            if h.StickEnv < 0.0001 {
+                h.StickEnv = 0.0
+            }
+        }
+    }
+    out = (0.58 * math.TanhF64((out as f64) * 1.50)) as f32
+    let y = (out - h.PrevX) + h.DC * h.PrevY
+    h.PrevX = out
+    h.PrevY = y
+    return math.FlushSubnormalF32(y)
+}
+
+// Split only at scheduled contacts. The snare returns to the shared kernel
+// once the roll and its residual wire envelope have finished.
+func battery_span(b: &mut Battery, frame: usize, dst: []mut f32) {
+    let q = &mut b.Strokes
+    var pos = 0usize
+    while pos < dst.len {
+        while q.Count > 0 && q.Pending[0].Frame <= frame + pos {
+            let hit = q.Pending[0]
+            q.Count -= 1
+            for i in 0..q.Count {
+                q.Pending[i] = q.Pending[i + 1]
+            }
+            excite_contact(b, &hit)
+        }
+        var end = dst.len
+        if q.Count > 0 && q.Pending[0].Frame < frame + end {
+            end = q.Pending[0].Frame - frame
+        }
+        if plate(b.Role) || b.Roll.Active || b.Roll.Env > 0.0 || b.Roll.Count > 0 || (b.Roll.Dense && b.Head.Position < b.Head.Duration) {
+            for i in pos..end {
+                dst[i] = ringing_sample(b)
+            }
+        } else {
+            modeleddsp.BatteryBlock(&mut b.Head, b.Modes[..b.ModeCount], dst[pos..end])
+            b.Frames += end - pos
+            if b.Frames > 1073741824 {
+                b.Frames = 1073741824
+            }
+        }
+        pos = end
+    }
+}
+
+// Only the marching lanes share this stereo high-pass stage. A sample
+// or an ordinary drum on another lane bypasses it.
+func mix_battery(l: []mut f64, r: []mut f64) {
+    var left: [128]f64
+    var right: [128]f64
+    var mono: [128]f32
+    var samples: [128]f64
+    for i in 0..lanes.len {
+        if lanes[i].model.Binding.Kind != 5 || lanes[i].disabled {
+            continue
+        }
+        battery_span(&mut line.Drums[i], line.Frame, mono[..l.len])
+        for j in 0..l.len {
+            samples[j] = mono[j] as f64
+        }
+        add(&mut lanes[i], left[..l.len], right[..r.len], samples[..l.len])
+    }
+    for i in 0..l.len {
+        line.YL = left[i] - line.XL + line.DC * line.YL
+        line.YR = right[i] - line.XR + line.DC * line.YR
+        line.XL = left[i]
+        line.XR = right[i]
+        l[i] += line.YL
+        r[i] += line.YR
+    }
+    line.Frame += l.len
+}

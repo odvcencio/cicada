@@ -40,6 +40,8 @@ struct Parameters {
 
 struct Controls {
     lanes: [11]Parameters,
+    studio: StudioParams,
+    studio_enabled: bool,
     studio_mask: u32,
 }
 
@@ -238,10 +240,9 @@ func kit_name(token: str, name: str) -> bool {
     return at == end
 }
 
-// project.CompileDrumStudio keeps the built-in lanes when all authored
-// studio controls equal DefaultStudioParams. Any change needs the acoustic
-// renderer, so reject it instead of silently producing the legacy sound.
-func legacy_control(settings: &mut Controls, field: str, token: str) -> bool {
+// An explicit neutral setting, including kit = legacy, selects the
+// original synthesizer. Any non-default setting enables the room mics.
+func studio_control(settings: &mut Controls, field: str, token: str) -> bool {
     let names: [6]str = ["room", "punch", "width", "tightness", "tone", "kit"]
     let defaults: [5]f64 = [0.35, 0.45, 0.7, 0.5, 0.5]
     var i = 0usize
@@ -255,9 +256,39 @@ func legacy_control(settings: &mut Controls, field: str, token: str) -> bool {
     if (settings.studio_mask & bit) != 0 {
         return false
     }
+    var p = settings.studio
+    if settings.studio_mask == 0 {
+        p = StudioParams.{
+            Room: defaults[0],
+            Punch: defaults[1],
+            Width: defaults[2],
+            Tightness: defaults[3],
+            Tone: defaults[4],
+        }
+    }
     if field == "kit" {
-        if !kit_name(token, "legacy") {
+        let kits: [10]str = [
+            "legacy",
+            "studio",
+            "vintage",
+            "rock",
+            "tight",
+            "jazz",
+            "trap",
+            "club",
+            "lofi",
+            "cinematic",
+        ]
+        var index = 0usize
+        while index < kits.len && !kit_name(token, kits[index]) {
+            index += 1
+        }
+        if index == kits.len {
             return false
+        }
+        p.Kit = index
+        if index != 0 {
+            settings.studio_enabled = true
         }
     } else {
         var n = token.len
@@ -267,10 +298,26 @@ func legacy_control(settings: &mut Controls, field: str, token: str) -> bool {
             shift = -2
         }
         let parsed = text.ParseF64Scaled(token.bytes()[..n], shift)
-        if !parsed.ok || parsed.val != defaults[i] {
+        if !parsed.ok || !(parsed.val >= 0.0 && parsed.val <= 1.0) {
             return false
         }
+        let v = parsed.val
+        if i == 0 {
+            p.Room = v
+        } else if i == 1 {
+            p.Punch = v
+        } else if i == 2 {
+            p.Width = v
+        } else if i == 3 {
+            p.Tightness = v
+        } else {
+            p.Tone = v
+        }
+        if parsed.val != defaults[i] {
+            settings.studio_enabled = true
+        }
     }
+    settings.studio = p
     settings.studio_mask = settings.studio_mask | bit
     return true
 }
@@ -296,13 +343,13 @@ func MixValue(field: str, token: str) -> LaneMix {
             }
         }
     }
-    return LaneMix.{ }
+    return LaneMix.{  }
 }
 
 // Reject unsupported, duplicate or malformed settings without changing the kit.
 func SetControl(settings: &mut Controls, field: str, token: str) -> bool {
     if field.len < 4 || field[2] != 95 {
-        return legacy_control(settings, field, token)
+        return studio_control(settings, field, token)
     }
     let names: [11]str = ["bd", "sd", "ch", "oh", "cp", "rs", "lt", "mt", "ht", "cb", "cy"]
     let fields: [13]str = [

@@ -1,0 +1,296 @@
+pkg cicada.drums
+
+import lib.math
+
+func dynamic_stick(b: &mut Battery) {
+    let h = &mut b.Head
+    h.StickDecay = b.StickBase
+    if b.Role == SNARE {
+        let f = math.ClampF64(h.Force as f64, 0.0, 1.25)
+        h.StickGain = (0.82 * (0.86 + 0.28 * f * f)) as f32
+        if b.Roll.Active {
+            h.StickGain = 0.48
+            h.StickDecay = b.StickRoll
+        }
+    }
+    if kettledrum(b.Role) {
+        h.StickGain = (0.7 + 0.55 * (h.Force as f64)) as f32
+    }
+}
+
+func colour(b: &mut Battery, hash: u64, f: f64, right: bool, rapid: bool) {
+    let h = &mut b.Head
+    let roll = b.Roll.Active
+    let x = centered(hash ^ 0xa0e57a11u64)
+    let y = centered(hash ^ 0xb12e57a22u64)
+    let z = centered(hash ^ 0xc53a57a33u64)
+    let decay = draw64(hash ^ 0xd64b57a44u64)
+    var head = 1.0 + x * 0.18
+    var wire = 1.0 + y * 0.22
+    var stick = 1.0 + z * 0.32
+    var tau = 0.025 + decay * 0.023
+    if rapid || (roll && b.Role == SNARE) {
+        head = 1.0 + x * 0.04
+        wire = 1.0 + y * 0.04
+        stick = 1.0 + z * 0.10
+    } else if !plate(b.Role) {
+        if right {
+            head *= 0.95
+            wire *= 1.07
+            stick *= 1.12
+            tau = 0.024 + decay * 0.012
+        } else {
+            head *= 1.03
+            wire *= 0.95
+            stick *= 0.92
+            tau = 0.034 + decay * 0.018
+        }
+    }
+    if b.Role == SNARE && !roll {
+        head *= 0.98 + 0.04 * f * f
+        wire *= ((0.90 + 0.20 * f * f) as f32) as f64
+        stick *= 0.86 + 0.32 * f * f
+    }
+    if b.Role == CONCERT_SNARE {
+        tau = 0.055 + decay * 0.027
+    } else if snare_wires(b.Role) {
+        tau = 0.032 + decay * 0.016
+        if roll {
+            tau = 0.088 + decay * 0.040
+        }
+    }
+    h.HeadScale = head as f32
+    h.WireScale = wire as f32
+    h.StickScale = stick as f32
+    h.Release = settle(tau, b.Rate)
+}
+
+func moving_head(b: &mut Battery, f: f64) {
+    var energy = 0.0
+    for i in 0..4 {
+        let m = &mut b.Modes[i]
+        let x = m.Re as f64
+        let y = m.Im as f64
+        energy += x * x + y * y
+        var brake: f32 = 0.25
+        if i >= 2 {
+            brake = 0.34
+        }
+        m.Re *= brake
+        m.Im *= brake
+    }
+    let moving = math.min(1.0, math.PowF64(energy, 0.5) * 0.60)
+    b.Head.StickEnv = (f * f * (0.45 + 1.35 * f) * (1.0 + 0.30 * moving)) as f32
+    b.Head.StickLow = cutoff(900.0 + 2100.0 * f * f, b.Rate)
+}
+
+func contact_stick(b: &mut Battery, hash: u64, f: f64, right: bool, rapid: bool, impulse: f32, bias: f32) {
+    if kettledrum(b.Role) {
+        moving_head(b, f)
+        return
+    }
+    let h = &mut b.Head
+    let drift = centered(hash ^ 0x7374726bu64)
+    if b.Roll.Active {
+        h.Pitch = (drift * 0.014) as f32
+    } else {
+        h.Pitch = (drift * 0.024) as f32
+        if right {
+            h.Pitch += 0.018f32
+        } else {
+            h.Pitch -= 0.018f32
+        }
+    }
+    h.StickEnv = (f * 0.28) as f32
+    if right {
+        h.StickEnv = (f * (0.28 + 0.14)) as f32
+    }
+    if rapid {
+        h.StickEnv = (f * 0.22) as f32
+    }
+    if b.Role == RIM {
+        h.StickEnv *= 3.0f32
+    }
+    if b.Role == STICK_CLICK {
+        h.StickEnv *= 2.35f32
+    }
+    if bass_head(b.Role) {
+        h.StickEnv *= 5.4f32
+        h.Pitch *= 0.30f32
+    }
+    if quad(b.Role) {
+        h.StickEnv *= 3.85f32
+        h.Pitch *= 0.55f32
+    }
+    if b.Role == SNARE && !b.Roll.Active {
+        var scale: f32 = 0.93
+        if right {
+            scale = 1.07
+        }
+        h.StickEnv *= 1.38f32 * scale
+    }
+    if b.Role == SNARE && b.Roll.Active && !b.Roll.Dense {
+        h.StickEnv = math.max(h.StickEnv, 0.22f32 * impulse * bias)
+    }
+}
+
+func excite_modes_contact(b: &mut Battery, c: &Contact, hash: u64, rapid: bool) {
+    let base = (b.Head.Force as f64) * (b.Limiter as f64) * (2.60 / (b.Head.Duration as f64))
+    let roll = b.Roll.Active
+    var depth = 0.18
+    if roll && (b.Roll.Run >= 2 || b.Role == SNARE) {
+        depth = 0.0
+    } else if rapid {
+        depth = 0.015
+    }
+    var h = hash
+    for i in 0..b.ModeCount {
+        let m = &mut b.Modes[i]
+        h = mix64(h + GOLDEN_STEP)
+        var gain = 0.45 + 1.05 * unit64(h)
+        if roll {
+            gain = 0.64 + 0.22 * unit64(h)
+            if i <= 1 {
+                gain = 0.40 + 0.05 * unit64(h)
+            }
+        }
+        if (c.Hand == 1) == (i % 2 == 0) {
+            gain *= 1.0 + depth
+        } else {
+            gain *= 1.0 - depth
+        }
+        if !plate(b.Role) && !rapid {
+            if c.Hand == 1 {
+                if i >= 4 {
+                    gain *= 1.12
+                }
+                if i == 0 {
+                    gain *= 0.92
+                }
+            } else if i >= 1 && i <= 3 {
+                gain *= 1.08
+            }
+        }
+        gain *= 0.9 + 0.05 * (((i + (c.Take as usize)) % 4) as f64)
+        if c.Zone == 0 {
+            if i == 0 {
+                gain *= 1.3
+            }
+            if i >= 6 {
+                gain *= 0.7
+                gain *= 0.85
+            }
+        } else {
+            if quad(b.Role) {
+                if i == 0 {
+                    gain *= 0.80
+                }
+                if i >= 3 && i <= 6 {
+                    gain *= 1.25
+                }
+            }
+            if i >= 3 && i <= 7 {
+                gain *= 1.25
+                gain *= 1.15
+            }
+        }
+        m.Quad = (-0.35 + 0.70 * draw64(h ^ 0x7132u64)) as f32
+        if bass_head(b.Role) || quad(b.Role) {
+            gain = 0.62 * gain + 0.38
+            if i >= 3 {
+                m.Quad *= 2.25f32
+            }
+        }
+        if m.Weight == 0.0 {
+            gain = 0.0
+        }
+        m.Gain = (gain * base) as f32
+    }
+}
+
+func excite_contact(b: &mut Battery, c: &Contact) {
+    let f = c.Force as f64
+    let p = c.Pressure as f64
+    let impulse = (f * (0.75 + 0.45 * p)) as f32
+    let quick = b.Frames > 0 && b.Frames < ((0.065 * b.Rate) as usize)
+    let pressed = p >= 0.72 && snare_wires(b.Role)
+    let rapid = quick && pressed
+    let was = b.Roll.Active || b.Roll.Env > 0.05
+    let previous = b.Roll.LastHand
+    b.Roll.Active = pressed
+    b.Roll.Dense = rapid && b.Frames < ((0.026 * b.Rate) as usize)
+    var bias: f32 = 1.0
+    if pressed {
+        bias = press_head(b, c)
+    } else {
+        b.Roll.Count = 0
+        b.Roll.Tilt = 0.0
+    }
+    let h = &mut b.Head
+    var k = 0.55
+    if quick || pressed {
+        k = 0.14
+    }
+    if quad(b.Role) {
+        k = 0.24
+    }
+    h.Tension = math.min(1.0f32, ((h.Tension as f64) + ((impulse * impulse) as f64) * k) as f32)
+    if quad(b.Role) {
+        h.Tension = math.min(0.44f32, h.Tension)
+    }
+    var energy = 0.0
+    for i in 0..b.ModeCount {
+        let m = &b.Modes[i]
+        energy += (m.Re * m.Re) as f64
+        energy += (m.Im * m.Im) as f64
+    }
+    var strength = 0.12
+    var minimum = 0.50
+    if pressed {
+        strength = 0.20
+        minimum = 0.68
+    }
+    b.Limiter = math.max(minimum, 1.0 / math.PowF64(1.0 + strength * energy, 0.5)) as f32
+    var zone_ms = 1.1
+    if c.Zone == 1 {
+        zone_ms = 0.85
+    }
+    let duration = math.ClampF64(zone_ms * (1.15 - 0.5 * f), 0.3, 1.5)
+    h.Duration = milliseconds(math.ClampF64(duration * b.ContactMS, 0.3, 1.5), b.Rate) as u32
+    h.Position = 0
+    h.Force = impulse
+    if b.Role == SNARE && !pressed {
+        h.Force = ((impulse as f64) * (0.96 + 0.08 * f * f)) as f32
+    }
+    if rapid {
+        h.Force = ((impulse as f64) * 0.82) as f32
+    }
+    let id = c.Id ^ b.Seed
+    h.ContactSeed = seed32(id ^ ((c.Hand + 1) << 40) ^ ((c.Take + 1) << 16) ^ ((c.Zone + 1) << 8))
+    let hash = mix64(id ^ ((c.Hand + 1) << 56) ^ (c.Take << 20) ^ (c.Zone << 8))
+    if pressed {
+        press_target(b, c, hash, bias, impulse)
+    }
+    colour(b, hash, f, c.Hand == 1, rapid)
+    if plate(b.Role) {
+        bronze_strike(&mut b.Bronze, hash, impulse)
+    } else {
+        contact_stick(b, hash, f, c.Hand == 1, rapid, impulse, bias)
+    }
+    excite_modes_contact(b, c, hash, rapid)
+    if b.Role == SNARE && !pressed {
+        let dry = (0.50 + 0.50 * f * f) as f32
+        b.Modes[0].Gain *= dry
+        b.Modes[1].Gain *= dry
+        if was && b.Frames < ((0.150 * b.Rate) as usize) {
+            h.Force *= 0.85f32
+            b.Modes[0].Gain *= 0.58f32
+            b.Modes[1].Gain *= 0.58f32
+        }
+    }
+    if pressed {
+        rebound_plan(b, c, impulse, previous)
+    }
+    dynamic_stick(b)
+    b.Frames = 0
+}

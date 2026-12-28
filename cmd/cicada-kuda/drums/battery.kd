@@ -1,0 +1,666 @@
+// A marching line shares a frame clock and a DC blocker. Each drum keeps
+// its resonances, contacts and alternating stick position between strikes.
+pkg cicada.drums
+
+import (
+    lib.math
+    modeleddsp
+)
+
+const SNARE: usize = 0
+
+const GRACE: usize = 1
+
+const RIM: usize = 2
+
+const STICK_CLICK: usize = 3
+
+const CRASH: usize = 13
+
+const CHOKE: usize = 14
+
+const CONCERT_SNARE: usize = 15
+
+const ORCH_CRASH: usize = 20
+
+const DRUM_COUNT: usize = 21
+
+const TURN: f64 = 6.283185307179586
+
+func battery_role(name: str) -> usize {
+    if name == "timpani_low" {
+        return 16
+    }
+    if name == "timpani_mid" {
+        return 17
+    }
+    if name == "timpani_high" {
+        return 18
+    }
+    if name == "gran_cassa" {
+        return 19
+    }
+    let roles: [21]str = [
+        "marching_snare",
+        "marching_grace",
+        "marching_rim",
+        "marching_click",
+        "marching_quad1",
+        "marching_quad2",
+        "marching_quad3",
+        "marching_quad4",
+        "marching_bass1",
+        "marching_bass2",
+        "marching_bass3",
+        "marching_bass4",
+        "marching_bass5",
+        "marching_crash",
+        "marching_choke",
+        "concert_snare",
+        "timpani1",
+        "timpani2",
+        "timpani3",
+        "concert_bass",
+        "orch_crash",
+    ]
+    for i in 0..roles.len {
+        if name == roles[i] {
+            return i
+        }
+    }
+    return DRUM_COUNT
+}
+
+func plate(role: usize) -> bool {
+    return role == CRASH || role == CHOKE || role == ORCH_CRASH
+}
+
+func quad(role: usize) -> bool {
+    return role >= 4 && role <= 7
+}
+
+func bass_head(role: usize) -> bool {
+    return role >= 8 && role <= 12
+}
+
+func kettledrum(role: usize) -> bool {
+    return role >= 16 && role <= 18
+}
+
+func snare_wires(role: usize) -> bool {
+    return role == SNARE || role == GRACE || role == CONCERT_SNARE
+}
+
+struct Battery {
+    Seed: u64,
+    Role: usize,
+    ModeCount: usize,
+    Rate: f64,
+    ContactMS: f64,
+    Frames: usize,
+    Strokes: StrokeQueue,
+    Roll: Roll,
+    Bronze: Bronze,
+    Head: modeleddsp.Battery,
+    Modes: [16]modeleddsp.BatteryMode,
+    Sustain: [2]f32,
+    StickBase: f32,
+    StickRoll: f32,
+    Limiter: f32,
+}
+
+struct Line {
+    Drums: [11]Battery,
+    Frame: usize,
+    DC: f64,
+    XL: f64,
+    XR: f64,
+    YL: f64,
+    YR: f64,
+    Active: bool,
+}
+
+var line: Line
+
+func mix64(input: u64) -> u64 {
+    var x = input
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebu64
+    return x ^ (x >> 31)
+}
+
+func unit64(h: u64) -> f64 {
+    return ((h >> 11) as f64) / 9007199254740992.0
+}
+
+func draw64(h: u64) -> f64 {
+    return unit64(mix64(h))
+}
+
+func centered(h: u64) -> f64 {
+    return 2.0 * draw64(h) - 1.0
+}
+
+func seed32(h: u64) -> u32 {
+    let x = mix64(h) as u32
+    if x == 0 {
+        return 0x9e3779b9
+    }
+    return x
+}
+
+func advance32(input: u32) -> u32 {
+    var x = input
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func white32(x: u32) -> f32 {
+    return (((x as i32) as f64) / 2147483648.0) as f32
+}
+
+func cutoff(hz_in: f64, rate: f64) -> f32 {
+    return (1.0 - math.ExpF64(-TURN * hz_in / rate)) as f32
+}
+
+func settle(seconds: f64, rate: f64) -> f32 {
+    return (1.0 - math.ExpF64(-1.0 / (seconds * rate))) as f32
+}
+
+func fall(seconds: f64, rate: f64) -> f32 {
+    return math.ExpF64(-1.0 / (seconds * rate)) as f32
+}
+
+func radius(seconds: f64, rate: f64) -> f32 {
+    return math.ExpF64(-6.907755278982137 / (seconds * rate)) as f32
+}
+
+func smooth(y: f32, x: f32, alpha: f32) -> f32 {
+    return y + (((alpha as f64) * ((x as f64) - (y as f64))) as f32)
+}
+
+// Frequency and cutoff values are in hertz. Duration is T60 in
+// seconds, tension and contact are in milliseconds.
+struct HeadParams {
+    Frequency: f64,
+    Duration: f64,
+    Level: f64,
+    Noise: f64,
+    Tension: f64,
+    Contact: f64,
+    Threshold: f64,
+    WireHP: f64,
+    WireLP: f64,
+    StickHP: f64,
+    StickLP: f64,
+}
+
+func head_params(
+    frequency: f64,
+    duration: f64,
+    level: f64,
+    noise: f64,
+    tension: f64,
+    contact: f64,
+    threshold: f64,
+    wirehp: f64,
+    wirelp: f64,
+    stickhp: f64,
+    sticklp: f64,
+) -> HeadParams {
+    return HeadParams.{
+        Frequency: frequency,
+        Duration: duration,
+        Level: level,
+        Noise: noise,
+        Tension: tension,
+        Contact: contact,
+        Threshold: threshold,
+        WireHP: wirehp,
+        WireLP: wirelp,
+        StickHP: stickhp,
+        StickLP: sticklp,
+    }
+}
+
+func calibration(role: usize) -> HeadParams {
+    if role == 1 {
+        return head_params(300.0, 0.18, 0.8, 0.4, 22.0, 0.8, 0.012, 1800.0, 5200.0, 2200.0, 7500.0)
+    }
+    if role == 2 {
+        return head_params(318.0, 0.185, 1.0, 0.66, 25.0, 0.36, 0.0018, 1500.0, 6800.0, 2200.0, 7500.0)
+    }
+    if role == 3 {
+        return head_params(1320.0, 0.038, 1.68, 0.08, 16.0, 0.38, 0.02, 1600.0, 5400.0, 1800.0, 6200.0)
+    }
+    if role == 4 {
+        return head_params(196.0, 0.22, 1.05, 0.025, 15.0, 0.72, 0.035, 1200.0, 3800.0, 1200.0, 4600.0)
+    }
+    if role == 5 {
+        return head_params(247.0, 0.212, 1.05, 0.025, 14.0, 0.72, 0.035, 1200.0, 3800.0, 1200.0, 4600.0)
+    }
+    if role == 6 {
+        return head_params(294.0, 0.202, 1.05, 0.025, 13.0, 0.72, 0.035, 1200.0, 3800.0, 1200.0, 4600.0)
+    }
+    if role == 7 {
+        return head_params(349.0, 0.192, 1.05, 0.025, 12.0, 0.72, 0.035, 1200.0, 3800.0, 1200.0, 4600.0)
+    }
+    if role == 8 {
+        return head_params(50.0, 0.46, 1.0, 0.1, 40.0, 1.6, 0.02, 600.0, 2600.0, 600.0, 3100.0)
+    }
+    if role == 9 {
+        return head_params(65.0, 0.44, 1.0, 0.1, 40.0, 1.5, 0.02, 600.0, 2600.0, 600.0, 3100.0)
+    }
+    if role == 10 {
+        return head_params(82.0, 0.42, 1.0, 0.1, 40.0, 1.4, 0.02, 600.0, 2600.0, 600.0, 3100.0)
+    }
+    if role == 11 {
+        return head_params(103.0, 0.4, 1.0, 0.1, 38.0, 1.3, 0.02, 600.0, 2600.0, 600.0, 3100.0)
+    }
+    if role == 12 {
+        return head_params(130.0, 0.38, 1.0, 0.1, 38.0, 1.3, 0.02, 600.0, 2600.0, 600.0, 3100.0)
+    }
+    if role == 13 {
+        return head_params(780.0, 2.8, 0.8, 0.58, 45.0, 0.38, 0.01, 2000.0, 4800.0, 2200.0, 7500.0)
+    }
+    if role == 14 {
+        return head_params(780.0, 2.2, 0.8, 0.58, 45.0, 0.38, 0.01, 2000.0, 4800.0, 2200.0, 7500.0)
+    }
+    if role == 15 {
+        return head_params(195.0, 0.42, 1.0, 0.62, 25.0, 1.0, 0.0013, 1600.0, 8200.0, 2200.0, 7500.0)
+    }
+    if role == 16 {
+        return head_params(87.3, 1.45, 1.65, 0.0, 40.0, 1.65, 0.02, 600.0, 2600.0, 2200.0, 7500.0)
+    }
+    if role == 17 {
+        return head_params(116.5, 1.3, 1.65, 0.0, 40.0, 1.65, 0.02, 600.0, 2600.0, 2200.0, 7500.0)
+    }
+    if role == 18 {
+        return head_params(174.6, 1.12, 1.65, 0.0, 40.0, 1.65, 0.02, 600.0, 2600.0, 2200.0, 7500.0)
+    }
+    if role == 19 {
+        return head_params(42.0, 1.12, 1.0, 0.05, 40.0, 1.6, 0.02, 600.0, 2600.0, 2200.0, 7500.0)
+    }
+    if role == 20 {
+        return head_params(640.0, 3.4, 0.8, 0.64, 45.0, 0.42, 0.01, 2000.0, 4800.0, 2200.0, 7500.0)
+    }
+    return head_params(318.0, 0.165, 1.0, 0.58, 25.0, 1.0, 0.0012, 1500.0, 9500.0, 2600.0, 9800.0)
+}
+
+struct HeadModes {
+    Ratios: [16]f64,
+    Weights: [16]f64,
+}
+
+func head_modes(role: usize) -> HeadModes {
+    if plate(role) {
+        return HeadModes.{
+            Ratios: [
+                1.0,
+                1.008,
+                1.405,
+                1.417,
+                1.955,
+                1.970,
+                2.750,
+                2.772,
+                3.710,
+                3.742,
+                5.920,
+                5.968,
+                4.58,
+                6.94,
+                8.62,
+                10.68,
+            ],
+            Weights: [
+                0.22,
+                0.20,
+                0.34,
+                0.31,
+                0.38,
+                0.35,
+                0.54,
+                0.50,
+                0.50,
+                0.47,
+                0.56,
+                0.52,
+                0.60,
+                0.62,
+                0.58,
+                0.56,
+            ],
+        }
+    }
+    if role == RIM || role == STICK_CLICK {
+        return HeadModes.{
+            Ratios: [
+                1.0,
+                1.593,
+                2.136,
+                2.296,
+                2.653,
+                3.52,
+                5.18,
+                6.84,
+                8.95,
+                11.4,
+                14.2,
+                17.6,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            Weights: [
+                0.34,
+                0.26,
+                0.20,
+                0.16,
+                0.14,
+                0.22,
+                0.20,
+                0.18,
+                0.15,
+                0.12,
+                0.09,
+                0.07,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        }
+    }
+    if kettledrum(role) {
+        return HeadModes.{
+            Ratios: [1.0, 1.50, 1.98, 2.44, 2.91, 3.39, 3.88, 4.38, 4.90, 5.42, 6.0, 6.6, 0.0, 0.0, 0.0, 0.0],
+            Weights: [
+                0.36,
+                0.30,
+                0.16,
+                0.12,
+                0.09,
+                0.07,
+                0.05,
+                0.04,
+                0.03,
+                0.025,
+                0.02,
+                0.015,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        }
+    }
+    if bass_head(role) {
+        return HeadModes.{
+            Ratios: [
+                1.0,
+                1.116,
+                1.58,
+                2.132,
+                2.32,
+                2.66,
+                3.07,
+                3.63,
+                4.72,
+                6.58,
+                8.62,
+                10.8,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            Weights: [
+                0.685,
+                0.252,
+                0.375,
+                0.28,
+                0.25,
+                0.26,
+                0.20,
+                0.194,
+                0.17,
+                0.127,
+                0.116,
+                0.106,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        }
+    }
+    if quad(role) {
+        return HeadModes.{
+            Ratios: [
+                1.0,
+                1.593,
+                2.136,
+                2.296,
+                2.655,
+                2.93,
+                3.65,
+                4.057,
+                5.14,
+                6.21,
+                8.07,
+                9.85,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            Weights: [
+                0.58,
+                0.39,
+                0.47,
+                0.36,
+                0.32,
+                0.34,
+                0.315,
+                0.29,
+                0.224,
+                0.206,
+                0.188,
+                0.17,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        }
+    }
+    return HeadModes.{
+        Ratios: [
+            1.0,
+            1.5933,
+            2.1355,
+            2.2954,
+            2.6531,
+            2.9173,
+            3.155,
+            3.598,
+            3.652,
+            4.059,
+            5.2,
+            7.8,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+        Weights: [
+            1.0,
+            0.58,
+            0.38,
+            0.25,
+            0.17,
+            0.14,
+            0.11,
+            0.085,
+            0.07,
+            0.055,
+            0.05,
+            0.04,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ],
+    }
+}
+
+func setup_modes(b: &mut Battery, frequency: f64, t60: f64) {
+    let role = b.Role
+    let data = head_modes(role)
+    if plate(role) {
+        b.ModeCount = 16
+    } else {
+        b.ModeCount = 12
+    }
+    let life: [16]f64 = [
+        0.48,
+        0.48,
+        0.96,
+        0.90,
+        0.94,
+        0.89,
+        1.04,
+        0.98,
+        1.04,
+        0.98,
+        1.18,
+        1.12,
+        1.24,
+        1.24,
+        1.22,
+        1.20,
+    ]
+    for i in 0..b.ModeCount {
+        let m = &mut b.Modes[i]
+        let f = frequency * data.Ratios[i]
+        if f >= 0.45 * b.Rate {
+            m.Radius = radius(0.01, b.Rate)
+            continue
+        }
+        let angle = TURN * f / b.Rate
+        m.Cos = math.CosRadiansF64(angle) as f32
+        m.Sin = math.SinRadiansF64(angle) as f32
+        m.Omega = angle as f32
+        var weight = data.Weights[i]
+        if kettledrum(role) {
+            if i == 0 {
+                weight *= 1.75
+            }
+            if i == 1 {
+                weight *= 1.55
+            }
+            if i >= 4 {
+                weight *= 0.62
+            }
+        }
+        if role == SNARE {
+            if i == 0 {
+                weight *= 0.50
+            }
+            if i == 1 {
+                weight *= 0.60
+            }
+            if i >= 3 && i <= 6 {
+                weight *= 1.25
+            }
+        }
+        m.Weight = weight as f32
+        let k = i as f64
+        var time = t60 / (1.0 + 0.18 * k)
+        m.Bend = (0.012 + 0.002 * k) as f32
+        if plate(role) {
+            m.Bend = 0.0
+            time = life[i] * t60
+        } else if kettledrum(role) {
+            m.Bend = 0.008
+            if i == 1 {
+                time = 0.92 * t60
+            }
+        } else if role == RIM && i >= 5 {
+            time = 0.90 * t60
+        } else if role == SNARE && i == 0 {
+            time = 0.34 * t60
+        } else if role == SNARE && i == 1 {
+            time = 0.42 * t60
+        } else if bass_head(role) {
+            m.Bend = ((0.185 - 0.008 * k) * (m.Omega as f64)) as f32
+            time = t60 / (1.0 + 0.146 * k)
+        } else if quad(role) {
+            m.Bend = ((0.18 + 0.015 * k) * (m.Omega as f64)) as f32
+            time = t60 / (1.0 + 0.11 * k)
+        }
+        m.Radius = radius(time, b.Rate)
+    }
+}
+
+func setup_drum(b: &mut Battery, role: usize, rate: f64, seed: u32) {
+    b.Seed = seed as u64
+    b.Role = role
+    b.Rate = rate
+    let cfg = calibration(role)
+    b.ContactMS = cfg.Contact
+    let h = &mut b.Head
+    h.Flush = true
+    h.NoiseSeed = seed32(b.Seed ^ 0x62617474u64)
+    h.Decay = fall(cfg.Tension / 1000.0, rate)
+    h.DC = math.ExpF64(-TURN * 20.0 / rate) as f32
+    h.Level = cfg.Level as f32
+    h.Noise = cfg.Noise as f32
+    h.Threshold = cfg.Threshold as f32
+    h.WireLow = cutoff(cfg.WireLP, rate)
+    h.WireHigh = cutoff(cfg.WireHP, rate)
+    h.Attack = settle(0.0012, rate)
+    h.Release = settle(0.035, rate)
+    h.StickLow = cutoff(cfg.StickLP, rate)
+    h.StickHigh = cutoff(cfg.StickHP, rate)
+    h.StickDecay = fall(0.0025, rate)
+    h.StickGain = 0.48
+    if h.Noise <= 0.05 {
+        h.StickGain = 0.34
+    }
+    if role == SNARE {
+        h.StickDecay = fall(0.002, rate)
+    }
+    if bass_head(role) {
+        h.StickDecay = fall(0.013, rate)
+    }
+    if quad(role) {
+        h.StickDecay = fall(0.009, rate)
+        h.StickGain = 0.74
+    }
+    if kettledrum(role) {
+        h.StickDecay = fall(0.0105, rate)
+        h.StickLow = cutoff(2150.0, rate)
+        h.StickHigh = cutoff(820.0, rate)
+    }
+    b.StickBase = h.StickDecay
+    b.StickRoll = fall(0.0025, rate)
+    h.WireScale = 1.0
+    h.HeadScale = 1.0
+    h.StickScale = 1.0
+    setup_modes(b, cfg.Frequency, cfg.Duration)
+    if role == SNARE {
+        for i in 0..2 {
+            b.Sustain[i] = math.PowF64(b.Modes[i].Radius as f64, 0.32) as f32
+        }
+    }
+    if plate(role) {
+        setup_bronze(&mut b.Bronze, rate, cfg.Duration)
+    }
+    if snare_wires(role) {
+        setup_roll(&mut b.Roll, rate, b.Seed)
+    }
+}

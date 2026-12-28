@@ -1,0 +1,242 @@
+pkg cicada.drums
+
+func kit_profile(kind: usize) -> KitProfile {
+    if kind == KitVintage {
+        return KitProfile.{
+            kickHz: 50,
+            kickDecay: 0.25,
+            kickClick: 0.42,
+            snareHz: 172,
+            snareDecay: 0.085,
+            snareWire: 0.56,
+            snareRing: 0.12,
+            hatBright: 0.78,
+            hatDecay: 1.05,
+            tomScale: 0.94,
+            tomDecay: 0.85,
+            rideBright: 0.82,
+            crashDecay: 1.45,
+            roomSec: 0.48,
+            roomDampHz: 8500,
+            roomMixBase: 0.42,
+            outTrim: 1.08,
+        }
+    }
+    if kind == KitRock {
+        return KitProfile.{
+            kickHz: 55,
+            kickDecay: 0.25,
+            kickClick: 0.82,
+            snareHz: 188,
+            snareDecay: 0.13,
+            snareWire: 0.82,
+            snareRing: 0.36,
+            hatBright: 1.12,
+            hatDecay: 1.15,
+            tomScale: 1.0,
+            tomDecay: 1.18,
+            rideBright: 1.08,
+            crashDecay: 2.15,
+            roomSec: 1.15,
+            roomDampHz: 13000,
+            roomMixBase: 0.64,
+            outTrim: 1.00,
+        }
+    }
+    if kind == KitTight {
+        return KitProfile.{
+            kickHz: 50,
+            kickDecay: 0.16,
+            kickClick: 0.72,
+            snareHz: 208,
+            snareDecay: 0.072,
+            snareWire: 0.68,
+            snareRing: 0.14,
+            hatBright: 1.06,
+            hatDecay: 0.68,
+            tomScale: 1.06,
+            tomDecay: 0.68,
+            rideBright: 0.96,
+            crashDecay: 1.15,
+            roomSec: 0.38,
+            roomDampHz: 9500,
+            roomMixBase: 0.34,
+            outTrim: 1.08,
+        }
+    }
+    if kind == KitJazz {
+        return KitProfile.{
+            kickHz: 62,
+            kickDecay: 0.26,
+            kickClick: 0.46,
+            snareHz: 198,
+            snareDecay: 0.115,
+            snareWire: 0.78,
+            snareRing: 0.30,
+            hatBright: 0.96,
+            hatDecay: 1.12,
+            tomScale: 1.12,
+            tomDecay: 1.12,
+            rideBright: 1.22,
+            crashDecay: 1.85,
+            roomSec: 0.88,
+            roomDampHz: 11000,
+            roomMixBase: 0.56,
+            outTrim: 1.06,
+        }
+    }
+    if kind == KitTrap {
+        return KitProfile.{
+            kickHz: 55,
+            kickDecay: 0.68,
+            kickClick: 0.42,
+            snareHz: 215,
+            snareDecay: 0.068,
+            snareWire: 0.92,
+            snareRing: 0.10,
+            hatBright: 1.14,
+            hatDecay: 0.58,
+            tomScale: 0.90,
+            tomDecay: 0.72,
+            rideBright: 1.05,
+            crashDecay: 1.25,
+            roomSec: 0.28,
+            roomDampHz: 9200,
+            roomMixBase: 0.24,
+            outTrim: 1.04,
+        }
+    }
+    if kind == KitClub {
+        return KitProfile.{
+            kickHz: 55,
+            kickDecay: 0.21,
+            kickClick: 0.92,
+            snareHz: 185,
+            snareDecay: 0.082,
+            snareWire: 0.95,
+            snareRing: 0.14,
+            hatBright: 1.20,
+            hatDecay: 0.92,
+            tomScale: 1.04,
+            tomDecay: 0.85,
+            rideBright: 1.24,
+            crashDecay: 1.55,
+            roomSec: 0.44,
+            roomDampHz: 12500,
+            roomMixBase: 0.30,
+            outTrim: 1.04,
+        }
+    }
+    if kind == KitLoFi {
+        return KitProfile.{
+            kickHz: 55,
+            kickDecay: 0.24,
+            kickClick: 0.34,
+            snareHz: 168,
+            snareDecay: 0.072,
+            snareWire: 0.54,
+            snareRing: 0.08,
+            hatBright: 0.66,
+            hatDecay: 0.85,
+            tomScale: 0.92,
+            tomDecay: 0.72,
+            rideBright: 0.68,
+            crashDecay: 1.25,
+            roomSec: 0.46,
+            roomDampHz: 5200,
+            roomMixBase: 0.42,
+            outTrim: 1.04,
+        }
+    }
+    if kind == KitCinematic {
+        return KitProfile.{
+            kickHz: 55,
+            kickDecay: 0.46,
+            kickClick: 0.58,
+            snareHz: 158,
+            snareDecay: 0.145,
+            snareWire: 0.88,
+            snareRing: 0.34,
+            hatBright: 0.98,
+            hatDecay: 1.10,
+            tomScale: 0.78,
+            tomDecay: 1.55,
+            rideBright: 0.92,
+            crashDecay: 2.65,
+            roomSec: 1.70,
+            roomDampHz: 9800,
+            roomMixBase: 0.84,
+            outTrim: 0.96,
+        }
+    }
+    return KitProfile.{
+        kickHz: 55,
+        kickDecay: 0.22,
+        kickClick: 0.68,
+        snareHz: 192,
+        snareDecay: 0.088,
+        snareWire: 0.80,
+        snareRing: 0.20,
+        hatBright: 1.04,
+        hatDecay: 1.0,
+        tomScale: 1.0,
+        tomDecay: 1.0,
+        rideBright: 1.02,
+        crashDecay: 1.65,
+        roomSec: 0.90,
+        roomDampHz: 12000,
+        roomMixBase: 0.56,
+        outTrim: 1.05,
+    }
+}
+
+func mic_layout(kind: usize) -> MicLayout {
+    if kind == KitTrap {
+        return MicLayout.{
+            trims: [1.16, 0.96, 1.05, 0.88, 0.82, 0.82, 0.92, 0.90, 0.88, 0.82, 0.74],
+            pans: [0.00, 0.00, -0.30, -0.28, 0.00, 0.16, 0.36, 0.06, -0.28, 0.28, -0.44],
+            sends: [0.06, 0.52, 0.28, 0.40, 0.68, 0.48, 0.45, 0.45, 0.45, 0.42, 0.62],
+            delays: [787, 1031, 1327, 1693],
+            hp: 165.0,
+            spacing: 0.72,
+        }
+    }
+    if kind == KitClub {
+        return MicLayout.{
+            trims: [1.16, 0.95, 0.92, 0.86, 0.80, 0.80, 0.92, 0.90, 0.88, 0.88, 0.76],
+            pans: [0.00, 0.00, -0.34, -0.32, 0.00, -0.14, 0.40, 0.08, -0.30, 0.40, -0.48],
+            sends: [0.08, 0.65, 0.38, 0.52, 0.72, 0.55, 0.58, 0.58, 0.58, 0.60, 0.72],
+            delays: [941, 1237, 1597, 2017],
+            hp: 150.0,
+            spacing: 0.85,
+        }
+    }
+    if kind == KitLoFi {
+        return MicLayout.{
+            trims: [1.10, 0.94, 0.92, 0.84, 0.78, 0.80, 0.92, 0.90, 0.88, 0.86, 0.76],
+            pans: [0.00, 0.00, -0.28, -0.26, 0.04, -0.10, 0.32, 0.06, -0.24, 0.32, -0.38],
+            sends: [0.20, 0.68, 0.42, 0.52, 0.62, 0.58, 0.62, 0.62, 0.62, 0.55, 0.65],
+            delays: [883, 1181, 1523, 1907],
+            hp: 135.0,
+            spacing: 0.8,
+        }
+    }
+    if kind == KitCinematic {
+        return MicLayout.{
+            trims: [1.10, 0.94, 0.86, 0.80, 0.76, 0.80, 0.96, 0.94, 0.92, 0.74, 0.74],
+            pans: [0.00, 0.00, -0.42, -0.40, 0.00, 0.22, 0.54, -0.16, -0.48, 0.46, -0.52],
+            sends: [0.52, 0.94, 0.70, 0.78, 0.90, 0.88, 0.95, 0.95, 0.95, 0.96, 0.98],
+            delays: [1549, 2053, 2677, 3301],
+            hp: 85.0,
+            spacing: 1.42,
+        }
+    }
+    return MicLayout.{
+        trims: [1.15, 0.90, 0.56, 0.54, 0.68, 0.76, 0.95, 0.92, 0.90, 0.58, 0.56],
+        pans: [0.00, 0.00, -0.38, -0.36, 0.00, -0.08, 0.44, 0.08, -0.32, 0.42, -0.52],
+        sends: [0.22, 0.85, 0.48, 0.62, 0.75, 0.72, 0.78, 0.78, 0.78, 0.70, 0.85],
+        delays: [1123, 1487, 1933, 2417],
+        hp: 120.0,
+        spacing: 1.0,
+    }
+}

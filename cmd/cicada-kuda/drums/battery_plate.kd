@@ -1,0 +1,182 @@
+pkg cicada.drums
+
+import lib.math
+
+struct Rotor {
+    Re: f32,
+    Im: f32,
+    Cos: f32,
+    Sin: f32,
+}
+
+func rotate_phase(v: &mut Rotor, cs: f32, sn: f32) {
+    let re = cs * v.Re - sn * v.Im
+    v.Im = sn * v.Re + cs * v.Im
+    v.Re = re
+}
+
+func rotor(freq: f64, rate: f64) -> Rotor {
+    let angle = TURN * freq / rate
+    return Rotor.{ Re: 1.0, Cos: math.CosRadiansF64(angle) as f32, Sin: math.SinRadiansF64(angle) as f32 }
+}
+
+func rotate(v: &mut Rotor) {
+    rotate_phase(v, v.Cos, v.Sin)
+}
+
+struct Wash {
+    Filter: BandFilter,
+    Env: f32,
+    Fall: f32,
+    Bloom: f32,
+    Rise: f32,
+    Brake: f32,
+}
+
+struct Bronze {
+    Indices: [4]usize,
+    Limit: usize,
+    Damping: usize,
+    Palm: Palm,
+    Phases: [3]Rotor,
+    Noise: [4]Wash,
+    Delay: [208]f32,
+    Previous: f32,
+    Peak: f32,
+    Attack: f32,
+    Release: f32,
+}
+
+func setup_bronze(p: &mut Bronze, rate: f64, t60: f64) {
+    p.Limit = (0.020 * rate + 0.5) as usize
+    p.Attack = settle(0.001, rate)
+    p.Release = settle(0.045, rate)
+    let delays: [4]f64 = [1.50, 1.16, 0.48, 0.24]
+    let feedback: [4]f64 = [0.0046, 0.0026, 0.0013, 0.0013]
+    let lo: [4]f64 = [550.0, 1200.0, 4100.0, 6200.0]
+    let hi: [4]f64 = [1600.0, 2350.0, 8600.0, 11000.0]
+    let speeds: [3]f64 = [0.73, 1.89, 3.17]
+    let bloom: [3]f64 = [0.085, 0.055, 0.012]
+    for i in 0..4 {
+        let n = &mut p.Noise[i]
+        n.Filter.Low = cutoff(hi[i], rate)
+        n.Filter.High = cutoff(lo[i], rate)
+        n.Fall = radius(delays[i] * t60, rate)
+        n.Brake = fall(feedback[i], rate)
+        if i < 3 {
+            n.Rise = settle(bloom[i], rate)
+            p.Phases[i] = rotor(speeds[i], rate)
+        }
+    }
+}
+
+func bronze_strike(p: &mut Bronze, hash: u64, impulse: f32) {
+    p.Damping = 0
+    p.Palm.Force = 0.0
+    p.Palm.Scrape = 0.0
+    p.Palm.Wait = 0
+    let salts: [3]u64 = [0x5348494du64, 0x5348494d2u64, 0x5348494d3u64]
+    for i in 0..3 {
+        let phase = TURN * draw64(hash ^ salts[i])
+        p.Phases[i].Re = math.CosRadiansF64(phase) as f32
+        p.Phases[i].Im = math.SinRadiansF64(phase) as f32
+    }
+    if p.Noise[0].Env < 0.0001 && p.Noise[1].Env < 0.0001 && p.Noise[2].Env < 0.0001 && p.Noise[3].Env < 0.0001 {
+        p.Noise[0].Bloom = 0.15
+        p.Noise[1].Bloom = 0.25
+        p.Noise[2].Bloom = 0.0
+    }
+    for i in 0..3 {
+        p.Noise[i].Env = math.max(p.Noise[i].Env, impulse)
+    }
+    p.Noise[3].Env = math.min(1.0f32, p.Noise[3].Env + math.min(1.0f32, impulse * 0.85f32))
+}
+
+// Four all-pass sections diffuse the metallic wash without changing
+// its frequency response. Their delay lines share one contiguous array.
+func disperse(p: &mut Bronze, x: f32) -> f32 {
+    let sizes: [4]usize = [23, 37, 59, 89]
+    var offset = 0usize
+    var v = x
+    for i in 0..4 {
+        let k = offset + p.Indices[i]
+        let y = (-0.62 * (v as f64) + (p.Delay[k] as f64)) as f32
+        p.Delay[k] = ((v as f64) + 0.62 * (y as f64)) as f32
+        p.Indices[i] = (p.Indices[i] + 1) % sizes[i]
+        offset += sizes[i]
+        v = y
+    }
+    return math.FlushSubnormalF32(v)
+}
+
+func bend_plate(b: &mut Battery) {
+    for i in 0..5 {
+        let c = 0.00058f32 * b.Bronze.Phases[i % 3].Re
+        let f = 1.0f32 - 0.5f32 * c * c
+        let a = &mut b.Modes[2 * i]
+        let d = &mut b.Modes[2 * i + 1]
+        let x = a.Re
+        let y = a.Im
+        a.Re = f * x - c * d.Re
+        a.Im = f * y - c * d.Im
+        d.Re = c * x + f * d.Re
+        d.Im = c * y + f * d.Im
+    }
+}
+
+func flex(b: &Battery, i: usize, scale: f64) -> f64 {
+    let m = &b.Modes[i]
+    return math.TanhF64(((m.Weight * m.Re) as f64) * scale)
+}
+
+func bronze_wash(b: &mut Battery, input: f32, white: f32) -> f32 {
+    let p = &mut b.Bronze
+    if p.Noise[0].Env == 0.0 && p.Noise[1].Env == 0.0 && p.Noise[2].Env == 0.0 && p.Noise[3].Env == 0.0 {
+        return input
+    }
+    let filtered = (0.5 * ((white as f64) + (p.Previous as f64))) as f32
+    p.Previous = white
+    var bp: [4]f64
+    for i in 0..4 {
+        let n = &mut p.Noise[i]
+        bp[i] = band_step(&mut n.Filter, filtered, false) as f64
+        if i == 2 || (i < 2 && n.Env > 0.0) {
+            n.Bloom = math.min(1.0f32, smooth(n.Bloom, 1.0, n.Rise))
+        }
+    }
+    let mod = 0.82 + 0.18 * flex(b, 0, 3.5) + 0.18 * flex(b, 3, 3.5)
+    let one = p.Phases[0].Re as f64
+    let two = p.Phases[1].Re as f64
+    let three = p.Phases[2].Re as f64
+    let a = 0.55 * one + 0.45 * two
+    let c = 0.55 * two + 0.45 * three
+    let d = 0.55 * three - 0.45 * one
+    let x = a * c
+    let y = c * d - a * d
+    let low = 0.78 * (1.0 + 0.22 * a - 0.14 * x)
+    let mid = 1.10 * (1.0 + 0.24 * c + 0.16 * y + 0.12 * flex(b, 5, 4.0))
+    let high = 2.25 * (1.0 - 0.22 * d + 0.14 * x + 0.10 * flex(b, 7, 4.0))
+    let air = 1.65 * (1.0 + 0.20 * d - 0.15 * y)
+    let lo = (mod * (bp[0] * low * (p.Noise[0].Env as f64) * (p.Noise[0].Bloom as f64) + bp[1] * mid * (p.Noise[1].Env as f64) * (p.Noise[1].Bloom as f64))) as f32
+    let hi = (mod * (bp[2] * high * (p.Noise[2].Env as f64))) as f32
+    let top = ((0.88 + 0.12 * flex(b, 8, 3.5)) * (bp[3] * air * (p.Noise[3].Env as f64))) as f32
+    let level = b.Head.Noise
+    let pre = ((input as f64) + ((lo * level * 1.35f32) as f64) + ((0.45f32 * hi * level * 1.35f32) as f64) + ((0.30f32 * top * level * 1.35f32) as f64)) as f32
+    let mix = pre * 0.35f32 + disperse(p, pre) * 0.65f32
+    let out = ((mix as f64) + ((0.55f32 * hi * level * 1.35f32) as f64) + ((0.70f32 * top * level * 1.35f32) as f64)) as f32
+    for i in 0..4 {
+        let n = &mut p.Noise[i]
+        n.Env *= n.Fall
+        if p.Damping > 0 {
+            n.Env *= n.Brake
+            n.Bloom *= n.Brake
+        }
+        if n.Env < 0.0001 {
+            n.Env = 0.0
+            if i < 2 {
+                n.Bloom = 0.0
+            }
+        }
+    }
+    return out
+}

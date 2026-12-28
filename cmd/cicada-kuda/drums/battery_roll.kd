@@ -1,0 +1,246 @@
+pkg cicada.drums
+
+import lib.math
+
+struct Rebound {
+    Wait: usize,
+    Seed: u64,
+    Force: f32,
+}
+
+struct Roll {
+    Bounces: [8]Rebound,
+    Count: usize,
+    LastHand: u64,
+    Run: u64,
+    Average: f32,
+    Env: f32,
+    Target: f32,
+    Tilt: f32,
+    Attack: f32,
+    Release: f32,
+    DenseAttack: f32,
+    DenseRelease: f32,
+    Buzz: BandFilter,
+    Dark: f32,
+    Bright: f32,
+    Noise: u32,
+    Active: bool,
+    Dense: bool,
+}
+
+struct BandFilter {
+    Low: f32,
+    High: f32,
+    A: f32,
+    B: f32,
+    C: f32,
+}
+
+func band_step(f: &mut BandFilter, x: f32, flush: bool) -> f32 {
+    f.A = smooth(f.A, x, f.Low)
+    if flush {
+        f.A = math.FlushSubnormalF32(f.A)
+    }
+    f.B = smooth(f.B, f.A, f.Low)
+    if flush {
+        f.B = math.FlushSubnormalF32(f.B)
+    }
+    f.C = smooth(f.C, f.B, f.High)
+    if flush {
+        f.C = math.FlushSubnormalF32(f.C)
+    }
+    return f.B - f.C
+}
+
+func setup_roll(r: &mut Roll, rate: f64, seed: u64) {
+    r.Noise = seed32(seed ^ 0x77697265u64)
+    r.Attack = settle(0.016, rate)
+    r.Release = settle(0.048, rate)
+    r.DenseAttack = settle(0.014, rate)
+    r.DenseRelease = settle(0.085, rate)
+    r.Dark = cutoff(4600.0, rate)
+    r.Bright = cutoff(8200.0, rate)
+    r.Buzz.High = cutoff(2000.0, rate)
+}
+
+func press_head(b: &mut Battery, c: &Contact) -> f32 {
+    let r = &mut b.Roll
+    if b.Frames > 0 && b.Frames < ((0.140 * b.Rate) as usize) {
+        r.Run += 1
+    } else {
+        r.Run = 1
+    }
+    r.LastHand = c.Hand
+    var bias: f32 = 1.0
+    if r.Run >= 2 {
+        bias = (0.992 + 0.016 * draw64(b.Seed ^ r.Run ^ 0x5053u64)) as f32
+        let slow = (centered((r.Run >> 2) ^ b.Seed ^ 0x7773u64) * 0.045) as f32
+        let wrist = (centered((r.Run >> 3) ^ b.Seed ^ 0x7772u64) * 0.030) as f32
+        r.Tilt = slow + wrist
+    } else if r.Dense {
+        r.Tilt = 0.0
+    } else {
+        r.Tilt = (centered((c.Id >> 3) ^ b.Seed ^ 0x7772u64) * 0.045) as f32
+    }
+    for i in 0..2 {
+        var brake = 0.92f32 - 0.03f32 * math.min(1.0f32, b.Head.WireEnv + r.Env)
+        if r.Dense {
+            brake = 0.91
+            if i == 1 {
+                brake = 0.94
+            }
+        }
+        b.Modes[i].Re *= brake
+        b.Modes[i].Im *= brake
+    }
+    return bias
+}
+
+func press_target(b: &mut Battery, c: &Contact, hash: u64, bias: f32, impulse: f32) {
+    let r = &mut b.Roll
+    if r.Run == 1 {
+        r.Average = impulse
+    } else {
+        r.Average = (0.65 * (r.Average as f64) + 0.35 * (impulse as f64)) as f32
+        b.Head.Force = ((0.55 * (r.Average as f64) + 0.45 * (impulse as f64)) as f32) * 0.82f32
+    }
+    let variation = (0.94 + 0.12 * draw64(hash ^ 0x5052u64)) as f32
+    let candidate = math.min(1.0f32, impulse * (0.55f32 + 0.38f32 * c.Pressure)) * bias * variation
+    if r.Run >= 2 && b.Frames < ((0.065 * b.Rate) as usize) && r.Target > 0.0 {
+        r.Target = r.Target * 0.72f32 + candidate * 0.28f32
+    } else {
+        r.Target = candidate
+    }
+}
+
+// Keep the nearest eight stick rebounds. New contact energy is applied
+// to the current head motion, never to a fresh drum.
+func rebound_plan(b: &mut Battery, c: &Contact, impulse: f32, previous: u64) {
+    let r = &mut b.Roll
+    let base = mix64(c.Id ^ b.Seed ^ ((c.Hand + 1) << 56) ^ ((c.Zone + 1) << 8))
+    let gaps: [5]f64 = [5.8, 7.6, 9.2, 10.6, 12.0]
+    let factors: [5]f32 = [0.46, 0.42, 0.38, 0.34, 0.28]
+    let history = draw64(
+        base ^ (r.Run * GOLDEN_STEP) ^ ((previous + 1) << 56) ^ (((r.Env as f64) * 4096.0) as u64),
+    )
+    var elapsed = 0.0
+    for j in 0..5 {
+        let h = mix64(base ^ (((j + 1) as u64) * GOLDEN_STEP))
+        var force = impulse * factors[j]
+        if r.Dense {
+            elapsed = 7.0 + 3.0 * unit64(h)
+            force = impulse * 0.38f32
+        } else {
+            let gap = (gaps[j] + (unit64(h) - 0.5) * 1.4) * (0.84 + 0.32 * history)
+            elapsed += math.max(3.2, gap)
+        }
+        if r.Count == 8 {
+            var far = 0usize
+            for k in 1..8 {
+                if r.Bounces[k].Wait > r.Bounces[far].Wait {
+                    far = k
+                }
+            }
+            r.Bounces[far] = r.Bounces[7]
+            r.Count = 7
+        }
+        r.Bounces[r.Count] = Rebound.{
+            Wait: (elapsed / 1000.0 * b.Rate + 0.5) as usize,
+            Force: force,
+            Seed: mix64(h ^ 0x7265626f756e64u64),
+        }
+        r.Count += 1
+        if r.Dense {
+            break
+        }
+    }
+}
+
+func rebound(b: &mut Battery, seed: u64, force: f32) {
+    let ms = 0.30 + 0.25 * draw64(seed ^ 0x626f756e63u64)
+    let head = &mut b.Head
+    head.Duration = (ms / 1000.0 * b.Rate + 0.5) as u32
+    head.Position = 0
+    head.Force = force
+    head.ContactSeed = seed32(seed ^ b.Seed ^ 0x7265626f756e64u64)
+    let base = (force as f64) * (b.Limiter as f64) * (2.60 / (head.Duration as f64))
+    var h = seed ^ b.Seed
+    for i in 0..b.ModeCount {
+        h = mix64(h + GOLDEN_STEP)
+        let m = &mut b.Modes[i]
+        var gain = 0.66 + 0.22 * unit64(h)
+        if i <= 1 {
+            gain = 0.26 + 0.04 * unit64(h)
+        }
+        gain *= 0.97 + 0.06 * draw64(h ^ 0x44u64)
+        if i >= 3 && i <= 7 {
+            gain *= 1.08
+        }
+        m.Gain = (base * gain) as f32
+        m.Quad = (-0.35 + 0.70 * draw64(h ^ 0x7132u64)) as f32
+    }
+    head.WireEnv = math.max(head.WireEnv, 0.22f32 * force)
+    head.StickEnv = math.max(head.StickEnv, 0.18f32 * force)
+    head.Tension = math.min(1.0, (head.Tension as f64) + 0.18 * (force as f64) * (force as f64)) as f32
+}
+
+func advance_bounces(b: &mut Battery) {
+    let r = &mut b.Roll
+    var i = 0usize
+    while i < r.Count {
+        r.Bounces[i].Wait -= 1
+        if r.Bounces[i].Wait > 0 {
+            i += 1
+            continue
+        }
+        let hit = r.Bounces[i]
+        r.Count -= 1
+        r.Bounces[i] = r.Bounces[r.Count]
+        rebound(b, hit.Seed, hit.Force)
+    }
+}
+
+func roll_noise(b: &mut Battery) -> f32 {
+    let r = &mut b.Roll
+    if r.Active && b.Frames < ((0.130 * b.Rate) as usize) {
+        var alpha = r.Attack
+        if r.Dense {
+            alpha = r.DenseAttack
+        }
+        r.Env = smooth(r.Env, r.Target, alpha)
+    } else {
+        var rel = r.Release
+        if r.Dense {
+            rel = r.DenseRelease
+        }
+        r.Env = ((r.Env as f64) * (1.0 - (rel as f64))) as f32
+        if r.Active && b.Frames >= ((0.130 * b.Rate) as usize) {
+            r.Active = false
+            dynamic_stick(b)
+        }
+        if r.Env < 0.0001 {
+            r.Env = 0.0
+        }
+    }
+    if r.Env <= 0.0001 {
+        return 0.0
+    }
+    r.Noise = advance32(r.Noise)
+    let press = math.max(0.0f32, math.min(1.0f32, r.Target + r.Tilt))
+    r.Buzz.Low = r.Dark + press * (r.Bright - r.Dark)
+    let wire = band_step(&mut r.Buzz, white32(r.Noise), true)
+    var mag = 0.0
+    for i in 3..8 {
+        let m = &b.Modes[i]
+        mag += math.PowF64((m.Re as f64) * (m.Re as f64) + (m.Im as f64) * (m.Im as f64), 0.5)
+    }
+    let mod = math.ClampF64(0.72 + 0.56 * mag, 0.72, 1.28)
+    var weight = 0.36
+    if r.Dense {
+        weight = 0.62
+    } else if r.Run >= 2 {
+        weight = 0.58
+    }
+    return ((wire as f64) * (r.Env as f64) * (b.Head.Noise as f64) * weight * mod) as f32
+}

@@ -205,9 +205,11 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KUDA_ROOT)/stdlib/media.kd,build/kuda-lib/media/media.kd,DitherSeed NextTPDF SkipTPDF QuantizePCM16 QuantizePCM24)
 	mkdir -p build/kuda-dsp/tapedsp build/kuda-dsp/modeleddsp
 	$(call pack_module,$(KERNELS)/tape.kd,build/kuda-dsp/tapedsp/tape.kd,TapeInterleaved)
-	$(call pack_module,$(KERNELS)/modeled.kd,build/kuda-dsp/modeleddsp/modeled.kd,ModeledBlock)
+	$(call pack_module,$(KERNELS)/modeled.kd,build/kuda-dsp/modeleddsp/modeled.kd,ModeledBlock BatteryBlock)
 	mkdir -p build/kuda-dsp/studiofxdsp
 	$(call pack_module,$(KERNELS)/studiofx.kd,build/kuda-dsp/studiofxdsp/studiofx.kd,StudioReverbBlock StudioDelayInterleaved)
+	mkdir -p build/kuda-dsp/modeldsp
+	$(call pack_module,$(KERNELS)/model.kd,build/kuda-dsp/modeldsp/model.kd,AmpFixed DdspFixed)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
@@ -259,6 +261,8 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_guitar
 	"$(KUDA)" run cmd/cicada-kuda/tests/sampler
+	"$(KUDA)" run cmd/cicada-kuda/tests/battery
+	"$(KUDA)" run cmd/cicada-kuda/tests/neural
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid
 	"$(KUDA)" run cmd/cicada-kuda/tests/strip
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine

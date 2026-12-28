@@ -1,0 +1,272 @@
+// Integer inference for Cicada's two pinned audio models. The host supplies
+// its original signed weights and lookup tables. All causal state belongs
+// to the caller and survives arbitrary partitions of the output block.
+pkg modeldsp
+
+func clip15(x: i32) -> i32 {
+    if x < -32768 { return -32768 }
+    if x > 32767 { return 32767 }
+    return x
+}
+
+func q15(x: f32) -> i32 {
+    if x != x { return 0 }
+    if x <= -1.0 { return -32768 }
+    if x >= 1.0 { return 32767 }
+    let scale: f32 = 32768.0
+    return (x*scale) as i32
+}
+
+func q12(x: f32) -> i32 {
+    if !(x > 0.0) { return 0 }
+    if x >= 8.0 { return 32768 }
+    let scale: f32 = 4096.0
+    return (x*scale) as i32
+}
+
+func activate(value: i32, table: []i16) -> i32 {
+    var x = value
+    if x < 0 { x = -x }
+    if x >= 16384 {
+        x = table[256] as i32
+    } else {
+        let index = (x >> 6) as usize
+        let a = table[index] as i32
+        let b = table[index+1] as i32
+        x = a + (((b-a)*(x & 63)) >> 6)
+    }
+    if value < 0 { return -x }
+    return x
+}
+
+// Eight causal taps, four channels, then a learned readout. A channel
+// with zero readout contributes nothing and owns no separate state.
+@assert_fact(allocates == none)
+@export("amp_block")
+func AmpBlock(input: []f32, drive: []f32, output: []mut f32, history: []mut i32,
+              weights: [][8]i16, readout: []i16, table: []i16) {
+    if input.len == 0 || weights.len < 4 { return }
+    let filters: [4][8]i16 = [weights[0], weights[1], weights[2], weights[3]]
+    AmpFixed(input, drive, output, history, filters, readout, table)
+}
+
+// The pinned model uses exactly four eight-tap filters. A native graph
+// passes its fixed coefficient table directly.
+func AmpFixed(input: []f32, drive: []f32, output: []mut f32, history: []mut i32,
+              weights: [4][8]i16, readout: []i16, table: []i16) {
+    var a = history[0]
+    var b = history[1]
+    var c = history[2]
+    var d = history[3]
+    var e = history[4]
+    var f = history[5]
+    var g = history[6]
+    var h = history[7]
+    let unit: f32 = 32768.0
+    for i in 0..input.len {
+        h = g
+        g = f
+        f = e
+        e = d
+        d = c
+        c = b
+        b = a
+        a = clip15((q15(input[i])*q12(drive[i])) >> 12)
+        var y: i32 = 0
+        for j in 0..4 {
+            let gain = readout[j] as i32
+            if gain != 0 {
+                let v0 = a*(weights[j][0] as i32) + b*(weights[j][1] as i32)
+                let v1 = c*(weights[j][2] as i32) + d*(weights[j][3] as i32)
+                let v2 = e*(weights[j][4] as i32) + f*(weights[j][5] as i32)
+                let v3 = g*(weights[j][6] as i32) + h*(weights[j][7] as i32)
+                let sum = (v0+v1) + (v2+v3)
+                y = y + activate(sum >> 15, table)*gain
+            }
+        }
+        output[i] = (clip15(y >> 14) as f32)/unit
+    }
+    history[0] = a
+    history[1] = b
+    history[2] = c
+    history[3] = d
+    history[4] = e
+    history[5] = f
+    history[6] = g
+    history[7] = h
+}
+
+func positive(x: i32) -> i32 {
+    if x < 0 { return 0 }
+    if x > 32767 { return 32767 }
+    return x
+}
+
+func predict(f0: u32, loudness: u32, hidden: []mut i32, dst: []mut i32,
+             input: [8][2]i16, bias: []i16, output: [9][8]i16, offset: []i16) {
+    if f0 == 0 || loudness == 0 {
+        for i in 0..9 { dst[i] = 0 }
+        return
+    }
+    var freq = f0
+    if freq > 2048000 { freq = 2048000 }
+    let x = (((freq as u64)*32767)/2048000) as i32
+    for i in 0..8 {
+        let h = (bias[i] as i32) << 15
+        let a = (input[i][0] as i32)*x
+        let b = (input[i][1] as i32)*(loudness as i32)
+        hidden[i] = positive((h+a+b) >> 13)
+    }
+    for i in 0..9 {
+        var sum = (offset[i] as i32) << 15
+        for j in 0..8 { sum = sum + (output[i][j] as i32)*hidden[j] }
+        dst[i] = positive(sum >> 13)
+    }
+}
+
+func sine(phase: u32, table: []i16) -> i32 {
+    let i = (phase >> 24) as usize
+    let a = table[i] as i32
+    let b = table[i+1] as i32
+    let fraction = ((phase >> 8) & 65535) as i32
+    return a + (((b-a)*fraction) >> 16)
+}
+
+// The predictor advances every 64 output frames. In a 2x graph, the first
+// substep emits a midpoint, the second the current sample. Both share one
+// oscillator tick, one noise draw and a single output-rate control update.
+@assert_fact(allocates == none)
+@export("ddsp_block")
+func DdspBlock(hz: []f32, gain: []f32, dst: []mut f32, doubled: bool,
+               state: []mut u32, from: []mut i32, current: []mut i32, target: []mut i32,
+               interp: []mut f32, hidden: []mut i32, input: [][2]i16, bias: []i16,
+               output: [][8]i16, offset: []i16, table: []i16) {
+    if hz.len == 0 || input.len < 8 || output.len < 9 { return }
+    let features: [8][2]i16 = [
+        input[0], input[1], input[2], input[3], input[4], input[5], input[6], input[7],
+    ]
+    let partials: [9][8]i16 = [
+        output[0], output[1], output[2], output[3], output[4],
+        output[5], output[6], output[7], output[8],
+    ]
+    DdspFixed(hz, gain, dst, doubled, state, from, current, target, interp, hidden,
+              features, bias, partials, offset, table)
+}
+
+// Two input features feed eight hidden units. The nine outputs are
+// eight harmonic magnitudes and the filtered-noise level.
+func DdspFixed(hz: []f32, gain: []f32, dst: []mut f32, doubled: bool,
+               state: []mut u32, from: []mut i32, current: []mut i32, target: []mut i32,
+               interp: []mut f32, hidden: []mut i32, input: [8][2]i16, bias: []i16,
+               output: [9][8]i16, offset: []i16, table: []i16) {
+    if table.len < 257 || current.len < 9 || from.len < 9 || target.len < 9 { return }
+    let rate = state[0]
+    var phase = state[1]
+    var step = state[2]
+    var noise = state[3]
+    var last = state[4]
+    var active = state[5]
+    var predicted = state[6]
+    var volume = state[7]
+    var ramp = state[8]
+    var frame = state[9]
+    var filtered = state[10] as i32
+    let limit = rate*490
+    let part: f32 = 0.49
+    let top = (rate as f32)*part
+    let milli: f32 = 1000.0
+    let full: f32 = 32767.0
+    let unit: f32 = 32768.0
+    var stride: usize = 1
+    if doubled { stride = 2 }
+    let count = hz.len/stride
+    for t in 0..count {
+        let i = t*stride
+        var f = hz[i]
+        var g = gain[i]
+        if !(f > 0.0) { f = 0.0 }
+        if f > top { f = top }
+        if !(g > 0.0) { g = 0.0 }
+        if g > 1.0 { g = 1.0 }
+        var freq = (f*milli + 0.5) as u32
+        let loudness = (g*full + 0.5) as u32
+        if freq > limit { freq = limit }
+        if freq != last {
+            step = (((freq as u64) << 32)/((rate as u64)*1000)) as u32
+            last = freq
+            active = 8
+            if freq > ((limit-1) >> 3) { active = (limit-1)/freq }
+        }
+        if frame == 0 && (freq != predicted || loudness != volume) {
+            predict(freq, loudness, hidden, target, input, bias, output, offset)
+            ramp = 0
+            for j in 0..9 {
+                from[j] = current[j]
+                if current[j] != target[j] { ramp = 1 }
+            }
+            predicted = freq
+            volume = loudness
+        }
+        frame = frame + 1
+        if ramp != 0 {
+            let k = frame as i32
+            current[0] = from[0]+(target[0]-from[0])*k/64
+            current[1] = from[1]+(target[1]-from[1])*k/64
+            current[2] = from[2]+(target[2]-from[2])*k/64
+            current[3] = from[3]+(target[3]-from[3])*k/64
+            current[4] = from[4]+(target[4]-from[4])*k/64
+            current[5] = from[5]+(target[5]-from[5])*k/64
+            current[6] = from[6]+(target[6]-from[6])*k/64
+            current[7] = from[7]+(target[7]-from[7])*k/64
+            current[8] = from[8]+(target[8]-from[8])*k/64
+        }
+        var sum: i32 = 0
+        if active == 8 {
+            // Keep independent partials visible to the processor. Each
+            // product rounds before addition, and the signed sum is bounded.
+            let h0 = (current[0]*sine(phase*1, table) + 16384) >> 15
+            let h1 = (current[1]*sine(phase*2, table) + 16384) >> 15
+            let h2 = (current[2]*sine(phase*3, table) + 16384) >> 15
+            let h3 = (current[3]*sine(phase*4, table) + 16384) >> 15
+            let h4 = (current[4]*sine(phase*5, table) + 16384) >> 15
+            let h5 = (current[5]*sine(phase*6, table) + 16384) >> 15
+            let h6 = (current[6]*sine(phase*7, table) + 16384) >> 15
+            let h7 = (current[7]*sine(phase*8, table) + 16384) >> 15
+            sum = (h0+h1+h2+h3) + (h4+h5+h6+h7)
+        } else {
+            let n = active as usize
+            for j in 0..n {
+                let x = sine(phase*((j as u32)+1), table)
+                sum = sum + ((current[j]*x + 16384) >> 15)
+            }
+        }
+        noise = noise ^ (noise << 13)
+        noise = noise ^ (noise >> 17)
+        noise = noise ^ (noise << 5)
+        filtered = filtered + ((((noise as i32) >> 16) - filtered) >> 2)
+        sum = sum + ((current[8]*filtered+16384) >> 15)
+        phase = phase + step
+        if frame == 64 { frame = 0; ramp = 0 }
+        var y: f32 = 0.0
+        if freq != 0 && loudness != 0 { y = (clip15(sum) as f32)/unit }
+        if doubled {
+            let prev = interp[1]
+            interp[0] = prev
+            interp[1] = y
+            dst[i] = prev + (y-prev)*0.5
+            dst[i+1] = y
+        } else {
+            dst[i] = y
+        }
+    }
+    state[1] = phase
+    state[2] = step
+    state[3] = noise
+    state[4] = last
+    state[5] = active
+    state[6] = predicted
+    state[7] = volume
+    state[8] = ramp
+    state[9] = frame
+    state[10] = filtered as u32
+}

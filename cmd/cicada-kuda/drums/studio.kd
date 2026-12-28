@@ -1,0 +1,136 @@
+pkg cicada.drums
+
+import lib.math
+
+func drum_pan(s: &mut StudioKit, lane: usize, offset: f64) {
+    let pan = math.max(-0.95, math.min(0.95, s.layout.pans[lane] * s.params.Width + offset))
+    let angle = (pan + 1.0) * 0.7853981633974483
+    s.panL[lane] = math.CosRadiansF64(angle)
+    s.panR[lane] = math.SinRadiansF64(angle)
+}
+
+func prepare_studio(controls: &Controls, seed: u32) {
+    if !controls.studio_enabled {
+        acoustic.active = false
+        return
+    }
+    acoustic = StudioKit.{  }
+    let s = &mut acoustic
+    s.params = controls.studio
+    var kind = s.params.Kit
+    if kind == KitLegacy {
+        kind = KitStudio
+    }
+    s.profile = kit_profile(kind)
+    s.layout = mic_layout(kind)
+    s.active = true
+    s.modern = kind >= KitTrap
+    s.seed = seed
+    s.rate = hz
+    s.fadeFrames = (hz / 1000.0) as usize
+    let p = &s.params
+    for i in 0..11 {
+        drum_pan(s, i, setting(&controls.lanes[i], PAN, 0.0))
+    }
+    // Ten stereo early reflections feed the four-line room network.
+    let taps: [10]f64 = [5.3, 8.1, 11.7, 14.9, 18.2, 20.6, 23.1, 25.4, 28.8, 32.3]
+    s.roomHPPole = math.ExpF64(-6.283185307179586 * (s.layout.hp / hz))
+    for i in 0..10 {
+        let frames = taps[i] * s.layout.spacing * hz / 1000.0
+        s.earlyTaps[i] = math.max(1.0, math.min(4799.0, frames)) as usize
+    }
+    let decay = math.max(0.14, s.profile.roomSec * (0.65 + 0.75 * p.Room))
+    for i in 0..4 {
+        let frames = (s.layout.delays[i] as f64) * hz / 48000.0
+        s.fdnLen[i] = math.max(64.0, math.min(6799.0, frames)) as usize
+        s.fdnGain[i] = math.PowF64(10.0, -3.0 * (s.fdnLen[i] as f64) / (decay * hz))
+    }
+    let damp = s.profile.roomDampHz * (0.65 + 0.70 * p.Tone)
+    s.fdnDampA = 1.0 - math.ExpF64(-6.283185307179586 * (math.min(damp, 0.42 * hz) / hz))
+    s.roomMix = s.profile.roomMixBase * (p.Room * 1.9)
+    s.punchFastA = 1.0 - math.ExpF64(-1.0 / (0.0025 * hz))
+    s.punchSlowA = 1.0 - math.ExpF64(-1.0 / (0.032 * hz))
+    s.punchMix = p.Punch * 0.55
+    s.satDrive = 1.15 + 0.85 * p.Punch
+    if kind == KitLoFi {
+        s.satDrive += 0.25
+        s.lofiBusLP = true
+        s.lofiLPL = drum_lowpass(7400.0 + 2400.0 * (p.Tone - 0.5), hz)
+        s.lofiLPR = s.lofiLPL
+    }
+    s.satNorm = 0.88 / math.TanhF64(s.satDrive)
+    s.toneL = drum_shelf((p.Tone - 0.5) * 9.0, hz)
+    s.toneR = s.toneL
+    s.dcPole = math.ExpF64(-6.283185307179586 * (15.0 / hz))
+    s.bleedCross = 0.22 * (1.0 - 0.55 * p.Width)
+    if s.modern {
+        s.satNorm = math.min(0.95, s.satNorm)
+        s.bleedCross = 0.18 * (1.0 - 0.60 * p.Width)
+        if kind == KitTrap || kind == KitClub {
+            s.bleedCross = 0.10 * (1.0 - 0.75 * p.Width)
+        }
+    }
+    s.outTrim = s.profile.outTrim * (0.94 + 0.12 * (1.45 - 0.85 * p.Tightness))
+}
+
+func studio_release(st: &mut KitStrike) {
+    if st.active && st.chokeLeft == 0 {
+        st.chokeFrames = (0.008 * hz) as i32
+        st.chokeLeft = st.chokeFrames
+    }
+}
+
+func studio_hit(lane: usize, velocity: u8, accent: bool) {
+    if velocity == 0 {
+        return
+    }
+    let s = &mut acoustic
+    if lane == CH {
+        studio_release(&mut s.strikes[OH])
+    }
+    if s.strikes[lane].active {
+        s.oldStrikes[lane] = s.strikes[lane]
+        s.fadeLeft[lane] = s.fadeFrames
+    }
+    let variation = s.seq[lane] & 3
+    s.seq[lane] += 1
+    let offsets: [4]f64 = [-0.75, 0.25, 0.75, -0.25]
+    let jitter = offsets[variation]
+    s.strikes[lane] = KitStrike.{ active: true, variation: variation }
+    let st = &mut s.strikes[lane]
+    st.rng = s.seed ^ ((lane + 1) as u32) * 0x9e3779b9 ^ (variation + 1) * 0x85ebca6b ^ s.seq[lane] * 0x27d4eb2d
+    if st.rng == 0 {
+        st.rng = 0x6d2b79f5
+    }
+    st.accentGain = 1.0
+    var vel = math.min(127.0, velocity as f64) / 127.0
+    if accent {
+        vel = 1.0
+        st.accentGain = 1.25
+    }
+    st.vel = math.PowF64(vel, 1.35)
+    st.hardness = vel * vel
+    let decay: [11]f64 = [0.4, 0.09, 0.06, 0.4, 0.12, 0.012, 0.25, 0.25, 0.25, 0.12, 1.5]
+    let decayRatio = lanes[lane].params.Decay / decay[lane]
+    var tuneRatio = lanes[lane].params.Tune
+    if lane == BD {
+        tuneRatio /= 55.0
+    }
+    let tightScale = 1.45 - 0.85 * s.params.Tightness
+    let decEff = math.max(0.22, decayRatio * tightScale)
+    if s.modern {
+        st.fadeOutFrames = (0.016 * hz) as i32
+        var amount = 0.004
+        if lane == BD {
+            amount = 0.0022
+            if s.params.Kit == KitTrap || s.params.Kit == KitClub {
+                amount = 0.0008
+            }
+        }
+        let tune = tuneRatio * (1.0 + amount * jitter)
+        modern_start(st, lane, hz, &s.profile, tune, decEff, jitter, s.params.Kit, &s.params, decayRatio)
+    } else {
+        let tune = tuneRatio * (1.0 + 0.004 * jitter)
+        classic_start(st, lane, hz, &s.profile, tune, decEff, jitter)
+    }
+}

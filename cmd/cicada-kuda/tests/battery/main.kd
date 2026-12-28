@@ -1,0 +1,172 @@
+pkg batterytest
+
+import (
+    cicada.drums
+    lib.math
+)
+
+func energy(samples: []f32) -> f64 {
+    var e = 0.0
+    for i in 0..samples.len {
+        let x = samples[i] as f64
+        if !math.IsFiniteF64(x) || math.abs(x) > 1.0 {
+            return -1.0
+        }
+        e += x * x
+    }
+    return e
+}
+
+func same(a: []f32, b: []f32) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    for i in 0..a.len {
+        if math.f32_bits(a[i]) != math.f32_bits(b[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+func one(rate: u32, role: str) -> bool {
+    var kit: drums.Kit
+    if !drums.Bind(&mut kit, "sd", true, role) || !drums.SetBinding(&mut kit, "sd_pan", "-1") || drums.SetBinding(&mut kit, "sd_tune", "1.2") {
+        return false
+    }
+    return drums.ResetSeed(rate, 64127) && drums.UseKit(&kit)
+}
+
+// A strike on the source note excites just its selected lane. It keeps
+// ringing across the first block whether or not a second hit arrives.
+func roles(rate: u32) -> bool {
+    let names: [21]str = [
+        "marching_snare",
+        "marching_grace",
+        "marching_rim",
+        "marching_click",
+        "marching_quad1",
+        "marching_quad2",
+        "marching_quad3",
+        "marching_quad4",
+        "marching_bass1",
+        "marching_bass2",
+        "marching_bass3",
+        "marching_bass4",
+        "marching_bass5",
+        "marching_crash",
+        "marching_choke",
+        "concert_snare",
+        "timpani1",
+        "timpani2",
+        "timpani3",
+        "concert_bass",
+        "orch_crash",
+    ]
+    var l: [256]f32
+    var r: [256]f32
+    for i in 0..names.len {
+        if !one(rate, names[i]) {
+            return false
+        }
+        drums.Hit(36, 120)
+        drums.Hit(38, 0)
+        drums.Block(l[..], r[..])
+        if energy(l[..]) != 0.0 || energy(r[..]) != 0.0 {
+            return false
+        }
+        drums.HitAccent(38, 90, true)
+        drums.Block(l[..], r[..])
+        if energy(l[..]) <= 0.0 || energy(r[..]) != 0.0 {
+            return false
+        }
+        drums.Block(l[..], r[..])
+        if energy(l[..]) <= 0.0 || energy(r[..]) != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+// A track switch inside an active roll must preserve the pending strike
+// times, hand alternation, noise streams, envelopes and stereo DC state.
+func roll(rate: u32) -> bool {
+    if !one(rate, "marching_snare") {
+        return false
+    }
+    var a: [4096]f32
+    var b: [4096]f32
+    var r: [4096]f32
+    drums.Hit(38, 110)
+    drums.Block(a[..397], r[..397])
+    drums.Hit(38, 95)
+    drums.Block(a[..79], r[..79])
+    drums.Save(7)
+    drums.Block(a[..1211], r[..1211])
+    drums.Hit(38, 93)
+    drums.Block(a[1211..], r[1211..])
+    if !one(rate, "marching_quad1") {
+        return false
+    }
+    drums.Hit(38, 110)
+    drums.Block(b[..], r[..])
+    drums.Save(8)
+    drums.Load(7)
+    drums.Block(b[..1], r[..1])
+    drums.Block(b[1..1211], r[1..1211])
+    drums.Hit(38, 93)
+    drums.Block(b[1211..1501], r[1211..1501])
+    drums.Block(b[1501..], r[1501..])
+    if !same(a[..], b[..]) || energy(a[..]) <= 0.0 || energy(r[..]) != 0.0 {
+        return false
+    }
+    drums.Load(7)
+    drums.NoteOff(38)
+    drums.Block(b[..], r[..])
+    return !same(a[..1211], b[..1211]) && energy(b[..]) > 0.0
+}
+
+// A hand choke has a contact transient. A transport stop damps silently.
+// After damping, only the shared high-pass history can still decay.
+func plate(rate: u32) -> bool {
+    if !one(rate, "marching_crash") {
+        return false
+    }
+    var a: [4096]f32
+    var b: [4096]f32
+    var r: [4096]f32
+    drums.Hit(38, 121)
+    drums.Block(a[..], r[..])
+    drums.Save(7)
+    drums.NoteOff(38)
+    drums.Block(a[..], r[..])
+    drums.Load(7)
+    drums.ReleaseAll()
+    drums.Block(b[..], r[..])
+    if same(a[..], b[..]) || energy(a[..]) <= 0.0 || energy(b[..]) <= 0.0 {
+        return false
+    }
+    let cutoff = (rate / 50) as usize
+    for i in cutoff..a.len {
+        if math.abs(a[i]) > math.abs(a[i - 1]) || math.abs(b[i]) > math.abs(b[i - 1]) {
+            return false
+        }
+    }
+    return true
+}
+
+func main() -> i32 {
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        if !roles(rates[i]) {
+            return 1
+        }
+        if !roll(rates[i]) {
+            return 2
+        }
+        if !plate(rates[i]) {
+            return 3
+        }
+    }
+    return 0
+}

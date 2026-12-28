@@ -1,0 +1,255 @@
+pkg cicada.drums
+
+import lib.math
+
+func flush_strike(st: &mut KitStrike) {
+    if !st.active {
+        return
+    }
+    st.bp0.z1 = math.FlushSubnormalF64(st.bp0.z1)
+    st.bp0.z2 = math.FlushSubnormalF64(st.bp0.z2)
+    st.bp1.z1 = math.FlushSubnormalF64(st.bp1.z1)
+    st.bp1.z2 = math.FlushSubnormalF64(st.bp1.z2)
+    st.bp2.z1 = math.FlushSubnormalF64(st.bp2.z1)
+    st.bp2.z2 = math.FlushSubnormalF64(st.bp2.z2)
+    st.notch.z1 = math.FlushSubnormalF64(st.notch.z1)
+    st.notch.z2 = math.FlushSubnormalF64(st.notch.z2)
+    st.hpState1 = math.FlushSubnormalF64(st.hpState1)
+    st.hpState2 = math.FlushSubnormalF64(st.hpState2)
+    st.lpState1 = math.FlushSubnormalF64(st.lpState1)
+    st.lpState2 = math.FlushSubnormalF64(st.lpState2)
+    st.wireFollow = math.FlushSubnormalF64(st.wireFollow)
+    st.bodyAmp = math.FlushSubnormalF64(st.bodyAmp)
+    st.harm2Amp = math.FlushSubnormalF64(st.harm2Amp)
+    st.harm3Amp = math.FlushSubnormalF64(st.harm3Amp)
+    st.knockAmp = math.FlushSubnormalF64(st.knockAmp)
+    st.clickAmp = math.FlushSubnormalF64(st.clickAmp)
+    st.pitchFast = math.FlushSubnormalF64(st.pitchFast)
+    st.pitchSlow = math.FlushSubnormalF64(st.pitchSlow)
+    st.bendEnv = math.FlushSubnormalF64(st.bendEnv)
+    st.wireEnv = math.FlushSubnormalF64(st.wireEnv)
+    st.stickAmp = math.FlushSubnormalF64(st.stickAmp)
+    st.metalAmp = math.FlushSubnormalF64(st.metalAmp)
+    st.washAmp = math.FlushSubnormalF64(st.washAmp)
+    st.pingAmp = math.FlushSubnormalF64(st.pingAmp)
+    st.clapTail = math.FlushSubnormalF64(st.clapTail)
+    st.cbSnapAmp = math.FlushSubnormalF64(st.cbSnapAmp)
+    for i in 0..st.modeCount {
+        st.modes[i].x = math.FlushSubnormalF64(st.modes[i].x)
+        st.modes[i].y = math.FlushSubnormalF64(st.modes[i].y)
+    }
+}
+
+func flush_kit(s: &mut StudioKit) {
+    s.roomHPOutL = math.FlushSubnormalF64(s.roomHPOutL)
+    s.roomHPOutR = math.FlushSubnormalF64(s.roomHPOutR)
+    s.dcOutL = math.FlushSubnormalF64(s.dcOutL)
+    s.dcOutR = math.FlushSubnormalF64(s.dcOutR)
+    for i in 0..4 {
+        s.fdnLP[i] = math.FlushSubnormalF64(s.fdnLP[i])
+    }
+    s.punchFastL = math.FlushSubnormalF64(s.punchFastL)
+    s.punchFastR = math.FlushSubnormalF64(s.punchFastR)
+    s.punchSlowL = math.FlushSubnormalF64(s.punchSlowL)
+    s.punchSlowR = math.FlushSubnormalF64(s.punchSlowR)
+    if !s.modern {
+        return
+    }
+    s.toneL.z1 = math.FlushSubnormalF64(s.toneL.z1)
+    s.toneL.z2 = math.FlushSubnormalF64(s.toneL.z2)
+    s.toneR.z1 = math.FlushSubnormalF64(s.toneR.z1)
+    s.toneR.z2 = math.FlushSubnormalF64(s.toneR.z2)
+    s.lofiLPL.z1 = math.FlushSubnormalF64(s.lofiLPL.z1)
+    s.lofiLPL.z2 = math.FlushSubnormalF64(s.lofiLPL.z2)
+    s.lofiLPR.z1 = math.FlushSubnormalF64(s.lofiLPR.z1)
+    s.lofiLPR.z2 = math.FlushSubnormalF64(s.lofiLPR.z2)
+    var ep = s.earlyPos
+    for i in 0..256 {
+        if ep == 0 {
+            ep = 4800
+        }
+        ep -= 1
+        s.earlyBufL[ep] = math.FlushSubnormalF64(s.earlyBufL[ep])
+        s.earlyBufR[ep] = math.FlushSubnormalF64(s.earlyBufR[ep])
+    }
+    for i in 0..4 {
+        var pos = s.fdnPos[i]
+        for j in 0..256 {
+            if pos == 0 {
+                pos = s.fdnLen[i]
+            }
+            pos -= 1
+            s.fdnBuf[i][pos] = math.FlushSubnormalF64(s.fdnBuf[i][pos])
+        }
+    }
+    for i in 0..11 {
+        flush_strike(&mut s.strikes[i])
+        flush_strike(&mut s.oldStrikes[i])
+    }
+}
+
+func stroke_frame(st: &mut KitStrike, i: usize, modern: bool) -> Stroke {
+    if modern {
+        return stereo_strike(st, i, hz)
+    }
+    return single_strike(st, i, hz)
+}
+
+func studio_frame(s: &mut StudioKit) -> Stroke {
+    s.frames += 1
+    let flush = (s.frames & 255) == 0
+    if flush {
+        flush_kit(s)
+    }
+    var dryL = 0.0
+    var dryR = 0.0
+    var roomInL = 0.0
+    var roomInR = 0.0
+    for lane in 0..11 {
+        let v = &mut lanes[lane]
+        if flush {
+            v.level = math.FlushSubnormalF64(v.level)
+        }
+        if v.alpha > 0.0 {
+            v.level += (v.target.Level - v.level) * v.alpha
+        }
+        if v.disabled || (!s.strikes[lane].active && s.fadeLeft[lane] == 0) {
+            continue
+        }
+        var hit = stroke_frame(&mut s.strikes[lane], lane, s.modern)
+        if s.fadeLeft[lane] > 0 {
+            let old = stroke_frame(&mut s.oldStrikes[lane], lane, s.modern)
+            let fade = (s.fadeLeft[lane] as f64) / (s.fadeFrames as f64)
+            hit.Mid += old.Mid * fade
+            hit.Side += old.Side * fade
+            s.fadeLeft[lane] -= 1
+            if s.fadeLeft[lane] == 0 {
+                s.oldStrikes[lane].active = false
+            }
+        }
+        let scale = s.layout.trims[lane] * v.level
+        var scaled = hit.Mid * scale
+        if !s.modern {
+            scaled = (hit.Mid * s.layout.trims[lane]) * v.level
+        }
+        let side = hit.Side * scale
+        let l = scaled * s.panL[lane] + side
+        let r = scaled * s.panR[lane] - side
+        dryL += l
+        dryR += r
+        roomInL += l * s.layout.sends[lane]
+        roomInR += r * s.layout.sends[lane]
+    }
+    let gains: [10]f64 = [0.42, -0.36, 0.31, -0.27, 0.25, -0.22, 0.19, -0.17, 0.15, -0.13]
+    let bL = dryL + (dryR * s.bleedCross)
+    let bR = dryR + (dryL * s.bleedCross)
+    let rInL = roomInL - s.roomHPInL + (s.roomHPPole * s.roomHPOutL)
+    let rInR = roomInR - s.roomHPInR + (s.roomHPPole * s.roomHPOutR)
+    s.roomHPInL = roomInL
+    s.roomHPOutL = rInL
+    s.roomHPInR = roomInR
+    s.roomHPOutR = rInR
+    var ep = s.earlyPos
+    s.earlyBufL[ep] = rInL
+    s.earlyBufR[ep] = rInR
+    var earlyL: f64
+    var earlyR: f64
+    for i in 0..10 {
+        let idx = (ep + 4800 - s.earlyTaps[i]) % 4800
+        let g = gains[i]
+        if (i & 1) == 0 {
+            earlyL += (s.earlyBufL[idx] * g)
+            earlyR += (s.earlyBufR[idx] * (g * 0.85))
+        } else {
+            earlyR += (s.earlyBufR[idx] * g)
+            earlyL += (s.earlyBufL[idx] * (g * 0.85))
+        }
+    }
+    ep += 1
+    if ep >= 4800 {
+        ep = 0
+    }
+    s.earlyPos = ep
+    var t: [4]f64
+    for i in 0..4 {
+        var p = s.fdnPos[i]
+        let v = s.fdnBuf[i][p]
+        s.fdnLP[i] += (s.fdnDampA * (v - s.fdnLP[i]))
+        t[i] = s.fdnLP[i] * s.fdnGain[i]
+    }
+    let sumAll = t[0] + t[1] + t[2] + t[3]
+    let halfSum = sumAll * 0.5
+    let h0 = halfSum - t[0]
+    let h1 = halfSum - t[1]
+    let h2 = halfSum - t[2]
+    let h3 = halfSum - t[3]
+    let injL = rInL * 0.65
+    let injR = rInR * 0.65
+    let inputs: [4]f64 = [
+        h0 + injL + (earlyL * 0.28),
+        h1 + injR + (earlyR * 0.28),
+        h2 - injL + (earlyL * 0.24),
+        h3 - injR + (earlyR * 0.24),
+    ]
+    for i in 0..4 {
+        var p = s.fdnPos[i]
+        s.fdnBuf[i][p] = inputs[i]
+        p += 1
+        if p >= s.fdnLen[i] {
+            p = 0
+        }
+        s.fdnPos[i] = p
+    }
+    let tailL = (t[0] + t[2]) * 0.5
+    let tailR = (t[1] + t[3]) * 0.5
+    let wetL = (earlyL * 0.58) + (tailL * 0.90)
+    let wetR = (earlyR * 0.58) + (tailR * 0.90)
+    var mixL = bL + (wetL * s.roomMix)
+    var mixR = bR + (wetR * s.roomMix)
+    var absL = math.abs(mixL)
+    var absR = math.abs(mixR)
+    s.punchFastL += (s.punchFastA * (absL - s.punchFastL))
+    s.punchSlowL += (s.punchSlowA * (absL - s.punchSlowL))
+    s.punchFastR += (s.punchFastA * (absR - s.punchFastR))
+    s.punchSlowR += (s.punchSlowA * (absR - s.punchSlowR))
+    let transL = math.max(0.0, s.punchFastL - s.punchSlowL)
+    let transR = math.max(0.0, s.punchFastR - s.punchSlowR)
+    let liftL = 1.0 + (s.punchMix * math.min(1.5, (transL * 4.0)))
+    let liftR = 1.0 + (s.punchMix * math.min(1.5, (transR * 4.0)))
+    mixL = mixL * liftL
+    mixR = mixR * liftR
+    mixL = biquad_step(&mut s.toneL, mixL)
+    mixR = biquad_step(&mut s.toneR, mixR)
+    if s.lofiBusLP {
+        mixL = biquad_step(&mut s.lofiLPL, mixL)
+        mixR = biquad_step(&mut s.lofiLPR, mixR)
+    }
+    // remove the offset after the nonlinear stage.
+    if !s.modern {
+        mixL = math.TanhPadeF64(mixL * s.outTrim * s.satDrive) * s.satNorm
+        mixR = math.TanhPadeF64(mixR * s.outTrim * s.satDrive) * s.satNorm
+    }
+    var l = mixL - s.dcInL + s.dcPole * s.dcOutL
+    var r = mixR - s.dcInR + s.dcPole * s.dcOutR
+    s.dcInL = mixL
+    s.dcInR = mixR
+    s.dcOutL = l
+    s.dcOutR = r
+    if s.modern {
+        l = math.TanhPadeF64(l * s.outTrim * s.satDrive) * s.satNorm
+        r = math.TanhPadeF64(r * s.outTrim * s.satDrive) * s.satNorm
+    }
+    return Stroke.{ Mid: math.FlushSubnormalF64(l), Side: math.FlushSubnormalF64(r) }
+}
+
+func studio_span(left: []mut f32, right: []mut f32) {
+    for i in 0..left.len {
+        let v = studio_frame(&mut acoustic)
+        left[i] = v.Mid as f32
+        right[i] = v.Side as f32
+        if acoustic.modern {
+            left[i] = math.FlushSubnormalF32(left[i])
+            right[i] = math.FlushSubnormalF32(right[i])
+        }
+    }
+}

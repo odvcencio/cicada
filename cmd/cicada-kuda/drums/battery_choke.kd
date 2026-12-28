@@ -1,0 +1,148 @@
+pkg cicada.drums
+
+import lib.math
+
+struct Palm {
+    Wait: usize,
+    Sequence: u64,
+    Thud: Rotor,
+    A: Rotor,
+    B: Rotor,
+    Sign: f32,
+    Force: f32,
+    Decay: f32,
+    LP: f32,
+    Low: f32,
+    Peak: f32,
+    Scrape: f32,
+    ScrapeLP: f32,
+    ScrapeHP: f32,
+    L: f32,
+    H: f32,
+    Drop: f32,
+}
+
+// Transport release damps the plate without introducing a hand impact.
+// An explicit choke also excites the palm and a short friction transient.
+func battery_off(lane: usize, contact: bool) {
+    let b = &mut line.Drums[lane]
+    b.Strokes.Count = 0
+    if !plate(b.Role) {
+        return
+    }
+    let p = &mut b.Bronze
+    if !contact && p.Damping != 0 {
+        return
+    }
+    p.Damping = p.Limit
+    let lo = p.Noise[0].Env
+    let mid = p.Noise[1].Env
+    if !contact || (lo <= 0.01 && mid <= 0.01 && p.Peak <= 0.01) {
+        return
+    }
+    let v = &mut p.Palm
+    v.Sequence += 1
+    let h = mix64(b.Seed ^ (v.Sequence * 0x63686f6bu64) ^ (b.Frames as u64))
+    let ratio = math.min(1.0, (p.Noise[2].Env as f64) / ((lo as f64) + (mid as f64) + 0.05))
+    var f = 98.0 + 98.0 * ratio + 18.0 * unit64(h)
+    var tau = 0.0044 - 0.002 * ratio
+    let hot = lo + mid > 0.52 || ratio > 0.11
+    if hot {
+        f = 185.0 + 35.0 * unit64(h)
+        tau = 0.0022
+    }
+    v.Thud = rotor(f, b.Rate)
+    v.Thud.Re = 0.0
+    v.Thud.Im = 1.0
+    v.Sign = 1.0
+    if hot {
+        v.Thud.Re = -0.85
+        v.Thud.Im = 0.52
+        v.Sign = -1.0
+    }
+    v.A = rotor(1350.0 + 550.0 * draw64(h ^ 0x53435231u64), b.Rate)
+    v.B = rotor(2900.0 + 1300.0 * draw64(h ^ 0x53435232u64), b.Rate)
+    v.L = cutoff(4800.0, b.Rate)
+    v.H = cutoff(1100.0, b.Rate)
+    v.Drop = fall(0.0034, b.Rate)
+    v.Low = cutoff(320.0, b.Rate)
+    v.Decay = fall(tau, b.Rate)
+    v.Wait = ((0.0018 + 0.0032 * draw64(h ^ 0x11u64)) * b.Rate) as usize
+    let level = math.min(0.34f32, math.max(p.Peak, 0.30f32 * (lo + mid)))
+    v.Peak = math.max(0.20f32, level)
+    v.Force = 0.68f32 * v.Peak
+    if lo + mid > 0.45 {
+        v.Peak = math.max(0.08f32, level)
+        v.Force = 0.56f32 * v.Peak
+    }
+    v.LP = 0.0
+    v.Scrape = 0.0
+    v.ScrapeLP = 0.0
+    v.ScrapeHP = 0.0
+}
+
+func scrape_rotate(v: &mut Rotor) {
+    rotate_phase(v, (1.0 - 0.5 * 0.00018 * 0.00018) as f32, -0.00018f32)
+    rotate(v)
+}
+
+func palm_noise(p: &mut Bronze, input: f32, white: f32) -> f32 {
+    let v = &mut p.Palm
+    if v.Wait > 0 {
+        v.Wait -= 1
+        if v.Wait == 0 {
+            v.Scrape = math.min(0.44f32, math.max(0.34f32, 1.05f32 * v.Peak))
+            if p.Noise[0].Env + p.Noise[1].Env > 0.45 {
+                v.Scrape = math.min(0.17f32, math.max(0.08f32, 0.48f32 * v.Peak))
+            }
+        }
+    }
+    var out = input
+    if v.Force > 0.0001 {
+        let x = ((white as f64) * 0.65 + (out as f64) * 0.45) as f32
+        v.LP = smooth(v.LP, x, v.Low)
+        rotate(&mut v.Thud)
+        out = ((out as f64) + ((v.Thud.Re * v.Sign * v.Force * 1.05f32) as f64) + ((v.LP * v.Sign * v.Force * 0.40f32) as f64)) as f32
+        v.Force *= v.Decay
+    }
+    if v.Scrape > 0.0001 {
+        let x = ((white as f64) * 0.55 + (out as f64) * 0.35) as f32
+        v.ScrapeLP = smooth(v.ScrapeLP, x, v.L)
+        v.ScrapeHP = smooth(v.ScrapeHP, v.ScrapeLP, v.H)
+        scrape_rotate(&mut v.A)
+        scrape_rotate(&mut v.B)
+        let osc = (v.A.Re * 0.55f32 + v.B.Re * 0.65f32) * (0.45f32 + 0.65f32 * white)
+        out = ((out as f64) + ((osc * v.Scrape * 1.95f32) as f64) + (((v.ScrapeLP - v.ScrapeHP) * v.Scrape * 1.55f32) as f64)) as f32
+        v.Scrape *= v.Drop
+    }
+    return out
+}
+
+func end_damping(b: &mut Battery) {
+    for i in 0..b.ModeCount {
+        b.Modes[i].Re = 0.0
+        b.Modes[i].Im = 0.0
+    }
+    let h = &mut b.Head
+    h.Tension = 0.0
+    h.Position = 0
+    h.Duration = 0
+    h.Force = 0.0
+    h.PrevX = 0.0
+    h.PrevY = 0.0
+    h.PrevModal = 0.0
+    h.WireEnv = 0.0
+    let p = &mut b.Bronze
+    p.Peak = 0.0
+    for i in 0..4 {
+        p.Noise[i].Env = 0.0
+        p.Noise[i].Bloom = 0.0
+        p.Indices[i] = 0
+    }
+    p.Noise[3].Filter.A = 0.0
+    p.Noise[3].Filter.B = 0.0
+    p.Noise[3].Filter.C = 0.0
+    for i in 0..p.Delay.len {
+        p.Delay[i] = 0.0
+    }
+}

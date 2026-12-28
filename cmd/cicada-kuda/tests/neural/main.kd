@@ -1,0 +1,124 @@
+pkg neuraltest
+
+import (
+    cicada.neural
+    lib.math
+)
+
+// A half-scale impulse at unity drive maps to Q15 input 16384. For
+// each tap its channel sum is the signed coefficient shifted by one.
+// The last two taps have zero readout for every active channel.
+func amplifier() -> i32 {
+    let pulse: [8]i32 = [12539, 7479, -126, 1488, 408, -177, 0, 0]
+    var state: neural.Amp
+    var input: [12]f32
+    var drive: [12]f32
+    var whole: [12]f32
+    var split: [12]f32
+    for i in 0..drive.len { drive[i] = 1.0 }
+    input[0] = 0.5
+    if !neural.Amplify(&mut state, input[..], drive[..], whole[..]) { return 1 }
+    for i in 0..pulse.len {
+        if whole[i] * 32768.0 != pulse[i] as f32 { return 2 }
+    }
+    for i in 8..whole.len { if whole[i] != 0.0 { return 3 } }
+    for i in 0..input.len {
+        input[i] = ((i as f32) - 6.0) / 4.0
+        drive[i] = (i as f32) - 2.0
+    }
+    state = neural.Amp.{}
+    if !neural.Amplify(&mut state, input[..], drive[..], whole[..]) { return 4 }
+    state = neural.Amp.{}
+    if !neural.Amplify(&mut state, input[..5], drive[..5], split[..5]) { return 5 }
+    split[5] = 3.0
+    if neural.Amplify(&mut state, input[..2], drive[..1], split[5..7]) || split[5] != 3.0 { return 6 }
+    if !neural.Amplify(&mut state, input[5..], drive[5..], split[5..]) { return 7 }
+    for i in 0..input.len {
+        if split[i] != whole[i] || whole[i] < -1.0 || whole[i] >= 1.0 { return 8 }
+    }
+    state = neural.Amp.{}
+    input[0] = math.f32_from_bits(0x7fc00000u32)
+    drive[0] = 1.0
+    drive[1] = 0.0
+    if !neural.Amplify(&mut state, input[..2], drive[..2], whole[..2]) { return 9 }
+    if whole[0] != 0.0 || whole[1] != 0.0 { return 10 }
+    return 0
+}
+
+func reed(rate: u32) -> i32 {
+    var state: neural.Reed
+    var hz: [257]f32
+    var level: [257]f32
+    var whole: [257]f32
+    var split: [257]f32
+    for i in 0..hz.len {
+        hz[i] = 500.0
+        level[i] = 0.5
+        if i > 63 { hz[i] = 300.0 + (i as f32) }
+        if i > 127 { level[i] = (i as f32) / 256.0 }
+    }
+    hz[51] = 0.0
+    level[87] = 0.0
+    hz[91] = math.f32_from_bits(0x7fc00000u32)
+    level[92] = hz[91]
+    if neural.Reset(&mut state, 0) { return 11 }
+    if !neural.Synthesize(&mut state, hz[..], level[..], split[..], false) { return 12 }
+    for i in 0..split.len { if split[i] != 0.0 { return 13 } }
+    if !neural.Reset(&mut state, rate) { return 14 }
+    if !neural.Synthesize(&mut state, hz[..], level[..], whole[..], false) { return 15 }
+    if whole[51] != 0.0 || whole[87] != 0.0 || whole[91] != 0.0 || whole[92] != 0.0 { return 16 }
+    if !neural.Reset(&mut state, rate) { return 17 }
+    let cuts: [9]usize = [0, 1, 63, 64, 65, 125, 129, 240, 257]
+    for i in 1..cuts.len {
+        let lo = cuts[i - 1]
+        let hi = cuts[i]
+        if !neural.Synthesize(&mut state, hz[lo..hi], level[lo..hi], split[lo..hi], false) { return 18 }
+        if i == 1 {
+            // Fixed-point prediction for 500000 millihertz and Q15
+            // loudness 16384, one frame into the 64-frame ramp.
+            let prediction: [9]i32 = [7183, 2867, 1764, 1308, 1037, 827, 661, 519, 257]
+            for j in 0..prediction.len {
+                if state.Target[j] != prediction[j] || state.Current[j] != prediction[j] / 64 { return 19 }
+            }
+        }
+    }
+    var nonzero = false
+    for i in 0..hz.len {
+        if whole[i] != split[i] || whole[i] < -1.0 || whole[i] >= 1.0 { return 20 }
+        if whole[i] != 0.0 { nonzero = true }
+    }
+    if !nonzero { return 21 }
+    var pitch2: [514]f32
+    var level2: [514]f32
+    var output: [514]f32
+    for i in 0..hz.len {
+        pitch2[2 * i] = hz[i]
+        level2[2 * i] = level[i]
+    }
+    if !neural.Reset(&mut state, rate) { return 22 }
+    output[0] = 3.0
+    if neural.Synthesize(&mut state, hz[..], level[..], output[..257], true) || output[0] != 3.0 { return 23 }
+    if neural.Synthesize(&mut state, hz[..2], level[..1], output[..2], false) { return 24 }
+    for i in 1..cuts.len {
+        let lo = 2 * cuts[i - 1]
+        let hi = 2 * cuts[i]
+        if !neural.Synthesize(&mut state, pitch2[lo..hi], level2[lo..hi], output[lo..hi], true) { return 25 }
+    }
+    var previous = 0.0f32
+    for i in 0..hz.len {
+        if output[2 * i] != (previous + whole[i]) * 0.5 || output[2 * i + 1] != whole[i] { return 26 }
+        previous = whole[i]
+    }
+    return 0
+}
+
+func main() -> i32 {
+    let result = amplifier()
+    if result != 0 { return result }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        let number = reed(rates[i])
+        if number != 0 { return number }
+    }
+    return 0
+}

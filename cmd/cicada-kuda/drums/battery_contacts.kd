@@ -1,0 +1,206 @@
+pkg cicada.drums
+
+import lib.math
+
+struct Contact {
+    Frame: usize,
+    Id: u64,
+    Hand: u64,
+    Take: u64,
+    Zone: u64,
+    Force: f32,
+    Pressure: f32,
+}
+
+struct StrokeQueue {
+    Pending: [64]Contact,
+    Count: usize,
+    Sequence: u64,
+    Next: u64,
+    Edge: u64,
+    Takes: [2]u64,
+    Last: usize,
+}
+
+func push_contact(q: &mut StrokeQueue, c: Contact) -> bool {
+    if q.Count == q.Pending.len {
+        return false
+    }
+    var pos = q.Count
+    var n = 0usize
+    for i in 0..q.Count {
+        let old = &q.Pending[i]
+        if c.Frame / 128 == old.Frame / 128 {
+            n += 1
+        }
+        if pos == q.Count && (c.Frame < old.Frame || (c.Frame == old.Frame && (c.Hand < old.Hand || (c.Hand == old.Hand && c.Id < old.Id)))) {
+            pos = i
+        }
+    }
+    if n >= 16 {
+        return false
+    }
+    var at = q.Count
+    while at > pos {
+        q.Pending[at] = q.Pending[at - 1]
+        at -= 1
+    }
+    q.Pending[pos] = c
+    q.Count += 1
+    return true
+}
+
+func new_contact(q: &mut StrokeQueue, frame: usize, velocity: u8, pressure: f32) -> Contact {
+    let hand = q.Next as usize
+    let c = Contact.{
+        Frame: frame,
+        Id: q.Sequence,
+        Hand: q.Next,
+        Take: q.Takes[hand],
+        Force: ((velocity as f64) / 127.0) as f32,
+        Pressure: pressure,
+    }
+    q.Takes[hand] = (q.Takes[hand] + 1) % 4
+    q.Next = 1 - q.Next
+    return c
+}
+
+func tap(q: &mut StrokeQueue, frame: usize, velocity: u8, pressure: f32, accent: bool) -> bool {
+    var c = new_contact(q, frame, velocity, pressure)
+    if !accent {
+        c.Zone = q.Edge
+    }
+    q.Edge = 1 - q.Edge
+    return push_contact(q, c)
+}
+
+const GOLDEN_STEP: u64 = 0x9e3779b97f4a7c15u64
+
+func roll_hash(seed: u64, id: u64, salt: u64) -> u64 {
+    return mix64(seed ^ (id * GOLDEN_STEP) ^ (salt * 0xbf58476d1ce4e5b9u64))
+}
+
+func milliseconds(ms: f64, rate: f64) -> usize {
+    return (rate * ms / 1000.0 + 0.5) as usize
+}
+
+// Each 79 ms buzz stroke contains one primary contact followed by
+// three or four pressure-dependent bounces at progressively shorter gaps.
+func buzz(q: &mut StrokeQueue, seed: u64, frame: usize, velocity: u8, pressure: f32, rate: f64) -> bool {
+    var c = new_contact(q, frame, velocity, pressure)
+    var delta = unit64(roll_hash(seed, c.Id, 0x101u64 + c.Hand)) * 6.0 - 3.0
+    if delta < 0.0 {
+        let early = milliseconds(math.max(-delta, 1.0), rate)
+        if early < frame {
+            c.Frame = frame - early
+        } else {
+            c.Frame = 0
+        }
+    } else {
+        c.Frame = frame + milliseconds(math.max(delta, 1.0), rate)
+    }
+    c.Zone = 1
+    c.Id = c.Id ^ seed
+    if c.Id == 0 {
+        c.Id = 1
+    }
+    let id = c.Id
+    let force = ((velocity as f64) / 127.0) * (0.68 + 0.24 * unit64(roll_hash(seed, id, 0x202)))
+    c.Force = force as f32
+    if !push_contact(q, c) {
+        return false
+    }
+    let ratio = 0.68 + 0.20 * unit64(roll_hash(seed, id, 0x203))
+    let count = 3usize + ((roll_hash(seed, id, 0x200) % 2) as usize)
+    var gap = 12.0 + 7.5 * unit64(roll_hash(seed, id, 0x201))
+    var weights: [4]f64
+    var value = 1.0
+    var sum = 0.0
+    for j in 0..count {
+        let shrink = 0.62 + 0.18 * unit64(roll_hash(seed, id + ((j + 1) as u64), 0x204))
+        value = ((value * shrink) as f32) as f64
+        weights[j] = value
+        sum += ((value * value) as f32) as f64
+    }
+    let norm = 1.0 / math.PowF64(sum, 0.5)
+    for j in 0..count {
+        c.Frame += milliseconds(gap, rate)
+        if c.Frame >= frame + milliseconds(80.0, rate) {
+            break
+        }
+        c.Force = (force * math.ClampF64(weights[j] * norm, 0.05, 0.95)) as f32
+        c.Id += 1
+        if !push_contact(q, c) {
+            return false
+        }
+        gap = ((gap * ratio) as f32) as f64
+    }
+    return true
+}
+
+func velocity_scale(v: u8, level: f64) -> u8 {
+    return math.ClampF64((v as f64) * level + 0.5, 1.0, 127.0) as u8
+}
+
+func battery_hit(lane: usize, velocity: u8, accent: bool) {
+    if velocity == 0 {
+        return
+    }
+    let b = &mut line.Drums[lane]
+    let q = &mut b.Strokes
+    let frame = line.Frame
+    let age = frame - q.Last
+    let rate = b.Rate
+    var vel = velocity
+    if accent {
+        vel = 127
+    }
+    let rolled = b.Role == SNARE || b.Role == CONCERT_SNARE || kettledrum(b.Role)
+    let press = rolled && q.Sequence > 0 && age <= ((0.055 * rate) as usize)
+    var pressure: f32 = 0.5
+    var ok = false
+    q.Sequence += 1
+    if q.Count >= 48 {
+        q.Count = 0
+    }
+    if press {
+        pressure = 0.78f32 + 0.16f32 * (vel as f32) / 127.0f32
+        let dense = age < ((0.026 * rate) as usize)
+        let salt = lane_seed(lane)
+        let seed = (salt << 32) | ((((lane + 1) as u32) * 0x9e3779b9) as u64)
+        let h = (salt << 32) ^ (q.Sequence * GOLDEN_STEP)
+        var span = 0.007
+        if dense {
+            span = 0.014
+        }
+        let shift = (((h & 0xffffu64) as f64) / 65536.0 * span * rate) as usize
+        vel = velocity_scale(vel, 0.84 + 0.21 * (((h >> 16) & 0xffffu64) as f64) / 65536.0)
+        var factor = 0.93
+        if q.Sequence % 2 == 0 {
+            factor = 1.07
+        }
+        if !dense {
+            let drift = (salt << 32) ^ ((q.Sequence >> 2) * GOLDEN_STEP)
+            factor = 0.97 + 0.06 * (((drift >> 8) & 0xffffu64) as f64) / 65536.0
+        }
+        vel = velocity_scale(vel, factor)
+        ok = buzz(q, seed, frame + shift, vel, pressure, rate)
+    } else {
+        if accent {
+            pressure = 0.8
+            if snare_wires(b.Role) {
+                pressure = 0.66
+            }
+        }
+        ok = tap(q, frame, vel, pressure, accent)
+    }
+    if !ok {
+        q.Count = 0
+        tap(q, frame, vel, pressure, false)
+    }
+    q.Last = frame
+}
+
+func lane_seed(lane: usize) -> u64 {
+    return ((line.Drums[lane].Seed as u32) ^ (((lane + 1) as u32) * 0x9e3779b9)) as u64
+}

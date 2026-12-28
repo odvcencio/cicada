@@ -1,0 +1,260 @@
+pkg cicada.drums
+
+import lib.math
+
+func classic_start(
+    st: &mut KitStrike,
+    lane: usize,
+    fs: f64,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    jitter: f64,
+) {
+    if lane == BD {
+        classic_kick(st, fs, prof, tuneEff, decEff)
+    } else if lane == SD {
+        classic_snare(st, fs, prof, tuneEff, decEff)
+    } else if lane == CH || lane == OH || lane == CB || lane == CY {
+        classic_metal(st, lane, fs, prof, tuneEff, decEff, jitter)
+    } else if lane == RS {
+        classic_rim(st, fs, tuneEff, decEff)
+    } else if lane == CP {
+        classic_clap(st, fs, tuneEff, decEff, jitter)
+    } else if lane == LT || lane == MT || lane == HT {
+        classic_tom(st, lane, fs, prof, tuneEff, decEff)
+    }
+}
+
+func classic_kick(st: &mut KitStrike, fs: f64, prof: &KitProfile, tuneEff: f64, decEff: f64) {
+    var f0 = prof.kickHz * tuneEff
+    if f0 < 36 {
+        f0 = 36
+    }
+    if f0 > 130 {
+        f0 = 130
+    }
+    st.freqBase = f0
+    st.pitchFast = 2.6 + (1.0 * st.hardness)
+    st.pitchSlow = 0.42
+    st.fastDec = math.ExpF64(-1.0 / (0.015 * fs))
+    st.slowDec = math.ExpF64(-1.0 / (0.048 * fs))
+    st.bodyAmp = 0.92 * st.vel
+    let bTau = prof.kickDecay * decEff
+    st.bodyDec = math.ExpF64(-1.0 / (bTau * fs))
+    st.knockAmp = 0.24 * st.vel
+    st.knockDec = math.ExpF64(-1.0 / (0.028 * fs))
+    st.clickAmp = (prof.kickClick * st.vel) * (0.35 + (0.65 * st.hardness))
+    st.clickDec = math.ExpF64(-1.0 / (0.0055 * fs))
+    let clickHz = 1800.0 + (2400.0 * st.hardness)
+    st.bp0 = strike_bandpass(clickHz, 0.95, fs)
+    st.bp1 = strike_bandpass(3800.0 + (1800.0 * st.hardness), 1.2, fs)
+    st.notch = strike_peaking(300.0, 1.4, -4.5, fs)
+    st.maxAge = ((bTau * 7.0) * fs) as i32
+}
+
+func classic_snare(st: &mut KitStrike, fs: f64, prof: &KitProfile, tuneEff: f64, decEff: f64) {
+    var f0 = prof.snareHz * tuneEff
+    // 5 resonant maple/brass shell + membrane modes.
+    let ratios: [5]f64 = [1.0, 1.5933, 2.1355, 2.6531, 3.155]
+    let weights: [5]f64 = [0.52, 0.30, 0.20 * (0.5 + (0.5 * prof.snareRing)), 0.14, 0.10]
+    var baseTau = prof.snareDecay * decEff
+    st.modeCount = 5
+    for i in 0..5 {
+        var freq = f0 * ratios[i]
+        if freq >= (0.42 * fs) {
+            continue
+        }
+        var tau = baseTau / (1.0 + (0.42 * (i as f64)))
+        if i == 0 {
+            tau = baseTau * 0.78
+        }
+        let rho = math.ExpF64(-1.0 / (tau * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (weights[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.bendEnv = 0.08 + (0.08 * st.hardness)
+    st.bendDec = math.ExpF64(-1.0 / (0.009 * fs))
+    // Crisp 1.1 ms hickory stick-head crack impulse.
+    st.stickAmp = 0.62 * st.vel * (0.35 + (0.65 * st.hardness))
+    st.stickDec = math.ExpF64(-1.0 / (0.0011 * fs))
+    let wireScale = (prof.snareWire * st.vel) * (0.28 + (0.72 * st.hardness))
+    st.wireEnv = wireScale
+    let wireTau = (0.088 * decEff) * (0.72 + (0.35 * prof.snareWire))
+    st.wireDec = math.ExpF64(-1.0 / (wireTau * fs))
+    st.wireFollowA = 1.0 - math.ExpF64(-1.0 / (0.0012 * fs))
+    st.wireGain = (0.28 * prof.snareWire) * (0.35 + (0.65 * st.hardness))
+    st.bp0 = strike_bandpass(1850.0, 0.9, fs)
+    st.bp1 = strike_bandpass(4650.0, 0.85, fs)
+    st.bp2 = strike_bandpass(8800.0 + (1400.0 * st.hardness), 0.75, fs)
+    st.maxAge = ((math.max(baseTau, wireTau) * 7.5) * fs) as i32
+}
+
+func classic_metal(
+    st: &mut KitStrike,
+    lane: usize,
+    fs: f64,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    jitter: f64,
+) {
+    var bronzeBase: f64
+    var tauMetal: f64
+    var tauWash: f64
+    var hpCut: f64
+    var bodyHz: f64
+    var airHz: f64
+    var bright: f64
+    if lane == CH {
+        bronzeBase = 520.0 * tuneEff
+        tauMetal = 0.036 * prof.hatDecay * decEff
+        tauWash = 0.044 * prof.hatDecay * decEff
+        hpCut = 3200.0
+        bodyHz = 5400.0
+        airHz = 10400.0
+        bright = prof.hatBright
+        st.pingAmp = 0.28 * st.vel * (0.4 + (0.6 * st.hardness))
+        st.pingDec = math.ExpF64(-1.0 / (0.0012 * fs))
+        st.metalAmp = 0.26 * st.vel
+        st.washAmp = 0.62 * st.vel * (0.35 + (0.65 * st.hardness))
+    } else if lane == OH {
+        bronzeBase = 485.0 * tuneEff
+        tauMetal = 0.26 * prof.hatDecay * decEff
+        tauWash = 0.34 * prof.hatDecay * decEff
+        hpCut = 2600.0
+        bodyHz = 4800.0
+        airHz = 9600.0
+        bright = prof.hatBright
+        st.pingAmp = 0.24 * st.vel * (0.4 + (0.6 * st.hardness))
+        st.pingDec = math.ExpF64(-1.0 / (0.0015 * fs))
+        st.metalAmp = 0.28 * st.vel
+        st.washAmp = 0.56 * st.vel * (0.35 + (0.65 * st.hardness))
+    } else if lane == CB {
+        bronzeBase = 420.0 * tuneEff
+        tauMetal = 0.85 * decEff
+        tauWash = 0.58 * decEff
+        hpCut = 2200.0
+        bodyHz = 3650.0
+        airHz = 8200.0
+        bright = prof.rideBright
+        st.pingAmp = 0.56 * st.vel * (0.45 + (0.55 * st.hardness))
+        st.pingDec = math.ExpF64(-1.0 / (0.0055 * fs))
+        st.metalAmp = 0.32 * st.vel
+        st.washAmp = 0.34 * st.vel * (0.35 + (0.65 * st.hardness))
+    } else if lane == CY {
+        bronzeBase = 370.0 * tuneEff
+        tauMetal = prof.crashDecay * 0.85 * decEff
+        tauWash = prof.crashDecay * decEff
+        hpCut = 1850.0
+        bodyHz = 3400.0
+        airHz = 8800.0
+        bright = (prof.hatBright + prof.rideBright) * 0.5
+        st.pingAmp = 0.22 * st.vel
+        st.pingDec = math.ExpF64(-1.0 / (0.003 * fs))
+        st.metalAmp = 0.28 * st.vel
+        st.washAmp = 0.68 * st.vel * (0.35 + (0.65 * st.hardness))
+    }
+    let bronzeRatios: [10]f64 = [6.17, 7.83, 9.41, 11.27, 13.09, 15.63, 18.17, 21.43, 24.89, 28.91]
+    for i in 0..10 {
+        var freq = bronzeBase * bronzeRatios[i]
+        let maxF = 0.42 * fs
+        while freq > maxF {
+            freq *= 0.6180339887
+        }
+        st.metalFreq[i] = freq / fs
+        st.metalPhase[i] = ((i as f64) * 0.173) + (0.09 * jitter)
+    }
+    st.metalDec = math.ExpF64(-1.0 / (tauMetal * fs))
+    st.washDec = math.ExpF64(-1.0 / (tauWash * fs))
+    st.hpA = 1.0 - math.ExpF64((-2 * 3.141592653589793) * (math.min(hpCut, (0.35 * fs)) / fs))
+    st.bp0 = strike_bandpass(math.min(bodyHz * bright, (0.39 * fs)), 0.78, fs)
+    st.bp1 = strike_bandpass(math.min(airHz * bright, (0.41 * fs)), 0.68, fs)
+    if lane == CB {
+        st.bp2 = strike_bandpass(math.min(3400.0 * bright, (0.39 * fs)), 3.2, fs) // ride stick-tip ping
+    } else {
+        st.bp2 = strike_bandpass(math.min(4200.0 * bright, (0.39 * fs)), 2.8, fs) // stick tip ping
+    }
+    st.maxAge = ((math.max(tauMetal, tauWash) * 6.8) * fs) as i32
+}
+
+func classic_rim(st: &mut KitStrike, fs: f64, tuneEff: f64, decEff: f64) {
+    let rimHz: [3]f64 = [660.0, 1520.0, 3350.0]
+    let rimW: [3]f64 = [0.58, 0.44, 0.28]
+    let rimTau: [3]f64 = [0.022, 0.015, 0.009]
+    st.modeCount = 3
+    for i in 0..3 {
+        var freq = rimHz[i] * tuneEff
+        let rho = math.ExpF64(-1.0 / ((rimTau[i] * decEff) * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (rimW[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.stickAmp = 0.55 * st.vel
+    st.stickDec = math.ExpF64(-1.0 / (0.0009 * fs))
+    st.bp0 = strike_bandpass(2400.0, 1.4, fs)
+    st.maxAge = ((0.18 * decEff) * fs) as i32
+}
+
+func classic_clap(st: &mut KitStrike, fs: f64, tuneEff: f64, decEff: f64, jitter: f64) {
+    // 5 micro-staggered natural hand-slap bursts + tight palm room tail.
+    let delaysMS: [5]f64 = [0.0, 8.2, 16.9, 24.4, 32.8]
+    let gains: [5]f64 = [0.82, 0.94, 0.88, 0.72, 0.62]
+    for i in 0..5 {
+        var ms = delaysMS[i] + (1.1 * jitter)
+        if ms < 0 {
+            ms = 0
+        }
+        st.clapTime[i] = ((ms * fs) / 1000.0) as i32
+        st.clapGain[i] = gains[i] * st.vel
+    }
+    st.clapTail = 0.52 * st.vel
+    st.clapDec = math.ExpF64(-1.0 / ((0.072 * decEff) * fs))
+    st.bp0 = strike_bandpass(1180.0 * tuneEff, 1.05, fs)
+    st.bp1 = strike_bandpass(2250.0 * tuneEff, 1.1, fs)
+    st.maxAge = ((0.55 * decEff) * fs) as i32
+}
+
+func classic_tom(st: &mut KitStrike, lane: usize, fs: f64, prof: &KitProfile, tuneEff: f64, decEff: f64) {
+    var baseHz = 126.0
+    if lane == LT {
+        baseHz = 88.0
+    } else if lane == HT {
+        baseHz = 176.0
+    }
+    var f0 = (baseHz * prof.tomScale) * tuneEff
+    let ratios: [5]f64 = [1.0, 1.5933, 2.1355, 2.6531, 2.9173]
+    let weights: [5]f64 = [0.66, 0.38, 0.26, 0.17, 0.11]
+    var baseTau = (0.32 * prof.tomDecay) * decEff
+    if lane == LT {
+        baseTau *= 1.25
+    } else if lane == HT {
+        baseTau *= 0.82
+    }
+    st.modeCount = 5
+    for i in 0..5 {
+        var freq = f0 * ratios[i]
+        if freq >= (0.42 * fs) {
+            continue
+        }
+        var tau = baseTau / (1.0 + (0.35 * (i as f64)))
+        let rho = math.ExpF64(-1.0 / (tau * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (weights[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.bendEnv = 0.11 + (0.08 * st.hardness)
+    st.bendDec = math.ExpF64(-1.0 / (0.018 * fs))
+    st.stickAmp = 0.32 * st.vel * (0.4 + (0.6 * st.hardness))
+    st.stickDec = math.ExpF64(-1.0 / (0.0028 * fs))
+    st.wireEnv = 0.26 * st.vel * (0.35 + (0.65 * st.hardness))
+    st.wireDec = math.ExpF64(-1.0 / (0.016 * fs))
+    st.bp0 = strike_bandpass(2100.0 + (900.0 * st.hardness), 1.1, fs)
+    st.bp1 = strike_bandpass(750.0 + (350.0 * st.hardness), 0.9, fs)
+    st.notch = strike_peaking(340.0, 1.3, -3.5, fs)
+    st.maxAge = ((baseTau * 7.0) * fs) as i32
+}

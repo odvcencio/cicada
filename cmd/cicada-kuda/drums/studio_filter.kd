@@ -1,0 +1,89 @@
+pkg cicada.drums
+
+import lib.math
+
+func strike_noise(st: &mut KitStrike) -> f64 {
+    var x = st.rng
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    st.rng = x
+    return ((x as i32) as f64) / 2147483648.0
+}
+
+func cycle_phase(phase: f64) -> f64 {
+    if phase >= 1.0 {
+        return phase - 1.0
+    }
+    return phase
+}
+
+func biquad_step(b: &mut DrumBiquad, x: f64) -> f64 {
+    let y = b.b0 * x + b.z1
+    b.z1 = b.b1 * x - b.a1 * y + b.z2
+    b.z2 = b.b2 * x - b.a2 * y
+    return y
+}
+
+func strike_bandpass(fc: f64, q: f64, rate: f64) -> DrumBiquad {
+    let f = math.max(20.0, math.min(fc, 0.43 * rate))
+    let pair = math.SinCosF64(6.283185307179586 * (f / rate))
+    let alpha = pair.sin / (2.0 * math.max(0.25, q))
+    let inv = 1.0 / (1.0 + alpha)
+    return DrumBiquad.{
+        b0: alpha * inv,
+        b2: -(alpha * inv),
+        a1: (-2.0 * pair.cos) * inv,
+        a2: (1.0 - alpha) * inv,
+    }
+}
+
+func strike_peaking(fc: f64, q: f64, gain: f64, rate: f64) -> DrumBiquad {
+    let f = math.max(20.0, math.min(fc, 0.43 * rate))
+    let pair = math.SinCosF64(6.283185307179586 * (f / rate))
+    let alpha = pair.sin / (2.0 * q)
+    let a = math.PowF64(10.0, gain / 40.0)
+    let inv = 1.0 / (1.0 + alpha / a)
+    let b1 = (-2.0 * pair.cos) * inv
+    return DrumBiquad.{
+        b0: (1.0 + alpha * a) * inv,
+        b1: b1,
+        b2: (1.0 - alpha * a) * inv,
+        a1: b1,
+        a2: (1.0 - alpha / a) * inv,
+    }
+}
+
+func drum_shelf(gain: f64, rate: f64) -> DrumBiquad {
+    let pair = math.SinCosF64(6.283185307179586 * (3200.0 / rate))
+    let a = math.PowF64(10.0, gain / 40.0)
+    let slope = 2.0 * math.sqrt(a) * (pair.sin / 1.4142135623730951)
+    let plus = a + 1.0
+    let minus = a - 1.0
+    let c = pair.cos
+    let inv = 1.0 / (plus - minus * c + slope)
+    return DrumBiquad.{
+        b0: (a * (plus + minus * c + slope)) * inv,
+        b1: (-2.0 * a * (minus + plus * c)) * inv,
+        b2: (a * (plus + minus * c - slope)) * inv,
+        a1: (2.0 * (minus - plus * c)) * inv,
+        a2: (plus - minus * c - slope) * inv,
+    }
+}
+
+func drum_lowpass(freq: f64, rate: f64) -> DrumBiquad {
+    let pair = math.SinCosF64(6.283185307179586 * (freq / rate))
+    let alpha = pair.sin / 1.4142135623730951
+    let inv = 1.0 / (1.0 + alpha)
+    let b = ((1.0 - pair.cos) * 0.5) * inv
+    return DrumBiquad.{
+        b0: b,
+        b1: (1.0 - pair.cos) * inv,
+        b2: b,
+        a1: (-2.0 * pair.cos) * inv,
+        a2: (1.0 - alpha) * inv,
+    }
+}

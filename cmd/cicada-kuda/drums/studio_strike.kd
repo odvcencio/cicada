@@ -1,0 +1,519 @@
+pkg cicada.drums
+
+import lib.math
+
+func single_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
+    if !st.active {
+        return Stroke.{  }
+    }
+    var audio: f64
+    if lane == BD {
+        let freq = st.freqBase * (1.0 + st.pitchFast + st.pitchSlow)
+        st.phase0 = cycle_phase(st.phase0 + freq / fs)
+        st.phase1 = cycle_phase(st.phase1 + (freq + freq) / fs)
+        st.pitchFast = st.pitchFast * st.fastDec
+        st.pitchSlow = st.pitchSlow * st.slowDec
+        let s1 = math.SinPiF64((2 * st.phase0))
+        let s2 = 0.16 * math.SinPiF64((2 * st.phase1))
+        let body = (s1 + s2) * st.bodyAmp
+        st.bodyAmp = st.bodyAmp * st.bodyDec
+        let knock = math.SinPiF64((2 * st.phase1)) * st.knockAmp
+        st.knockAmp = st.knockAmp * st.knockDec
+        var click = 0.0
+        if st.clickAmp > 1.0e-6 {
+            let n = strike_noise(st) * st.clickAmp
+            click = (biquad_step(&mut st.bp0, n) * 0.65) + (biquad_step(&mut st.bp1, n) * 0.48)
+            st.clickAmp = st.clickAmp * st.clickDec
+        }
+        let raw = body + knock + (click * 0.85)
+        audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.25))
+    } else if lane == SD {
+        var shell: f64
+        let bend = 1.0 + st.bendEnv
+        st.bendEnv = st.bendEnv * st.bendDec
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            // Pitch bend applies during the first 600 frames.
+            let c = m.c
+            let sn = m.s
+            if st.age < 600 && bend > 1.001 {
+                let snBend = math.min(0.99, (sn * bend))
+                let x = (c * m.x) - (snBend * m.y)
+                let y = (snBend * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            } else {
+                let x = (c * m.x) - (sn * m.y)
+                let y = (sn * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            }
+            shell += m.y
+        }
+        // Hickory stick-head crack impulse.
+        var stick: f64
+        if st.stickAmp > 1.0e-6 {
+            stick = strike_noise(st) * st.stickAmp
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        // Nonlinear membrane envelope drives sympathetic bottom snare wires.
+        let absShell = math.abs(shell)
+        st.wireFollow += (st.wireFollowA * (absShell - st.wireFollow))
+        let wireDrive = st.wireEnv + (st.wireGain * st.wireFollow)
+        st.wireEnv = st.wireEnv * st.wireDec
+        var wires: f64
+        if wireDrive > 1.0e-6 {
+            let n = strike_noise(st) * wireDrive
+            let w0 = biquad_step(&mut st.bp0, n)
+            let w1 = biquad_step(&mut st.bp1, n)
+            let w2 = biquad_step(&mut st.bp2, n)
+            wires = (w0 * 0.44) + (w1 * 0.92) + (w2 * 0.68)
+        }
+        audio = math.TanhPadeF64((((shell * 0.60) + (stick * 0.46) + (wires * 1.12)) * 1.15))
+    } else if lane == CH || lane == OH || lane == CB || lane == CY {
+        var metal: f64
+        if st.metalAmp > 1.0e-6 {
+            // Pair ten partials into five FM oscillators.
+            for pair in 0..5 {
+                let i = 2 * pair
+                var p0 = st.metalPhase[i] + st.metalFreq[i]
+                if p0 >= 1.0 {
+                    p0 -= 1.0
+                }
+                var p1 = st.metalPhase[i + 1] + st.metalFreq[i + 1]
+                if p1 >= 1.0 {
+                    p1 -= 1.0
+                }
+                st.metalPhase[i] = p0
+                st.metalPhase[i + 1] = p1
+                let modulation = math.SinPiF64((2 * p1))
+                let carArg = (2 * 3.141592653589793 * p0) + (1.35 * modulation)
+                metal += math.SinRadiansF64(carArg)
+            }
+            metal = metal * (st.metalAmp * 0.22)
+            st.metalAmp = st.metalAmp * st.metalDec
+        }
+        var wash: f64
+        if st.washAmp > 1.0e-6 {
+            let n = strike_noise(st) * st.washAmp
+            let w0 = biquad_step(&mut st.bp0, n)
+            let w1 = biquad_step(&mut st.bp1, n)
+            wash = (w0 * 0.48) + (w1 * 0.82)
+            st.washAmp = st.washAmp * st.washDec
+        }
+        var ping: f64
+        if st.pingAmp > 1.0e-6 {
+            ping = biquad_step(&mut st.bp2, strike_noise(st) * st.pingAmp)
+            st.pingAmp = st.pingAmp * st.pingDec
+        }
+        let sum = metal + wash + ping
+        st.hpState1 += (st.hpA * (sum - st.hpState1))
+        let h1 = sum - st.hpState1
+        st.hpState2 += (st.hpA * (h1 - st.hpState2))
+        audio = h1 - st.hpState2
+    } else if lane == RS {
+        var wood: f64
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            let x = (m.c * m.x) - (m.s * m.y)
+            let y = (m.s * m.x) + (m.c * m.y)
+            m.x = x * m.r
+            m.y = y * m.r
+            wood += m.y
+        }
+        var click: f64
+        if st.stickAmp > 1.0e-6 {
+            click = biquad_step(&mut st.bp0, strike_noise(st) * st.stickAmp)
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        audio = math.TanhPadeF64((((wood * 0.85) + (click * 0.65)) * 1.1))
+    } else if lane == CP {
+        var env: f64
+        for i in 0..5 {
+            let d = st.age - st.clapTime[i]
+            if d >= 0 && d < 900 {
+                let tSec = (d as f64) / fs
+                env += (st.clapGain[i] * math.ExpF64(-tSec / 0.0045))
+            }
+        }
+        if st.age >= st.clapTime[2] {
+            env += st.clapTail
+            st.clapTail = st.clapTail * st.clapDec
+        }
+        let n = strike_noise(st) * env
+        let c0 = biquad_step(&mut st.bp0, n)
+        let c1 = biquad_step(&mut st.bp1, n)
+        audio = math.TanhPadeF64((((c0 * 0.62) + (c1 * 0.68)) * 0.95))
+    } else if lane == LT || lane == MT || lane == HT {
+        var shell: f64
+        let bend = 1.0 + st.bendEnv
+        st.bendEnv = st.bendEnv * st.bendDec
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            let c = m.c
+            let sn = m.s
+            if st.age < 1800 && bend > 1.001 {
+                let snBend = math.min(0.99, (sn * bend))
+                let x = (c * m.x) - (snBend * m.y)
+                let y = (snBend * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            } else {
+                let x = (c * m.x) - (sn * m.y)
+                let y = (sn * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            }
+            shell += m.y
+        }
+        var stick: f64
+        if st.stickAmp > 1.0e-6 {
+            stick = biquad_step(&mut st.bp0, strike_noise(st) * st.stickAmp)
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        var headNoise = 0.0
+        if st.wireEnv > 1.0e-6 {
+            headNoise = biquad_step(&mut st.bp1, strike_noise(st) * st.wireEnv)
+            st.wireEnv = st.wireEnv * st.wireDec
+        }
+        let raw = (shell * 0.80) + (stick * 0.58) + (headNoise * 0.45)
+        audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.15))
+    }
+    // The staggered clap has its own attack. Ramp other lanes for 24 frames.
+    if lane != CP && st.age < 24 {
+        audio = audio * (((st.age + 1) as f64) / 24.0)
+    }
+    if st.chokeLeft > 0 {
+        audio = audio * ((st.chokeLeft as f64) / (st.chokeFrames as f64))
+        st.chokeLeft -= 1
+        if st.chokeLeft == 0 {
+            st.active = false
+        }
+    }
+    audio = audio * st.accentGain
+    st.age += 1
+    if st.age >= st.maxAge {
+        st.active = false
+    }
+    return Stroke.{ Mid: audio }
+}
+
+func stereo_strike(st: &mut KitStrike, lane: usize, fs: f64) -> Stroke {
+    if !st.active {
+        return Stroke.{  }
+    }
+    var audio: f64
+    var side: f64
+    if lane == BD {
+        let freq = st.freqBase * (1.0 + st.pitchFast + st.pitchSlow)
+        st.phase0 = cycle_phase(st.phase0 + freq / fs)
+        st.phase1 = cycle_phase(st.phase1 + (freq + freq) / fs)
+        st.phase2 = cycle_phase(st.phase2 + (3.0 * freq) / fs)
+        st.pitchFast = st.pitchFast * st.fastDec
+        st.pitchSlow = st.pitchSlow * st.slowDec
+        let s1 = math.SinPiF64((2 * st.phase0)) * st.bodyAmp
+        let s2 = math.SinPiF64((2 * st.phase1)) * st.harm2Amp
+        let s3 = math.SinPiF64((2 * st.phase2)) * st.harm3Amp
+        st.bodyAmp = st.bodyAmp * st.bodyDec
+        st.harm2Amp = st.harm2Amp * st.harm2Dec
+        st.harm3Amp = st.harm3Amp * st.harm3Dec
+        let knock = math.SinPiF64((2 * st.phase1)) * st.knockAmp
+        st.knockAmp = st.knockAmp * st.knockDec
+        var skin: f64
+        var skinSide: f64
+        if st.useSkinModes {
+            for i in 0..st.modeCount {
+                let m = &mut st.modes[i]
+                let x = (m.c * m.x) - (m.s * m.y)
+                let y = (m.s * m.x) + (m.c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+                skin += m.y
+                if i == 1 {
+                    skinSide += m.y
+                } else if i == 2 {
+                    skinSide -= m.y
+                }
+            }
+        }
+        var click = 0.0
+        if st.clickAmp > 1.0e-6 {
+            let n = strike_noise(st) * st.clickAmp
+            click = (biquad_step(&mut st.bp0, n) * 0.65) + (biquad_step(&mut st.bp1, n) * 0.48)
+            st.clickAmp = st.clickAmp * st.clickDec
+        }
+        let raw = s1 + s2 + s3 + knock + skin + (click * 0.85)
+        audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * st.bdDrive))
+        if st.sideGain > 0 {
+            side = skinSide * st.sideGain
+        }
+    } else if lane == SD {
+        var shell: f64
+        var shellSide: f64
+        let bend = 1.0 + st.bendEnv
+        st.bendEnv = st.bendEnv * st.bendDec
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            let c = m.c
+            let sn = m.s
+            if st.age < 600 && bend > 1.001 {
+                let snBend = math.min(0.99, (sn * bend))
+                let x = (c * m.x) - (snBend * m.y)
+                let y = (snBend * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            } else {
+                let x = (c * m.x) - (sn * m.y)
+                let y = (sn * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            }
+            shell += m.y
+            if i == 2 {
+                shellSide += m.y
+            } else if i == 3 {
+                shellSide -= m.y
+            }
+        }
+        var stick: f64
+        if st.stickAmp > 1.0e-6 {
+            stick = strike_noise(st) * st.stickAmp
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        let absShell = math.abs(shell)
+        st.wireFollow += (st.wireFollowA * (absShell - st.wireFollow))
+        let wireDrive = st.wireEnv + (st.wireGain * st.wireFollow)
+        st.wireEnv = st.wireEnv * st.wireDec
+        var wires: f64
+        if wireDrive > 1.0e-6 {
+            let n = strike_noise(st) * wireDrive
+            let w0 = biquad_step(&mut st.bp0, n)
+            let w1 = biquad_step(&mut st.bp1, n)
+            let w2 = biquad_step(&mut st.bp2, n)
+            wires = (w0 * 0.44) + (w1 * 0.92) + (w2 * st.sdWire2Weight)
+        }
+        audio = math.TanhPadeF64((((shell * 0.60) + (stick * 0.46) + (wires * 1.12)) * st.sdDrive))
+        if st.sideGain > 0 {
+            side = shellSide * st.sideGain
+        }
+    } else if lane == CH || lane == OH || lane == CB || lane == CY {
+        if st.cbMode {
+            // Include odd harmonics only below the frequency cutoff.
+            st.phase0 = cycle_phase(st.phase0 + st.cbFreq0)
+            st.phase2 = cycle_phase(st.phase2 + st.cbFreq1)
+            var o0 = math.SinPiF64((2 * st.phase0))
+            if st.cbHarm3Mask0 > 0 {
+                o0 += (st.cbHarm3Mask0 * math.SinPiF64((6 * st.phase0)))
+            }
+            if st.cbHarm5Mask0 > 0 {
+                o0 += (st.cbHarm5Mask0 * math.SinPiF64((10 * st.phase0)))
+            }
+            var o1 = math.SinPiF64((2 * st.phase2))
+            if st.cbHarm3Mask1 > 0 {
+                o1 += (st.cbHarm3Mask1 * math.SinPiF64((6 * st.phase2)))
+            }
+            if st.cbHarm5Mask1 > 0 {
+                o1 += (st.cbHarm5Mask1 * math.SinPiF64((10 * st.phase2)))
+            }
+            var env = st.cbSnapAmp + st.metalAmp
+            st.cbSnapAmp = st.cbSnapAmp * st.cbSnapDec
+            st.metalAmp = st.metalAmp * st.metalDec
+            let raw = ((o0 + o1) * 0.5) * env
+            let c0 = biquad_step(&mut st.bp0, raw)
+            let c1 = biquad_step(&mut st.bp1, raw)
+            audio = math.TanhPadeF64((((c0 * 0.85) + (c1 * 0.42)) * 1.25))
+        } else {
+            var metal: f64
+            var metalSide: f64
+            if st.metalAmp > 1.0e-6 {
+                for pair in 0..5 {
+                    let i = 2 * pair
+                    var p0 = st.metalPhase[i] + st.metalFreq[i]
+                    if p0 >= 1.0 {
+                        p0 -= 1.0
+                    }
+                    var p1 = st.metalPhase[i + 1] + st.metalFreq[i + 1]
+                    if p1 >= 1.0 {
+                        p1 -= 1.0
+                    }
+                    st.metalPhase[i] = p0
+                    st.metalPhase[i + 1] = p1
+                    let modulation = math.SinPiF64((2 * p1))
+                    let carArg = ((2 * 3.141592653589793) * p0) + (st.fmIndex * modulation)
+                    let val = math.SinRadiansF64(carArg)
+                    metal += val
+                    if (i & 2) == 0 {
+                        metalSide += val
+                    } else {
+                        metalSide -= val
+                    }
+                }
+                let mGain = st.metalAmp * 0.22
+                metal = metal * mGain
+                metalSide = metalSide * mGain
+                st.metalAmp = st.metalAmp * st.metalDec
+            }
+            var wash: f64
+            var washSide: f64
+            if st.washAmp > 1.0e-6 {
+                let n = strike_noise(st) * st.washAmp
+                let w0 = biquad_step(&mut st.bp0, n)
+                let w1 = biquad_step(&mut st.bp1, n)
+                wash = (w0 * 0.48) + (w1 * 0.82)
+                washSide = (w0 * 0.42) - (w1 * 0.42)
+                st.washAmp = st.washAmp * st.washDec
+            }
+            var ping: f64
+            if st.pingAmp > 1.0e-6 {
+                ping = biquad_step(&mut st.bp2, (strike_noise(st) * st.pingAmp))
+                st.pingAmp = st.pingAmp * st.pingDec
+            }
+            let sum = metal + wash + ping
+            st.hpState1 += (st.hpA * (sum - st.hpState1))
+            let h1 = sum - st.hpState1
+            st.hpState2 += (st.hpA * (h1 - st.hpState2))
+            audio = h1 - st.hpState2
+            if st.useLP {
+                st.lpState1 += (st.lpA * (audio - st.lpState1))
+                st.lpState2 += (st.lpA * (st.lpState1 - st.lpState2))
+                audio = st.lpState2
+            }
+            if st.cymTapeSat > 0 {
+                audio = math.TanhPadeF64((audio * st.cymTapeSat))
+            }
+            if st.bloomFrames > 0 && st.age < st.bloomFrames {
+                let b = ((st.age + 1) as f64) / (st.bloomFrames as f64)
+                audio = audio * b
+                metalSide = metalSide * b
+                washSide = washSide * b
+            }
+            if st.sideGain > 0 {
+                side = (metalSide + washSide) * st.sideGain
+            }
+        }
+    } else if lane == RS {
+        var wood: f64
+        var woodSide: f64
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            let x = (m.c * m.x) - (m.s * m.y)
+            let y = (m.s * m.x) + (m.c * m.y)
+            m.x = x * m.r
+            m.y = y * m.r
+            wood += m.y
+            if i == 1 {
+                woodSide += m.y
+            } else if i == 2 {
+                woodSide -= m.y
+            }
+        }
+        var click: f64
+        if st.stickAmp > 1.0e-6 {
+            click = biquad_step(&mut st.bp0, (strike_noise(st) * st.stickAmp))
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        audio = math.TanhPadeF64((((wood * 0.85) + (click * 0.65)) * 1.1))
+        if st.sideGain > 0 {
+            side = woodSide * st.sideGain
+        }
+    } else if lane == CP {
+        let clapPan: [5]f64 = [-0.75, 0.75, -0.65, 0.65, -0.50]
+        var env: f64
+        var envSide: f64
+        for i in 0..5 {
+            let d = st.age - st.clapTime[i]
+            if d >= 0 && d < 900 {
+                let tSec = (d as f64) / fs
+                let burst = st.clapGain[i] * math.ExpF64(-tSec / 0.0045)
+                env += burst
+                envSide += (burst * clapPan[i])
+            }
+        }
+        if st.age >= st.clapTime[2] {
+            env += st.clapTail
+            st.clapTail = st.clapTail * st.clapDec
+        }
+        let n = strike_noise(st) * env
+        let c0 = biquad_step(&mut st.bp0, n)
+        let c1 = biquad_step(&mut st.bp1, n)
+        audio = math.TanhPadeF64((((c0 * 0.62) + (c1 * 0.68)) * st.sdDrive))
+        if st.sideGain > 0 {
+            let panRatio = envSide / (env + 1.0e-6)
+            let tailSpread = (c0 * 0.58) - (c1 * 0.58)
+            side = ((audio * panRatio) + tailSpread) * st.sideGain
+        }
+    } else if lane == LT || lane == MT || lane == HT {
+        var shell: f64
+        var shellSide: f64
+        let bend = 1.0 + st.bendEnv
+        st.bendEnv = st.bendEnv * st.bendDec
+        for i in 0..st.modeCount {
+            let m = &mut st.modes[i]
+            let c = m.c
+            let sn = m.s
+            if st.age < 1800 && bend > 1.001 {
+                let snBend = math.min(0.99, (sn * bend))
+                let x = (c * m.x) - (snBend * m.y)
+                let y = (snBend * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            } else {
+                let x = (c * m.x) - (sn * m.y)
+                let y = (sn * m.x) + (c * m.y)
+                m.x = x * m.r
+                m.y = y * m.r
+            }
+            shell += m.y
+            if i == 1 || i == 3 {
+                shellSide += m.y
+            } else if i == 2 || i == 4 {
+                shellSide -= m.y
+            }
+        }
+        var stick: f64
+        if st.stickAmp > 1.0e-6 {
+            stick = biquad_step(&mut st.bp0, (strike_noise(st) * st.stickAmp))
+            st.stickAmp = st.stickAmp * st.stickDec
+        }
+        var headNoise = 0.0
+        if st.wireEnv > 1.0e-6 {
+            headNoise = biquad_step(&mut st.bp1, (strike_noise(st) * st.wireEnv))
+            st.wireEnv = st.wireEnv * st.wireDec
+        }
+        let raw = (shell * 0.80) + (stick * 0.58) + (headNoise * 0.45)
+        audio = math.TanhPadeF64((biquad_step(&mut st.notch, raw) * 1.15))
+        if st.sideGain > 0 {
+            side = ((shellSide * 0.62) + (headNoise * 0.24)) * st.sideGain
+        }
+    }
+    // The staggered clap has its own attack. Ramp other lanes for 24 frames.
+    if lane != CP && st.age < 24 {
+        let ramp = ((st.age + 1) as f64) / 24.0
+        audio = audio * ramp
+        side = side * ramp
+    }
+    if st.chokeLeft > 0 {
+        let choke = (st.chokeLeft as f64) / (st.chokeFrames as f64)
+        audio = audio * choke
+        side = side * choke
+        st.chokeLeft -= 1
+        if st.chokeLeft == 0 {
+            st.active = false
+        }
+    }
+    if st.fadeOutFrames > 0 {
+        let rem = st.maxAge - st.age
+        if rem > 0 && rem < st.fadeOutFrames {
+            let fade = (rem as f64) / (st.fadeOutFrames as f64)
+            audio = audio * fade
+            side = side * fade
+        }
+    }
+    audio = audio * st.accentGain
+    side = side * st.accentGain
+    st.age += 1
+    if st.age >= st.maxAge {
+        st.active = false
+    }
+    return Stroke.{ Mid: audio, Side: side }
+}

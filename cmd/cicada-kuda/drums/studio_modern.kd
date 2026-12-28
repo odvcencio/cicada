@@ -1,0 +1,717 @@
+pkg cicada.drums
+
+import lib.math
+
+func modern_start(
+    st: &mut KitStrike,
+    lane: usize,
+    fs: f64,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    jitter: f64,
+    kitKind: usize,
+    s: &StudioParams,
+    decayRatio: f64,
+) {
+    if lane == BD {
+        modern_kick(st, fs, kitKind, prof, tuneEff, decEff, s, decayRatio)
+    } else if lane == SD {
+        modern_snare(st, fs, kitKind, prof, tuneEff, decEff, s)
+    } else if lane == CH || lane == OH || lane == CB || lane == CY {
+        modern_metal(st, lane, fs, kitKind, tuneEff, decEff, jitter, s)
+    } else if lane == RS {
+        modern_rim(st, fs, kitKind, tuneEff, decEff, s)
+    } else if lane == CP {
+        modern_clap(st, fs, kitKind, tuneEff, decEff, jitter, s)
+    } else if lane == LT || lane == MT || lane == HT {
+        modern_tom(st, lane, fs, kitKind, prof, tuneEff, decEff, s)
+    }
+}
+
+func modern_kick(
+    st: &mut KitStrike,
+    fs: f64,
+    kitKind: usize,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    s: &StudioParams,
+    decayRatio: f64,
+) {
+    var f0 = prof.kickHz * tuneEff
+    if f0 < 36 {
+        f0 = 36
+    }
+    if f0 > 130 {
+        f0 = 130
+    }
+    st.freqBase = f0
+    var bTau = prof.kickDecay * decEff
+    if kitKind == KitTrap {
+        let bdTight = 1.65 - (1.20 * s.Tightness)
+        var bdDecEff = decayRatio * bdTight
+        if bdDecEff < 0.22 {
+            bdDecEff = 0.22
+        }
+        bTau = prof.kickDecay * bdDecEff
+    }
+    st.bodyDec = math.ExpF64(-1.0 / (bTau * fs))
+    st.maxAge = ((bTau * 7.8) * fs) as i32
+    if kitKind == KitTrap {
+        st.pitchFast = 2.4 + (0.95 * st.hardness)
+        st.pitchSlow = 0.28
+        st.fastDec = math.ExpF64(-1.0 / (0.0085 * fs))
+        st.slowDec = math.ExpF64(-1.0 / (0.025 * fs))
+        st.bodyAmp = 0.94 * st.vel
+        st.harm2Amp = (0.24 * st.vel) * (0.75 + (0.35 * st.hardness))
+        st.harm2Dec = math.ExpF64(-1.0 / ((bTau * 0.78) * fs))
+        st.harm3Amp = (0.14 * st.vel) * (0.65 + (0.45 * st.hardness))
+        st.harm3Dec = math.ExpF64(-1.0 / ((bTau * 0.62) * fs))
+        st.knockAmp = 0.28 * st.vel
+        st.knockDec = math.ExpF64(-1.0 / (0.018 * fs))
+        st.clickAmp = (prof.kickClick * st.vel) * (0.35 + (0.65 * st.hardness))
+        st.clickDec = math.ExpF64(-1.0 / (0.0028 * fs))
+        st.bp0 = strike_bandpass(1350.0 + (900.0 * st.hardness), 0.95, fs)
+        st.bp1 = strike_bandpass(3100.0 + (1100.0 * st.hardness), 1.15, fs)
+        st.notch = strike_peaking(280.0, 1.3, -2.5, fs)
+        st.bdDrive = 1.48
+    } else if kitKind == KitClub {
+        st.pitchFast = 4.2 + (1.25 * st.hardness)
+        st.pitchSlow = 0.52
+        st.fastDec = math.ExpF64(-1.0 / (0.0095 * fs))
+        st.slowDec = math.ExpF64(-1.0 / (0.028 * fs))
+        st.bodyAmp = 0.94 * st.vel
+        st.harm2Amp = 0.14 * st.vel
+        st.harm2Dec = math.ExpF64(-1.0 / ((bTau * 0.65) * fs))
+        st.harm3Amp = 0.06 * st.vel
+        st.harm3Dec = math.ExpF64(-1.0 / ((bTau * 0.45) * fs))
+        st.knockAmp = 0.30 * st.vel
+        st.knockDec = math.ExpF64(-1.0 / (0.022 * fs))
+        st.clickAmp = (prof.kickClick * st.vel) * (0.40 + (0.60 * st.hardness))
+        st.clickDec = math.ExpF64(-1.0 / (0.0032 * fs))
+        st.bp0 = strike_bandpass(2350.0 + (1600.0 * st.hardness), 1.0, fs)
+        st.bp1 = strike_bandpass(4900.0 + (1600.0 * st.hardness), 1.2, fs)
+        st.notch = strike_peaking(265.0, 1.35, -4.5, fs)
+        st.bdDrive = 1.42
+    } else if kitKind == KitLoFi {
+        st.pitchFast = 1.65 + (0.55 * st.hardness)
+        st.pitchSlow = 0.32
+        st.fastDec = math.ExpF64(-1.0 / (0.016 * fs))
+        st.slowDec = math.ExpF64(-1.0 / (0.040 * fs))
+        st.bodyAmp = 0.90 * st.vel
+        st.harm2Amp = 0.22 * st.vel
+        st.harm2Dec = math.ExpF64(-1.0 / ((bTau * 0.72) * fs))
+        st.harm3Amp = 0.08 * st.vel
+        st.harm3Dec = math.ExpF64(-1.0 / ((bTau * 0.50) * fs))
+        st.knockAmp = 0.32 * st.vel
+        st.knockDec = math.ExpF64(-1.0 / (0.032 * fs))
+        st.clickAmp = (prof.kickClick * st.vel) * (0.45 + (0.55 * st.hardness))
+        st.clickDec = math.ExpF64(-1.0 / (0.0085 * fs))
+        st.bp0 = strike_bandpass(880.0 + (550.0 * st.hardness), 0.85, fs)
+        st.bp1 = strike_bandpass(1850.0 + (700.0 * st.hardness), 1.0, fs)
+        st.notch = strike_peaking(175.0, 1.1, 1.8, fs)
+        st.bdDrive = 1.32
+    } else if kitKind == KitCinematic {
+        st.pitchFast = 1.15 + (0.45 * st.hardness)
+        st.pitchSlow = 0.20
+        st.fastDec = math.ExpF64(-1.0 / (0.024 * fs))
+        st.slowDec = math.ExpF64(-1.0 / (0.055 * fs))
+        st.bodyAmp = 0.88 * st.vel
+        st.harm2Amp = 0.16 * st.vel
+        st.harm2Dec = math.ExpF64(-1.0 / ((bTau * 0.60) * fs))
+        st.harm3Amp = 0.08 * st.vel
+        st.harm3Dec = math.ExpF64(-1.0 / ((bTau * 0.42) * fs))
+        st.useSkinModes = true
+        st.modeCount = 3
+        let skinRatios: [3]f64 = [1.5933, 2.1355, 2.6531]
+        let skinWeights: [3]f64 = [0.26, 0.18, 0.12]
+        let skinTauScale: [3]f64 = [0.58, 0.42, 0.30]
+        for i in 0..3 {
+            var freq = f0 * skinRatios[i]
+            if freq >= (0.42 * fs) {
+                continue
+            }
+            var tau = bTau * skinTauScale[i]
+            let rho = math.ExpF64(-1.0 / (tau * fs))
+            let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+            let sn = pair.sin
+            let cs = pair.cos
+            st.modes[i] = MembraneMode.{ x: (skinWeights[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+        }
+        st.sideGain = 0.28 * s.Width
+        st.knockAmp = 0.26 * st.vel
+        st.knockDec = math.ExpF64(-1.0 / (0.042 * fs))
+        st.clickAmp = (prof.kickClick * st.vel) * (0.45 + (0.55 * st.hardness))
+        st.clickDec = math.ExpF64(-1.0 / (0.013 * fs))
+        st.bp0 = strike_bandpass(420.0 + (260.0 * st.hardness), 0.80, fs)
+        st.bp1 = strike_bandpass(1220.0 + (550.0 * st.hardness), 0.95, fs)
+        st.notch = strike_peaking(260.0, 1.2, -2.0, fs)
+        st.bdDrive = 1.28
+    }
+}
+
+func modern_snare(
+    st: &mut KitStrike,
+    fs: f64,
+    kitKind: usize,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    s: &StudioParams,
+) {
+    var f0 = prof.snareHz * tuneEff
+    var ratios: [5]f64 = [1.0, 1.5933, 2.1355, 2.6531, 3.155]
+    var weights: [5]f64 = [0.52, 0.30, 0.20, 0.14, 0.10]
+    var baseTau = prof.snareDecay * decEff
+    var wireTau: f64
+    var bendTau: f64
+    var stickTau: f64
+    var bp0Hz: f64
+    var bp1Hz: f64
+    var bp2Hz: f64
+    st.sdWire2Weight = 0.68
+    if kitKind == KitTrap {
+        ratios = [1.0, 1.56, 2.08, 2.62, 3.12]
+        weights = [0.66, 0.28, 0.14, 0.10, 0.07]
+        st.bendEnv = 0.14 + (0.10 * st.hardness)
+        bendTau = 0.0065
+        st.stickAmp = (0.72 * st.vel) * (0.35 + (0.65 * st.hardness))
+        stickTau = 0.00085
+        wireTau = 0.064 * decEff
+        bp0Hz = 2100.0
+        bp1Hz = 5400.0
+        bp2Hz = 9800.0 + (1200.0 * st.hardness)
+        st.sdDrive = 1.24
+    } else if kitKind == KitClub {
+        ratios = [1.0, 1.827, 2.34, 2.91, 3.45]
+        weights = [0.60, 0.34, 0.16, 0.10, 0.06]
+        st.bendEnv = 0.12 + (0.09 * st.hardness)
+        bendTau = 0.0070
+        st.stickAmp = (0.68 * st.vel) * (0.35 + (0.65 * st.hardness))
+        stickTau = 0.00095
+        wireTau = 0.105 * decEff
+        bp0Hz = 1950.0
+        bp1Hz = 4900.0
+        bp2Hz = 9400.0 + (1200.0 * st.hardness)
+        st.sdDrive = 1.22
+    } else if kitKind == KitLoFi {
+        ratios = [1.0, 1.54, 2.02, 2.52, 2.98]
+        weights = [0.72, 0.32, 0.12, 0.06, 0.04]
+        st.bendEnv = 0.07 + (0.06 * st.hardness)
+        bendTau = 0.010
+        st.stickAmp = (0.46 * st.vel) * (0.45 + (0.55 * st.hardness))
+        stickTau = 0.0020
+        wireTau = 0.068 * decEff
+        bp0Hz = 1150.0
+        bp1Hz = 2750.0
+        bp2Hz = 5200.0 + (600.0 * st.hardness)
+        st.sdWire2Weight = 0.34
+        st.sdDrive = 1.38
+    } else if kitKind == KitCinematic {
+        weights = [0.58, 0.36, 0.28, 0.20, 0.14]
+        st.bendEnv = 0.09 + (0.08 * st.hardness)
+        bendTau = 0.011
+        st.stickAmp = (0.60 * st.vel) * (0.35 + (0.65 * st.hardness))
+        stickTau = 0.0014
+        wireTau = 0.135 * decEff
+        bp0Hz = 1600.0
+        bp1Hz = 4100.0
+        bp2Hz = 8200.0 + (1100.0 * st.hardness)
+        st.sdDrive = 1.18
+        st.sideGain = 0.16 * s.Width
+    }
+    st.modeCount = 5
+    for i in 0..5 {
+        var freq = f0 * ratios[i]
+        if freq >= (0.42 * fs) {
+            continue
+        }
+        var tau = baseTau / (1.0 + (0.42 * (i as f64)))
+        if i == 0 {
+            tau = baseTau * 0.80
+        }
+        let rho = math.ExpF64(-1.0 / (tau * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (weights[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.bendDec = math.ExpF64(-1.0 / (bendTau * fs))
+    st.stickDec = math.ExpF64(-1.0 / (stickTau * fs))
+    let wireScale = (prof.snareWire * st.vel) * (0.28 + (0.72 * st.hardness))
+    st.wireEnv = wireScale
+    st.wireDec = math.ExpF64(-1.0 / (wireTau * fs))
+    st.wireFollowA = 1.0 - math.ExpF64(-1.0 / (0.0012 * fs))
+    st.wireGain = (0.28 * prof.snareWire) * (0.35 + (0.65 * st.hardness))
+    st.bp0 = strike_bandpass(math.min(bp0Hz, (0.40 * fs)), 0.9, fs)
+    st.bp1 = strike_bandpass(math.min(bp1Hz, (0.40 * fs)), 0.85, fs)
+    st.bp2 = strike_bandpass(math.min(bp2Hz, (0.41 * fs)), 0.75, fs)
+    st.maxAge = ((math.max(baseTau, wireTau) * 7.5) * fs) as i32
+}
+
+func modern_metal(
+    st: &mut KitStrike,
+    lane: usize,
+    fs: f64,
+    kitKind: usize,
+    tuneEff: f64,
+    decEff: f64,
+    jitter: f64,
+    s: &StudioParams,
+) {
+    // Include odd harmonics only below the frequency cutoff.
+    if kitKind == KitTrap && lane == CB {
+        st.cbMode = true
+        var f0 = 540.0 * tuneEff
+        var f1 = 800.0 * tuneEff
+        let maxF = 0.41 * fs
+        if f0 > maxF {
+            f0 = maxF
+        }
+        if f1 > maxF {
+            f1 = maxF
+        }
+        st.cbFreq0 = f0 / fs
+        st.cbFreq1 = f1 / fs
+        if (3.0 * f0) < maxF {
+            st.cbHarm3Mask0 = 0.3333333333333333
+        }
+        if (5.0 * f0) < maxF {
+            st.cbHarm5Mask0 = 0.20
+        }
+        if (3.0 * f1) < maxF {
+            st.cbHarm3Mask1 = 0.3333333333333333
+        }
+        if (5.0 * f1) < maxF {
+            st.cbHarm5Mask1 = 0.20
+        }
+        st.cbSnapAmp = 0.72 * st.vel
+        st.cbSnapDec = math.ExpF64(-1.0 / (0.012 * fs))
+        let tauTail = 0.15 * decEff
+        st.metalAmp = 0.56 * st.vel
+        st.metalDec = math.ExpF64(-1.0 / (tauTail * fs))
+        st.bp0 = strike_bandpass(math.min((740.0 * tuneEff), (0.39 * fs)), 2.2, fs)
+        st.bp1 = strike_bandpass(math.min((2400.0 * tuneEff), (0.40 * fs)), 1.6, fs)
+        st.maxAge = ((tauTail * 7.5) * fs) as i32
+        return
+    }
+    var bronzeBase: f64
+    var tauMetal: f64
+    var tauWash: f64
+    var hpCut: f64
+    var bodyHz: f64
+    var airHz: f64
+    var pingHz: f64
+    var pingQ: f64
+    st.fmIndex = 1.18
+    pingQ = 2.8
+    if kitKind == KitTrap {
+        st.fmIndex = 0.94
+        if lane == CH {
+            bronzeBase = 590.0 * tuneEff
+            tauMetal = 0.022 * decEff
+            tauWash = 0.026 * decEff
+            hpCut = 4800.0
+            bodyHz = 6800.0
+            airHz = 11200.0
+            pingHz = 5200.0
+            st.pingAmp = (0.30 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0008 * fs))
+            st.metalAmp = 0.28 * st.vel
+            st.washAmp = (0.62 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == OH {
+            bronzeBase = 550.0 * tuneEff
+            tauMetal = 0.16 * decEff
+            tauWash = 0.21 * decEff
+            hpCut = 3900.0
+            bodyHz = 6200.0
+            airHz = 10800.0
+            pingHz = 4800.0
+            st.pingAmp = (0.24 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0012 * fs))
+            st.metalAmp = 0.30 * st.vel
+            st.washAmp = (0.58 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == CY {
+            bronzeBase = 410.0 * tuneEff
+            tauMetal = 1.05 * decEff
+            tauWash = 1.25 * decEff
+            hpCut = 2600.0
+            bodyHz = 4200.0
+            airHz = 10200.0
+            pingHz = 4400.0
+            st.pingAmp = 0.22 * st.vel
+            st.pingDec = math.ExpF64(-1.0 / (0.0025 * fs))
+            st.metalAmp = 0.28 * st.vel
+            st.washAmp = (0.66 * st.vel) * (0.35 + (0.65 * st.hardness))
+        }
+    } else if kitKind == KitClub {
+        st.fmIndex = 1.28
+        if lane == CH {
+            bronzeBase = 580.0 * tuneEff
+            tauMetal = 0.034 * decEff
+            tauWash = 0.042 * decEff
+            hpCut = 4200.0
+            bodyHz = 6200.0
+            airHz = 11400.0
+            pingHz = 4800.0
+            st.pingAmp = (0.32 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0011 * fs))
+            st.metalAmp = 0.34 * st.vel
+            st.washAmp = (0.64 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == OH {
+            bronzeBase = 530.0 * tuneEff
+            tauMetal = 0.25 * decEff
+            tauWash = 0.32 * decEff
+            hpCut = 3500.0
+            bodyHz = 5800.0
+            airHz = 11200.0
+            pingHz = 4500.0
+            st.fmIndex = 1.32
+            st.pingAmp = (0.26 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0014 * fs))
+            st.metalAmp = 0.38 * st.vel
+            st.washAmp = (0.62 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == CB {
+            bronzeBase = 470.0 * tuneEff
+            tauMetal = 0.72 * decEff
+            tauWash = 0.50 * decEff
+            hpCut = 2800.0
+            bodyHz = 4400.0
+            airHz = 9800.0
+            pingHz = 4200.0
+            pingQ = 3.0
+            st.pingAmp = (0.58 * st.vel) * (0.45 + (0.55 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0048 * fs))
+            st.metalAmp = 0.36 * st.vel
+            st.washAmp = (0.38 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == CY {
+            bronzeBase = 400.0 * tuneEff
+            tauMetal = 1.30 * decEff
+            tauWash = 1.55 * decEff
+            hpCut = 2400.0
+            bodyHz = 4100.0
+            airHz = 10200.0
+            pingHz = 4300.0
+            st.pingAmp = 0.24 * st.vel
+            st.pingDec = math.ExpF64(-1.0 / (0.0028 * fs))
+            st.metalAmp = 0.32 * st.vel
+            st.washAmp = (0.68 * st.vel) * (0.35 + (0.65 * st.hardness))
+        }
+    } else if kitKind == KitLoFi {
+        st.fmIndex = 1.04
+        st.useLP = true
+        st.lpA = 1.0 - math.ExpF64((-2 * 3.141592653589793) * (math.min(7400.0, (0.38 * fs)) / fs))
+        st.cymTapeSat = 1.28
+        if lane == CH {
+            bronzeBase = 440.0 * tuneEff
+            tauMetal = 0.032 * decEff
+            tauWash = 0.038 * decEff
+            hpCut = 2100.0
+            bodyHz = 3400.0
+            airHz = 6100.0
+            pingHz = 3100.0
+            st.pingAmp = (0.16 * st.vel) * (0.45 + (0.55 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0018 * fs))
+            st.metalAmp = 0.24 * st.vel
+            st.washAmp = (0.60 * st.vel) * (0.40 + (0.60 * st.hardness))
+        } else if lane == OH {
+            bronzeBase = 410.0 * tuneEff
+            tauMetal = 0.21 * decEff
+            tauWash = 0.26 * decEff
+            hpCut = 1750.0
+            bodyHz = 3100.0
+            airHz = 5800.0
+            pingHz = 2850.0
+            st.pingAmp = (0.14 * st.vel) * (0.45 + (0.55 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0022 * fs))
+            st.metalAmp = 0.26 * st.vel
+            st.washAmp = (0.56 * st.vel) * (0.40 + (0.60 * st.hardness))
+        } else if lane == CB {
+            bronzeBase = 360.0 * tuneEff
+            tauMetal = 0.68 * decEff
+            tauWash = 0.46 * decEff
+            hpCut = 1500.0
+            bodyHz = 2850.0
+            airHz = 5600.0
+            pingHz = 2600.0
+            pingQ = 2.6
+            st.pingAmp = (0.42 * st.vel) * (0.45 + (0.55 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0065 * fs))
+            st.metalAmp = 0.30 * st.vel
+            st.washAmp = (0.34 * st.vel) * (0.40 + (0.60 * st.hardness))
+        } else if lane == CY {
+            bronzeBase = 320.0 * tuneEff
+            tauMetal = 1.05 * decEff
+            tauWash = 1.25 * decEff
+            hpCut = 1400.0
+            bodyHz = 2700.0
+            airHz = 5700.0
+            pingHz = 2700.0
+            st.pingAmp = 0.16 * st.vel
+            st.pingDec = math.ExpF64(-1.0 / (0.0040 * fs))
+            st.metalAmp = 0.26 * st.vel
+            st.washAmp = (0.62 * st.vel) * (0.40 + (0.60 * st.hardness))
+        }
+    } else if kitKind == KitCinematic {
+        st.fmIndex = 1.24
+        if lane == CH {
+            bronzeBase = 490.0 * tuneEff
+            tauMetal = 0.042 * decEff
+            tauWash = 0.052 * decEff
+            hpCut = 3000.0
+            bodyHz = 5000.0
+            airHz = 9600.0
+            pingHz = 4100.0
+            st.pingAmp = (0.26 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0014 * fs))
+            st.metalAmp = 0.28 * st.vel
+            st.washAmp = (0.58 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == OH {
+            bronzeBase = 455.0 * tuneEff
+            tauMetal = 0.30 * decEff
+            tauWash = 0.38 * decEff
+            hpCut = 2400.0
+            bodyHz = 4500.0
+            airHz = 9100.0
+            pingHz = 3800.0
+            st.pingAmp = (0.22 * st.vel) * (0.4 + (0.6 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.0018 * fs))
+            st.metalAmp = 0.30 * st.vel
+            st.washAmp = (0.56 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == CB {
+            bronzeBase = 350.0 * tuneEff
+            tauMetal = 1.45 * decEff
+            tauWash = 1.75 * decEff
+            hpCut = 1450.0
+            bodyHz = 3100.0
+            airHz = 7800.0
+            pingHz = 3000.0
+            pingQ = 2.0
+            st.bloomFrames = (0.018 * fs) as i32
+            st.sideGain = 0.38 * s.Width
+            st.pingAmp = (0.24 * st.vel) * (0.45 + (0.55 * st.hardness))
+            st.pingDec = math.ExpF64(-1.0 / (0.014 * fs))
+            st.metalAmp = 0.34 * st.vel
+            st.washAmp = (0.64 * st.vel) * (0.35 + (0.65 * st.hardness))
+        } else if lane == CY {
+            bronzeBase = 320.0 * tuneEff
+            tauMetal = 2.25 * decEff
+            tauWash = 2.65 * decEff
+            hpCut = 1350.0
+            bodyHz = 2850.0
+            airHz = 8400.0
+            pingHz = 3200.0
+            st.fmIndex = 1.28
+            st.bloomFrames = (0.006 * fs) as i32
+            st.sideGain = 0.42 * s.Width
+            st.pingAmp = 0.20 * st.vel
+            st.pingDec = math.ExpF64(-1.0 / (0.006 * fs))
+            st.metalAmp = 0.32 * st.vel
+            st.washAmp = (0.72 * st.vel) * (0.35 + (0.65 * st.hardness))
+        }
+    }
+    let bronzeRatios: [10]f64 = [6.17, 7.83, 9.41, 11.27, 13.09, 15.63, 18.17, 21.43, 24.89, 28.91]
+    for i in 0..10 {
+        var freq = bronzeBase * bronzeRatios[i]
+        let maxF = 0.41 * fs
+        while freq > maxF {
+            freq = freq * 0.6180339887
+        }
+        st.metalFreq[i] = freq / fs
+        st.metalPhase[i] = ((i as f64) * 0.173) + (0.09 * jitter)
+    }
+    st.metalDec = math.ExpF64(-1.0 / (tauMetal * fs))
+    st.washDec = math.ExpF64(-1.0 / (tauWash * fs))
+    st.hpA = 1.0 - math.ExpF64((-2 * 3.141592653589793) * (math.min(hpCut, (0.35 * fs)) / fs))
+    st.bp0 = strike_bandpass(math.min(bodyHz, (0.39 * fs)), 0.78, fs)
+    st.bp1 = strike_bandpass(math.min(airHz, (0.41 * fs)), 0.68, fs)
+    st.bp2 = strike_bandpass(math.min(pingHz, (0.39 * fs)), pingQ, fs)
+    st.maxAge = ((math.max(tauMetal, tauWash) * 6.8) * fs) as i32
+}
+
+func modern_rim(st: &mut KitStrike, fs: f64, kitKind: usize, tuneEff: f64, decEff: f64, s: &StudioParams) {
+    var rimHz: [3]f64 = [660.0, 1520.0, 3350.0]
+    var rimW: [3]f64 = [0.58, 0.44, 0.28]
+    var rimTau: [3]f64 = [0.022, 0.015, 0.009]
+    var clickHz = 2400.0
+    var clickTau = 0.0009
+    if kitKind == KitTrap {
+        rimHz = [780.0, 1680.0, 3650.0]
+        rimTau = [0.014, 0.009, 0.005]
+        clickHz = 2850.0
+        clickTau = 0.0006
+    } else if kitKind == KitClub {
+        rimHz = [480.0, 1650.0, 3200.0]
+        rimTau = [0.016, 0.012, 0.007]
+        clickHz = 2600.0
+        clickTau = 0.0008
+    } else if kitKind == KitLoFi {
+        rimHz = [540.0, 1220.0, 2450.0]
+        rimTau = [0.020, 0.014, 0.008]
+        clickHz = 1650.0
+        clickTau = 0.0014
+    } else if kitKind == KitCinematic {
+        rimHz = [720.0, 1580.0, 3100.0]
+        rimW = [0.64, 0.48, 0.30]
+        rimTau = [0.026, 0.018, 0.011]
+        clickHz = 2200.0
+        clickTau = 0.0012
+        st.sideGain = 0.18 * s.Width
+    }
+    st.modeCount = 3
+    for i in 0..3 {
+        var freq = rimHz[i] * tuneEff
+        if freq >= (0.42 * fs) {
+            continue
+        }
+        let rho = math.ExpF64(-1.0 / ((rimTau[i] * decEff) * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (rimW[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.stickAmp = 0.58 * st.vel
+    st.stickDec = math.ExpF64(-1.0 / (clickTau * fs))
+    st.bp0 = strike_bandpass(math.min(clickHz, (0.40 * fs)), 1.4, fs)
+    st.maxAge = ((0.22 * decEff) * fs) as i32
+}
+
+func modern_clap(
+    st: &mut KitStrike,
+    fs: f64,
+    kitKind: usize,
+    tuneEff: f64,
+    decEff: f64,
+    jitter: f64,
+    s: &StudioParams,
+) {
+    var delaysMS: [5]f64 = [0.0, 8.2, 16.9, 24.4, 32.8]
+    var gains: [5]f64 = [0.82, 0.94, 0.88, 0.72, 0.62]
+    var tailTau = 0.072
+    var bp0Hz = 1180.0
+    var bp1Hz = 2250.0
+    st.sdDrive = 0.98
+    if kitKind == KitTrap {
+        delaysMS = [0.0, 6.5, 13.8, 20.5, 28.0]
+        gains = [0.86, 0.96, 0.92, 0.78, 0.68]
+        tailTau = 0.068
+        bp0Hz = 1350.0
+        bp1Hz = 2900.0
+        st.sideGain = 0.76 * s.Width
+        st.sdDrive = 1.05
+    } else if kitKind == KitClub {
+        delaysMS = [0.0, 9.2, 18.4, 27.6, 33.5]
+        gains = [0.88, 0.98, 0.94, 0.80, 0.72]
+        tailTau = 0.088
+        bp0Hz = 1450.0
+        bp1Hz = 3200.0
+        st.sideGain = 0.34 * s.Width
+        st.sdDrive = 1.08
+    } else if kitKind == KitLoFi {
+        delaysMS = [0.0, 7.8, 16.0, 23.5, 31.0]
+        tailTau = 0.060
+        bp0Hz = 960.0
+        bp1Hz = 1850.0
+        st.sideGain = 0.16 * s.Width
+        st.sdDrive = 1.22
+    } else if kitKind == KitCinematic {
+        delaysMS = [0.0, 11.5, 23.0, 35.5, 48.0]
+        gains = [0.84, 0.96, 0.92, 0.82, 0.72]
+        tailTau = 0.115
+        bp0Hz = 1080.0
+        bp1Hz = 2200.0
+        st.sideGain = 0.50 * s.Width
+        st.sdDrive = 1.00
+    }
+    for i in 0..5 {
+        var ms = delaysMS[i] + (1.1 * jitter)
+        if ms < 0 {
+            ms = 0
+        }
+        st.clapTime[i] = ((ms * fs) / 1000.0) as i32
+        st.clapGain[i] = gains[i] * st.vel
+    }
+    st.clapTail = 0.54 * st.vel
+    st.clapDec = math.ExpF64(-1.0 / ((tailTau * decEff) * fs))
+    st.bp0 = strike_bandpass(math.min((bp0Hz * tuneEff), (0.39 * fs)), 1.02, fs)
+    st.bp1 = strike_bandpass(math.min((bp1Hz * tuneEff), (0.40 * fs)), 1.08, fs)
+    st.maxAge = (((tailTau * 7.6) * decEff) * fs) as i32
+}
+
+func modern_tom(
+    st: &mut KitStrike,
+    lane: usize,
+    fs: f64,
+    kitKind: usize,
+    prof: &KitProfile,
+    tuneEff: f64,
+    decEff: f64,
+    s: &StudioParams,
+) {
+    var baseHz = 126.0
+    if lane == LT {
+        baseHz = 88.0
+    } else if lane == HT {
+        baseHz = 176.0
+    }
+    var f0 = (baseHz * prof.tomScale) * tuneEff
+    var ratios: [5]f64 = [1.0, 1.5933, 2.1355, 2.6531, 2.9173]
+    var weights: [5]f64 = [0.66, 0.38, 0.26, 0.17, 0.11]
+    var baseTau = (0.32 * prof.tomDecay) * decEff
+    if lane == LT {
+        baseTau = baseTau * 1.25
+    } else if lane == HT {
+        baseTau = baseTau * 0.82
+    }
+    var bendTau = 0.018
+    var bp0Hz = 2100.0 + (900.0 * st.hardness)
+    var bp1Hz = 750.0 + (350.0 * st.hardness)
+    st.bendEnv = 0.11 + (0.08 * st.hardness)
+    if kitKind == KitTrap {
+        st.bendEnv = 0.24 + (0.10 * st.hardness)
+        bendTau = 0.020
+        bp0Hz = 1750.0 + (700.0 * st.hardness)
+        bp1Hz = 620.0 + (260.0 * st.hardness)
+    } else if kitKind == KitClub {
+        st.bendEnv = 0.22 + (0.10 * st.hardness)
+        bendTau = 0.019
+        bp0Hz = 2250.0 + (900.0 * st.hardness)
+        bp1Hz = 780.0 + (350.0 * st.hardness)
+    } else if kitKind == KitLoFi {
+        weights = [0.72, 0.36, 0.20, 0.11, 0.07]
+        st.bendEnv = 0.09 + (0.06 * st.hardness)
+        bendTau = 0.020
+        bp0Hz = 1250.0 + (450.0 * st.hardness)
+        bp1Hz = 480.0 + (220.0 * st.hardness)
+    } else if kitKind == KitCinematic {
+        weights = [0.72, 0.44, 0.30, 0.20, 0.13]
+        st.bendEnv = 0.16 + (0.10 * st.hardness)
+        bendTau = 0.026
+        bp0Hz = 1450.0 + (550.0 * st.hardness)
+        bp1Hz = 420.0 + (220.0 * st.hardness)
+        st.sideGain = 0.36 * s.Width
+    }
+    st.modeCount = 5
+    for i in 0..5 {
+        var freq = f0 * ratios[i]
+        if freq >= (0.42 * fs) {
+            continue
+        }
+        var tau = baseTau / (1.0 + (0.35 * (i as f64)))
+        let rho = math.ExpF64(-1.0 / (tau * fs))
+        let pair = math.SinCosF64(((2 * 3.141592653589793) * (freq / fs)))
+        let sn = pair.sin
+        let cs = pair.cos
+        st.modes[i] = MembraneMode.{ x: (weights[i] * st.vel), y: 0, c: cs, s: sn, r: rho }
+    }
+    st.bendDec = math.ExpF64(-1.0 / (bendTau * fs))
+    st.stickAmp = (0.32 * st.vel) * (0.4 + (0.6 * st.hardness))
+    st.stickDec = math.ExpF64(-1.0 / (0.0028 * fs))
+    st.wireEnv = (0.26 * st.vel) * (0.35 + (0.65 * st.hardness))
+    st.wireDec = math.ExpF64(-1.0 / (0.016 * fs))
+    st.bp0 = strike_bandpass(math.min(bp0Hz, (0.40 * fs)), 1.1, fs)
+    st.bp1 = strike_bandpass(math.min(bp1Hz, (0.39 * fs)), 0.9, fs)
+    st.notch = strike_peaking(340.0, 1.3, -3.0, fs)
+    st.maxAge = ((baseTau * 7.2) * fs) as i32
+}

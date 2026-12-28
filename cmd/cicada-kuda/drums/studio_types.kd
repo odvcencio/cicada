@@ -1,0 +1,252 @@
+pkg cicada.drums
+
+const BD: usize = 0
+
+const SD: usize = 1
+
+const CH: usize = 2
+
+const OH: usize = 3
+
+const CP: usize = 4
+
+const RS: usize = 5
+
+const LT: usize = 6
+
+const MT: usize = 7
+
+const HT: usize = 8
+
+const CB: usize = 9
+
+const CY: usize = 10
+
+const KitLegacy: usize = 0
+
+const KitStudio: usize = 1
+
+const KitVintage: usize = 2
+
+const KitRock: usize = 3
+
+const KitTight: usize = 4
+
+const KitJazz: usize = 5
+
+const KitTrap: usize = 6
+
+const KitClub: usize = 7
+
+const KitLoFi: usize = 8
+
+const KitCinematic: usize = 9
+
+struct StudioParams {
+    Kit: usize,
+    Room: f64,
+    Punch: f64,
+    Width: f64,
+    Tightness: f64,
+    Tone: f64,
+}
+
+struct MembraneMode {
+    x: f64,
+    y: f64,
+    c: f64,
+    s: f64,
+    r: f64,
+}
+
+struct DrumBiquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+struct Stroke {
+    Mid: f64,
+    Side: f64,
+}
+
+struct KitProfile {
+    kickHz: f64,
+    kickDecay: f64,
+    kickClick: f64,
+    snareHz: f64,
+    snareDecay: f64,
+    snareWire: f64,
+    snareRing: f64,
+    hatBright: f64,
+    hatDecay: f64,
+    tomScale: f64,
+    tomDecay: f64,
+    rideBright: f64,
+    crashDecay: f64,
+    roomSec: f64,
+    roomDampHz: f64,
+    roomMixBase: f64,
+    outTrim: f64,
+}
+
+struct KitStrike {
+    vel: f64,
+    hardness: f64,
+    accentGain: f64,
+    // Membrane / shell modal bank (kick, snare, toms, rimshot).
+    modes: [5]MembraneMode,
+    modeCount: usize,
+    phase0: f64,
+    phase1: f64,
+    freqBase: f64,
+    pitchFast: f64,
+    pitchSlow: f64,
+    fastDec: f64,
+    slowDec: f64,
+    bodyAmp: f64,
+    bodyDec: f64,
+    knockAmp: f64,
+    knockDec: f64,
+    clickAmp: f64,
+    clickDec: f64,
+    bendEnv: f64,
+    bendDec: f64,
+    wireEnv: f64,
+    wireDec: f64,
+    wireFollow: f64,
+    wireFollowA: f64,
+    wireGain: f64,
+    stickAmp: f64,
+    stickDec: f64,
+    // B20 bronze partial bank (hats, ride, crash).
+    metalPhase: [10]f64,
+    metalFreq: [10]f64,
+    metalAmp: f64,
+    metalDec: f64,
+    washAmp: f64,
+    washDec: f64,
+    pingAmp: f64,
+    pingDec: f64,
+    hpState1: f64,
+    hpState2: f64,
+    hpA: f64,
+    clapGain: [5]f64,
+    clapTail: f64,
+    clapDec: f64,
+    bp0: DrumBiquad,
+    bp1: DrumBiquad,
+    bp2: DrumBiquad,
+    notch: DrumBiquad,
+    phase2: f64,
+    harm2Amp: f64,
+    harm2Dec: f64,
+    harm3Amp: f64,
+    harm3Dec: f64,
+    bdDrive: f64,
+    sdDrive: f64,
+    sdWire2Weight: f64,
+    fmIndex: f64,
+    cbFreq0: f64,
+    cbFreq1: f64,
+    cbSnapAmp: f64,
+    cbSnapDec: f64,
+    cbHarm3Mask0: f64,
+    cbHarm5Mask0: f64,
+    cbHarm3Mask1: f64,
+    cbHarm5Mask1: f64,
+    lpState1: f64,
+    lpState2: f64,
+    lpA: f64,
+    cymTapeSat: f64,
+    sideGain: f64,
+    age: i32,
+    maxAge: i32,
+    chokeLeft: i32,
+    chokeFrames: i32,
+    rng: u32,
+    variation: u32,
+    clapTime: [5]i32,
+    bloomFrames: i32,
+    fadeOutFrames: i32,
+    active: bool,
+    useSkinModes: bool,
+    cbMode: bool,
+    useLP: bool,
+}
+
+struct StudioKit {
+    active: bool,
+    modern: bool,
+    lofiBusLP: bool,
+    params: StudioParams,
+    profile: KitProfile,
+    rate: f64,
+    strikes: [11]KitStrike,
+    oldStrikes: [11]KitStrike,
+    fadeLeft: [11]usize,
+    fadeFrames: usize,
+    seq: [11]u32,
+    // Overhead/room bus HPF (keeps sub-120 Hz tight & mono).
+    roomHPInL: f64,
+    roomHPInR: f64,
+    roomHPOutL: f64,
+    roomHPOutR: f64,
+    roomHPPole: f64,
+    // 10-tap stereo early reflections ring buffer.
+    earlyBufL: [4800]f64,
+    earlyBufR: [4800]f64,
+    earlyPos: usize,
+    earlyTaps: [10]usize,
+    // 4-line Hadamard FDN room tail.
+    fdnBuf: [4][6800]f64,
+    fdnLen: [4]usize,
+    fdnPos: [4]usize,
+    fdnGain: [4]f64,
+    fdnLP: [4]f64,
+    fdnDampA: f64,
+    roomMix: f64,
+    punchFastL: f64,
+    punchFastR: f64,
+    punchSlowL: f64,
+    punchSlowR: f64,
+    punchFastA: f64,
+    punchSlowA: f64,
+    punchMix: f64,
+    satDrive: f64,
+    satNorm: f64,
+    // Overhead brightness tilt shelf.
+    toneL: DrumBiquad,
+    toneR: DrumBiquad,
+    lofiLPL: DrumBiquad,
+    lofiLPR: DrumBiquad,
+    // 15 Hz DC blocker.
+    dcPole: f64,
+    dcInL: f64,
+    dcInR: f64,
+    dcOutL: f64,
+    dcOutR: f64,
+    // Overhead bleed cross-mix.
+    bleedCross: f64,
+    outTrim: f64,
+    seed: u32,
+    frames: u32,
+    layout: MicLayout,
+    panL: [11]f64,
+    panR: [11]f64,
+}
+
+var acoustic: StudioKit
+
+struct MicLayout {
+    trims: [11]f64,
+    pans: [11]f64,
+    sends: [11]f64,
+    delays: [4]usize,
+    hp: f64,
+    spacing: f64,
+}

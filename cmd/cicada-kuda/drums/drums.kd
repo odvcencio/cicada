@@ -115,11 +115,13 @@ func configure(
 
 func ResetConfigured(rate: u32, seed: u32, controls: &Controls) -> bool {
     sampled = 0
+    line.Active = false
     if rate != 44100 && rate != 48000 && rate != 96000 {
         hz = 0.0
         return false
     }
     hz = rate as f64
+    prepare_studio(controls, seed)
     // kernel/voice/drum defaults in synthdsp recipe order.
     // Each row gives the recipe, seed, MIDI note, trim, decay, cutoff and Q.
     configure(controls, 0, seed, 36, 1.6, 0.4, 1000, 1) // BD
@@ -146,8 +148,16 @@ func Reset(rate: u32) -> bool {
     return ResetSeed(rate, 0)
 }
 
-func release(i: usize) {
+func release(i: usize, strike_plate: bool) {
+    if acoustic.active {
+        studio_release(&mut acoustic.strikes[i])
+        return
+    }
     let v = &mut lanes[i]
+    if v.model.Binding.Kind == 5 {
+        battery_off(i, strike_plate)
+        return
+    }
     if v.model.Binding.Kind == 4 {
         if sampled > 0 { sampler.KitOff(sampled-1,i) }
         return
@@ -167,7 +177,7 @@ func ReleaseAll() {
         return
     }
     for i in 0..lanes.len {
-        release(i)
+        release(i, false)
     }
 }
 
@@ -178,7 +188,7 @@ func NoteOff(note: u8) {
     }
     for i in 0..lanes.len {
         if lanes[i].note == note {
-            release(i)
+            release(i, true)
         }
     }
 }
@@ -209,6 +219,14 @@ func HitAccent(note: u8, velocity: u8, accent: bool) {
     }
     for i in 0..lanes.len {
         if lanes[i].note == note && !lanes[i].disabled {
+            if acoustic.active {
+                studio_hit(i, velocity, accent)
+                return
+            }
+            if lanes[i].model.Binding.Kind == 5 {
+                battery_hit(i, velocity, accent)
+                return
+            }
             if lanes[i].model.Binding.Kind == 4 {
                 if sampled > 0 { sampler.KitHit(sampled-1,i,velocity,accent) }
                 return
@@ -246,6 +264,9 @@ func SetMix(index: u32, pan: bool, value: f32) {
         lane.alpha = ((1.0 - math.ExpF64(-1.0 / (0.005 * hz))) as f32) as f64
     }
     if pan {
+        if acoustic.active {
+            drum_pan(&mut acoustic, index as usize, value as f64)
+        }
         let angle = ((value as f64) + 1.0) * 3.141592653589793 / 4.0
         lane.target.PanL = math.CosRadiansF64(angle)
         lane.target.PanR = math.SinRadiansF64(angle)
@@ -270,7 +291,7 @@ func add(v: &mut Lane, l: []mut f64, r: []mut f64, external: []f64) {
         v.pan_l = mix_rows[changes - 1].PanL
         v.pan_r = mix_rows[changes - 1].PanR
     }
-    if v.model.Binding.Kind == 3 {
+    if v.model.Binding.Kind == 3 || v.model.Binding.Kind == 5 {
         if external.len == l.len {
             synthdsp.DrumMix(l, r, external, external[..0], 0, 1.0, 1.0,
                 v.level, v.pan_l, v.pan_r, mix_rows[..changes])
@@ -329,6 +350,10 @@ struct GraphSpan {
 }
 
 func span(left: []mut f32, right: []mut f32, graphs: []GraphSpan) {
+    if acoustic.active {
+        studio_span(left, right)
+        return
+    }
     var l: [128]f64
     var r: [128]f64
     var absent: [1]f64
@@ -340,6 +365,9 @@ func span(left: []mut f32, right: []mut f32, graphs: []GraphSpan) {
         }
     }
     if sampled > 0 { sampler.KitAdd(sampled-1,l[..left.len],r[..left.len]) }
+    if line.Active {
+        mix_battery(l[..left.len], r[..right.len])
+    }
     for i in 0..left.len {
         left[i] = l[i] as f32
         right[i] = r[i] as f32
