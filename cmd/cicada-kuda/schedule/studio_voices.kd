@@ -1,0 +1,85 @@
+// Studio tracks own their patch and a fixed voice pool. Scene changes
+// and automation use the same lane numbers and parameter limits.
+pkg cicada.schedule
+
+import (
+    cicada.analog
+    cicada.pluck
+)
+
+const Analog: u32 = 44
+const Pluck: u32 = 45
+const Bass: u32 = 46
+const StudioChange: u32 = 25
+
+var analog_params: [32]analog.Params
+var pluck_params: [32]pluck.Params
+
+func StudioVoice(kind: u32) -> bool {
+    return kind == Analog || kind == Pluck || kind == Bass
+}
+
+func studio_defaults(track: usize, t: &mut Track) {
+    if t.Kind == Analog {
+        analog_params[track] = analog.Defaults()
+        t.Octave = 4
+    } else if t.Kind == Pluck {
+        pluck_params[track] = pluck.Defaults()
+        t.Octave = 4
+    } else if t.Kind == Bass {
+        pluck_params[track] = pluck.BassDefaults()
+        t.Octave = 2
+    }
+}
+
+func studio_option(track: usize, kind: u32, key: str, value: str) -> bool {
+    if kind == Analog { return analog.Set(&mut analog_params[track], key, value) }
+    return pluck.Set(&mut pluck_params[track], key, value)
+}
+
+func studio_valid(track: usize, kind: u32) -> bool {
+    if kind == Analog { return analog.Valid(&analog_params[track]) }
+    return pluck.Valid(&pluck_params[track])
+}
+
+func BeginStudio(track: usize, rate: u32) -> bool {
+    if track >= Tracks() { return false }
+    if tracks[track].Kind == Analog {
+        return analog.Begin(track, rate, seed as u32, &analog_params[track])
+    }
+    return pluck.Begin(track, rate, seed as u32, &pluck_params[track])
+}
+
+func studio_lane(kind: u32, field: str) -> u32 {
+    if field == "tone" { return 1 }
+    if field == "width" { return 5 }
+    if kind == Analog {
+        if field == "res" { return 2 }
+        if field == "warmth" { return 3 }
+        if field == "chorus" { return 4 }
+    } else {
+        if field == "body" { return 6 }
+        if field == "pluck" { return 7 }
+        if field == "damping" { return 8 }
+        if field == "fret_noise" { return 9 }
+    }
+    return 0
+}
+
+func StudioField(id: u32) -> str {
+    if id == 1 { return "tone" }
+    if id == 2 { return "res" }
+    if id == 3 { return "warmth" }
+    if id == 4 { return "chorus" }
+    if id == 5 { return "width" }
+    if id == 6 { return "body" }
+    if id == 7 { return "pluck" }
+    if id == 8 { return "damping" }
+    if id == 9 { return "fret_noise" }
+    return ""
+}
+
+func studio_limit(id: u32) -> f64 {
+    if id == 2 { return 0.95 }
+    return 1.0
+}

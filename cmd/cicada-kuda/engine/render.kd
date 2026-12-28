@@ -4,6 +4,8 @@ pkg cicada.engine
 
 import (
     cicada.acid
+    cicada.analog
+    cicada.pluck
     cicada.drums
     cicada.sampler
     cicada.schedule
@@ -74,6 +76,8 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 return false
             }
         }
+    } else if schedule.StudioVoice(kind) {
+        if base == 0 && !schedule.BeginStudio(track, rate) { return false }
     } else if kind == schedule.AudioTrack {
         // Unrecorded take lanes still feed their inserts, sends and sidechains.
         if schedule.Count(track) != 0 { return false }
@@ -132,6 +136,14 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
         if end > frames {
             end = frames
         }
+        if schedule.StudioVoice(kind) {
+            let stop = schedule.Frames()
+            if base + at < stop && base + end > stop { end = stop - base }
+            if base + at == stop {
+                if kind == schedule.Analog { analog.ReleaseAll(track) }
+                else { pluck.ReleaseAll(track) }
+            }
+        }
         let control_start = control_index
         // Scene controls take effect before notes on the same sample.
         while control_index < control_count {
@@ -146,6 +158,11 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 else { voices.PianoSustain(change.Value as f32) }
             } else if change.Kind == schedule.GraphChange {
                 if kind != 41 || !graph_change(track, change.Lane, change.Value as f32) { return false }
+            } else if change.Kind == schedule.StudioChange {
+                let field = schedule.StudioField(change.Lane)
+                if kind == schedule.Analog {
+                    if !analog.Change(track, field, change.Value) { return false }
+                } else if !pluck.Change(track, field, change.Value) { return false }
             } else if change.Kind == schedule.GuitarChange {
                 voices.GuitarChange(change.Lane, change.Value as f32)
             } else if change.Kind == schedule.CutoffChange {
@@ -201,6 +218,13 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                     }
                     if !event.On && !event.Expression { acid.NoteOff() }
                 }
+            } else if kind == schedule.Analog {
+                if event.On { analog.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+                if event.On || event.HasExpression { analog.Pressure(track, event.Pressure) }
+                if !event.On && !event.Expression { analog.NoteOff(track, event.Note) }
+            } else if kind == schedule.Pluck || kind == schedule.Bass {
+                if event.On { pluck.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+                else { pluck.NoteOff(track, event.Note) }
             } else if kind == 41 {
                 graph_event(track, event)
             } else if kind == 42 {
@@ -237,6 +261,10 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 graph_block(track, base + at, left, right)
             } else if kind == 42 {
                 if !sampler.Block(track, left, right) { return false }
+            } else if kind == schedule.Analog {
+                if !analog.Block(track, left, right) { return false }
+            } else if kind == schedule.Pluck || kind == schedule.Bass {
+                if !pluck.Block(track, left, right) { return false }
             } else if kind == schedule.AudioTrack {
                 for j in 0..left.len {
                     left[j] = 0.0
@@ -276,7 +304,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
         } else if kind == 6 {
             acid.Save(track)
         } else {
-            if kind != 41 && kind != 42 && kind != schedule.AudioTrack { voices.Save(track) }
+            if kind != 41 && kind != 42 && kind != schedule.AudioTrack && !schedule.StudioVoice(kind) { voices.Save(track) }
         }
     }
     return true

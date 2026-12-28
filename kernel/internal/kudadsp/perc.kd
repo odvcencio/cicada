@@ -1,0 +1,933 @@
+// Each span ends at an event or the next denormal sweep. The caller owns
+// all delay lines and processes active voices in their original slot order.
+pkg percdsp
+
+import std.math
+
+// Hand kits use Body for room level and Decay for tightness.
+@repr(c)
+struct Controls {
+    Tone: f64
+    Width: f64
+    Body: f64
+    Decay: f64
+}
+
+@repr(c)
+struct Frame {
+    Tone: f64
+    Width: f64
+    Body: f64
+    Decay: f64
+    Left: f64
+    Right: f64
+    SendL: f64
+    SendR: f64
+}
+
+// Prepare one control trajectory shared by all voices and the output bus.
+@assert_fact(allocates == none)
+@export("perc_controls")
+func PercControls(c: &mut Controls, target: &Controls, alpha: f64, frames: []mut Frame) {
+    for i in 0..frames.len {
+        c.Tone = c.Tone + alpha*(target.Tone-c.Tone)
+        c.Width = c.Width + alpha*(target.Width-c.Width)
+        c.Body = c.Body + alpha*(target.Body-c.Body)
+        c.Decay = c.Decay + alpha*(target.Decay-c.Decay)
+        frames[i].Tone = c.Tone
+        frames[i].Width = c.Width
+        frames[i].Body = c.Body
+        frames[i].Decay = c.Decay
+        frames[i].Left = 0.0
+        frames[i].Right = 0.0
+        frames[i].SendL = 0.0
+        frames[i].SendR = 0.0
+    }
+}
+
+@repr(c)
+struct Biquad {
+    B0: f64
+    B1: f64
+    B2: f64
+    A1: f64
+    A2: f64
+    Z1: f64
+    Z2: f64
+}
+
+func filter(b: &mut Biquad, x: f64) -> f64 {
+    let y = b.B0*x + b.Z1
+    b.Z1 = b.B1*x - b.A1*y + b.Z2
+    b.Z2 = b.B2*x - b.A2*y
+    return y
+}
+
+@repr(c)
+struct Output {
+    InL: f64
+    InR: f64
+    OutL: f64
+    OutR: f64
+    Pole: f64
+    Ceiling: f64
+    Trim: f64
+    Flush: bool
+}
+
+func limit(x: f64, ceiling: f64, flush: bool) -> f32 {
+    var y = x
+    let a = math.abs(x)
+    if a > 0.68 {
+        let span = ceiling - 0.68
+        y = 0.68 + span*math.TanhPadeF64((a-0.68)/span)
+        if x < 0.0 { y = -y }
+    }
+    if flush { return math.FlushSubnormalF32(y as f32) }
+    return y as f32
+}
+
+func output(s: &mut Output, l: f64, r: f64) {
+    let x = l*s.Trim
+    let y = r*s.Trim
+    s.OutL = (x-s.InL) + s.Pole*s.OutL
+    s.OutR = (y-s.InR) + s.Pole*s.OutR
+    s.InL = x
+    s.InR = y
+}
+
+@repr(c)
+struct Contact {
+    Amp: f64
+    Decay: f64
+    HP: f64
+    HPAlpha: f64
+    LP: f64
+    LPAlpha: f64
+    Gain: f64
+    Rng: u32
+}
+
+func random(c: &mut Contact) -> f64 {
+    var x = c.Rng
+    if x == 0 { x = 0x6d2b79f5 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    c.Rng = x
+    return (x as i32 as f64) * 4.656612873077393e-10
+}
+
+func contact(c: &mut Contact) -> f64 {
+    if c.Amp <= 1.0e-6 {
+        c.Amp = 0.0
+        return 0.0
+    }
+    let n = random(c)*c.Amp
+    c.HP = c.HP + c.HPAlpha*(n-c.HP)
+    c.LP = c.LP + c.LPAlpha*((n-c.HP)-c.LP)
+    c.Amp = c.Amp*c.Decay
+    return c.LP*c.Gain
+}
+
+func onset(age: u32, length: u32) -> f64 {
+    if age >= length { return 1.0 }
+    let u = ((age+1) as f64)/(length as f64)
+    return 0.5*(1.0-math.CosRadiansF64(3.141592653589793*u))
+}
+
+// A damped quadrature oscillator. A delayed mode holds both components
+// until its onset and then fades in over sixteen frames.
+@repr(c)
+struct Mode {
+    X: f64
+    Y: f64
+    C: f64
+    S: f64
+    Hold: f64
+    Release: f64
+    Gain: f64
+    Pan: f64
+    Delay: u32
+    Active: bool
+}
+
+func rotate(m: &mut Mode, c: f64, sn: f64, r: f64) {
+    let x = c*m.X + sn*m.Y
+    let y = c*m.Y - sn*m.X
+    m.X = x*r
+    m.Y = y*r
+}
+
+func amplitude(m: &mut Mode) -> f64 {
+    if math.abs(m.X)+math.abs(m.Y) < 1.0e-9 {
+        m.X = 0.0
+        m.Y = 0.0
+        m.Active = false
+        return 0.0
+    }
+    return m.X*m.Gain
+}
+
+func hand_mode(m: &mut Mode, age: u32, bend: f64) -> f64 {
+    if !m.Active || age < m.Delay { return 0.0 }
+    var c = m.C
+    var sn = m.S
+    if bend > 1.0001 {
+        sn = math.min(0.995, sn*bend)
+        c = math.sqrt(math.max(0.0, 1.0-sn*sn))
+        if m.C < 0.0 { c = -c }
+    }
+    rotate(m, c, sn, m.Hold)
+    var v = amplitude(m)
+    if m.Delay > 0 && age-m.Delay < 16 {
+        v = v*(((age-m.Delay+1) as f64)/16.0)
+    }
+    return v
+}
+
+@repr(c)
+struct OrchVoice {
+    Modes: [7]Mode
+    Contact: Contact
+    Peak: f64
+    LastL: f64
+    LastR: f64
+    Pan: f64
+    Bend: f64
+    BendDecay: f64
+    ThumpX: f64
+    ThumpY: f64
+    ThumpC: f64
+    ThumpS: f64
+    ThumpR: f64
+    ThumpGain: f64
+    Age: u32
+    ReleaseAge: u32
+    Attack: u32
+    Count: u32
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct Harp {
+    Current: f64
+    Target: f64
+    Glide: f64
+    Frequency: f64
+    Period: f64
+    Delay: f64
+    Step: f64
+    Pole: f64
+    LP: f64
+    Stiffness: f64
+    APX: f64
+    APY: f64
+    Gain: f64
+    ExcAmp: f64
+    NoiseMix: f64
+    ExcAlpha: f64
+    ExcLP1: f64
+    ExcLP2: f64
+    Prev: f64
+    Beta: f64
+    Pos: u32
+    Tick: u32
+    ExcPos: u32
+    ExcTotal: u32
+}
+
+// Compute the phase-compensated delay and loop loss for one control tick.
+func tune(h: &mut Harp, rate: f64, held: bool, tone: f64, decay: f64) -> f64 {
+    let freq = math.max(26.0, math.min(0.22*rate, 440.0*math.Exp2F64((h.Current-69.0)/12.0)))
+    h.Frequency = freq
+    h.Period = rate/freq
+    var cutoff = (3250.0+3.4*freq)*math.Exp2F64((tone-0.55)*1.85)
+    if !held { cutoff = cutoff*0.52 }
+    cutoff = math.min(0.41*rate, math.max(freq*4.4, cutoff))
+    let pole = math.min(0.955, math.ExpF64(-6.283185307179586*cutoff/rate))
+    let k = -0.025/(1.0+freq/650.0)
+    h.Pole = pole
+    h.Stiffness = k
+    let w = 6.283185307179586*freq/rate
+    let trig = math.SinCosF64(w)
+    let lp = math.AtanRadiansF64(pole*trig.sin/math.max(1.0e-9, 1.0-pole*trig.cos))/w
+    let ap = 1.0-(2.0/w)*math.AtanRadiansF64(k*trig.sin/math.max(1.0e-9, 1.0+k*trig.cos))
+    let target = math.min(8188.0, math.max(2.0, h.Period-lp-ap))
+    var t60 = 0.0
+    if held {
+        let env = math.Exp2F64((decay-0.55)*2.2)
+        let reg = math.min(1.45, math.max(0.42, math.Exp2F64((60.0-h.Current)/42.0)))
+        t60 = math.min(7.5, math.max(0.45, 2.85*env*reg))
+    } else {
+        t60 = math.min(0.72, math.max(0.20, 0.46*(0.65+0.70*decay)))
+    }
+    let mag2 = (1.0-pole)*(1.0-pole)/(1.0+pole*pole-2.0*pole*trig.cos)
+    let gain = math.ExpF64(-6.907755/(freq*t60))/math.max(0.72, math.sqrt(mag2))
+    h.Gain = math.min(0.9994, math.max(0.1, gain))
+    return target
+}
+
+func delayed(ring: []f32, pos: usize, delay: f64) -> f64 {
+    var d = delay
+    if d < 2.0 { d = 2.0 } else if d > 8188.0 { d = 8188.0 }
+    let i = d as usize
+    let f = d-(i as f64)
+    let base = pos+8192-i
+    let a = ring[(base+1)&8191] as f64
+    let b = ring[base&8191] as f64
+    let c = ring[(base-1)&8191] as f64
+    let e = ring[(base-2)&8191] as f64
+    let fm1 = f-1.0
+    let fm2 = f-2.0
+    let fp1 = f+1.0
+    let ca = -f*fm1*fm2*0.16666666666666666
+    let cb = fp1*fm1*fm2*0.5
+    let cc = -fp1*f*fm2*0.5
+    let ce = fp1*f*fm1*0.16666666666666666
+    return (ca*a + cb*b) + (cc*c + ce*e)
+}
+
+func harp(h: &mut Harp, v: &mut OrchVoice, ring: []mut f32) -> f64 {
+    let pos = h.Pos as usize
+    let x = delayed(ring, pos, h.Delay)
+    let lp = (1.0-h.Pole)*x + h.Pole*h.LP
+    h.LP = lp
+    let ap = h.Stiffness*lp + h.APX - h.Stiffness*h.APY
+    h.APX = lp
+    h.APY = ap
+    var feedback = h.Gain*ap
+    if h.ExcPos < h.ExcTotal {
+        let u = ((h.ExcPos as f64)+0.5)/(h.ExcTotal as f64)
+        let w = math.SinRadiansF64(3.141592653589793*u)
+        let win = w*w
+        let n = random(&mut v.Contact)
+        h.ExcLP1 = h.ExcLP1 + h.ExcAlpha*(n-h.ExcLP1)
+        h.ExcLP2 = h.ExcLP2 + h.ExcAlpha*(h.ExcLP1-h.ExcLP2)
+        let tex = (h.ExcLP2-0.82*h.Prev)*win
+        h.Prev = h.ExcLP2
+        feedback = feedback + ((1.0-h.NoiseMix)*win + h.NoiseMix*(tex*2.4))*h.ExcAmp
+        h.ExcPos = h.ExcPos + 1
+    }
+    ring[pos] = feedback as f32
+    let comb = delayed(ring, pos, h.Period*h.Beta)
+    h.Pos = (h.Pos + 1)&8191
+    var cue = 0.0
+    if v.Contact.Amp != 0.0 { cue = contact(&mut v.Contact) }
+    if v.Age < 6 { cue = cue*(((v.Age+1) as f64)/6.0) }
+    return (feedback-0.64*comb)*0.92 + cue
+}
+
+func thump(v: &mut OrchVoice) -> f64 {
+    let x = v.ThumpC*v.ThumpX + v.ThumpS*v.ThumpY
+    let y = v.ThumpC*v.ThumpY - v.ThumpS*v.ThumpX
+    v.ThumpX = x*v.ThumpR
+    v.ThumpY = y*v.ThumpR
+    if math.abs(v.ThumpX)+math.abs(v.ThumpY) < 1.0e-7 {
+        v.ThumpX = 0.0
+        v.ThumpY = 0.0
+        v.ThumpGain = 0.0
+        return 0.0
+    }
+    return v.ThumpX*v.ThumpGain
+}
+
+func modal(v: &mut OrchVoice, spread: f64) {
+    var bend = 1.0
+    if v.Bend > 1.0e-5 {
+        bend = 1.0+v.Bend
+        v.Bend = v.Bend*v.BendDecay
+    } else { v.Bend = 0.0 }
+    var l = 0.0
+    var r = 0.0
+    let held = v.Held
+    for i in 0..(v.Count as usize) {
+        let m = &mut v.Modes[i]
+        if !m.Active { continue }
+        var c = m.C
+        var sn = m.S
+        if bend > 1.0001 {
+            sn = math.min(0.995, sn*bend)
+            c = math.sqrt(math.max(0.0, 1.0-sn*sn))
+            if m.C < 0.0 { c = -c }
+        }
+        var damping = m.Hold
+        if !held { damping = m.Release }
+        rotate(m, c, sn, damping)
+        let x = amplitude(m)
+        if spread > 1.0e-5 && m.Pan != 0.0 {
+            let p = m.Pan*0.24*spread
+            l = l + x*(1.0-p)
+            r = r + x*(1.0+p)
+        } else {
+            l = l + x
+            r = r + x
+        }
+    }
+    modal_output(v, l, r, spread)
+}
+
+func modal_output(v: &mut OrchVoice, sum_l: f64, sum_r: f64, spread: f64) {
+    var l = sum_l
+    var r = sum_r
+    let age = v.Age
+    var cues = 0.0
+    if v.ThumpGain > 0.0 { cues = thump(v) }
+    if v.Contact.Amp != 0.0 { cues = cues+contact(&mut v.Contact) }
+    l = l+cues
+    r = r+cues
+    if age < v.Attack {
+        let gain = onset(age, v.Attack)
+        l = l*gain
+        r = r*gain
+    }
+    if spread > 1.0e-5 {
+        let p = 0.40*(v.Pan*spread)
+        v.LastL = l*(1.0-p)
+        v.LastR = r*(1.0+p)
+    } else {
+        v.LastL = (l+r)*0.5
+        v.LastR = v.LastL
+    }
+}
+
+func accumulate(v: &mut OrchVoice, frame: &mut Frame) {
+    frame.Left = frame.Left + v.LastL
+    frame.Right = frame.Right + v.LastR
+    var peak = math.abs(v.LastL)
+    let right = math.abs(v.LastR)
+    if right > peak || right != right { peak = right }
+    if peak > v.Peak { v.Peak = peak } else { v.Peak = v.Peak*0.9992 }
+    v.Age = v.Age + 1
+}
+
+func sustain(v: &mut OrchVoice, spread: f64, frames: []mut Frame) {
+    var pan: [7]f64
+    let count = v.Count as usize
+    for j in 0..count {
+        pan[j] = 0.0
+        if spread > 1.0e-5 && v.Modes[j].Pan != 0.0 {
+            pan[j] = v.Modes[j].Pan*0.24*spread
+        }
+    }
+    for i in 0..frames.len {
+        var l = 0.0
+        var r = 0.0
+        for j in 0..count {
+            let m = &mut v.Modes[j]
+            if !m.Active { continue }
+            rotate(m, m.C, m.S, m.Hold)
+            let x = amplitude(m)
+            l = l + x*(1.0-pan[j])
+            r = r + x*(1.0+pan[j])
+        }
+        modal_output(v, l, r, spread)
+        accumulate(v, &mut frames[i])
+    }
+}
+
+// A harp has one 8192-sample string. An empty ring selects a modal voice.
+@assert_fact(allocates == none)
+@export("orch_voice_block")
+func OrchVoiceBlock(v: &mut OrchVoice, h: &mut Harp, ring: []mut f32, rate: f64,
+                   scale: f64, frames: []mut Frame) {
+    let release = (0.06*rate) as u32
+    let lifetime = (10.0*rate) as u32
+    // With no bend and a fixed stereo field, each mode keeps its
+    // angle, damping and pan. A held note before the lifetime cutoff
+    // cannot retire in the middle of this span.
+    let held_span = v.Held && v.Age < lifetime && frames.len <= ((lifetime-v.Age) as usize)
+    if v.Active && ring.len == 0 && v.Bend == 0.0 && frames.len > 1 && held_span {
+        let width = frames[0].Width
+        var stable = true
+        for i in 1..frames.len {
+            if frames[i].Width != width {
+                stable = false
+                break
+            }
+        }
+        if stable {
+            v.Bend = 0.0
+            sustain(v, 0.58*(scale*width), frames)
+            return
+        }
+    }
+    // A fixed note can reuse the coefficients within this span. Compute
+    // the interpolation step every 32 frames even when the target matches.
+    var last_tone = 0.0
+    var last_decay = 0.0
+    var last_note = 0.0
+    var target = 0.0
+    for i in 0..frames.len {
+        if !v.Active { break }
+        let spread = 0.58*(scale*frames[i].Width)
+        if ring.len != 0 {
+            if h.Glide < 1.0 && math.abs(h.Target-h.Current) > 1.0e-5 {
+                h.Current = h.Current + h.Glide*(h.Target-h.Current)
+            } else {
+                h.Current = h.Target
+            }
+            if h.Tick == 0 {
+                if target == 0.0 || last_tone != frames[i].Tone || last_decay != frames[i].Decay || last_note != h.Current {
+                    last_tone = frames[i].Tone
+                    last_decay = frames[i].Decay
+                    last_note = h.Current
+                    target = tune(h, rate, v.Held, last_tone, last_decay)
+                }
+                h.Step = (target-h.Delay)/32.0
+                h.Tick = 32
+            }
+            h.Tick = h.Tick-1
+            h.Delay = h.Delay+h.Step
+            let x = harp(h, v, ring)
+            var pan = 0.0
+            if spread > 1.0e-5 { pan = 0.42*(v.Pan*spread) }
+            v.LastL = x*(1.0-pan)
+            v.LastR = x*(1.0+pan)
+        } else {
+            modal(v, spread)
+        }
+        accumulate(v, &mut frames[i])
+        if !v.Held { v.ReleaseAge = v.ReleaseAge + 1 }
+        if v.Peak < 1.5e-6 && v.Contact.Amp == 0.0 && v.ThumpGain == 0.0 {
+            if (ring.len == 0 || h.ExcPos >= h.ExcTotal) && ((!v.Held && v.ReleaseAge > release) || v.Age > lifetime) {
+                v.Active = false
+                v.LastL = 0.0
+                v.LastR = 0.0
+            }
+        }
+    }
+}
+
+@repr(c)
+struct Resonance {
+    B0: f64
+    A1: f64
+    A2: f64
+    Z1: f64
+    Z2: f64
+}
+
+func resonate(s: &mut Resonance, x: f64) -> f64 {
+    let y = s.B0*x - s.A1*s.Z1 - s.A2*s.Z2
+    s.Z2 = s.Z1
+    s.Z1 = y
+    return y
+}
+
+@repr(c)
+struct OrchBus {
+    Output: Output
+    BodyL: [4]Resonance
+    BodyR: [4]Resonance
+    LPL: Biquad
+    LPR: Biquad
+    HPL: Biquad
+    HPR: Biquad
+    MonoHP: Biquad
+    AirHP: Biquad
+    MonoLP: f64
+    MonoAlpha: f64
+    AirX: f64
+    AirZ: f64
+    Prev1L: f64
+    Prev1R: f64
+    Prev2L: f64
+    Prev2R: f64
+    TailL: f64
+    TailR: f64
+    TailDecay: f64
+    BodyMix: f64
+    DryMix: f64
+    Scale: f64
+    Rate: f64
+    BaseHz: f64
+    Q: f64
+    Tone: f64
+    Tick: u32
+    MonoLow: bool
+}
+
+func coefficients(b: &mut Biquad, src: &Biquad) {
+    b.B0 = src.B0
+    b.B1 = src.B1
+    b.B2 = src.B2
+    b.A1 = src.A1
+    b.A2 = src.A2
+}
+
+func lowpass(s: &mut OrchBus, tone: f64) {
+    let freq = s.BaseHz*math.Exp2F64((tone-0.55)*2.3)
+    let cutoff = math.min(0.42*s.Rate, math.max(420.0, freq))
+    let t = math.SinCosF64(6.283185307179586*(cutoff/s.Rate))
+    let alpha = t.sin/(2.0*math.max(0.25, s.Q))
+    let norm = 1.0/(1.0+alpha)
+    let d = 1.0-t.cos
+    s.LPL.B0 = d*0.5*norm
+    s.LPL.B1 = d*norm
+    s.LPL.B2 = s.LPL.B0
+    s.LPL.A1 = -2.0*t.cos*norm
+    s.LPL.A2 = (1.0-alpha)*norm
+    coefficients(&mut s.LPR, &s.LPL)
+    s.Tone = tone
+}
+
+@assert_fact(allocates == none)
+@export("orch_mix")
+func OrchMix(s: &mut OrchBus, frames: []Frame, left: []mut f32, right: []mut f32) {
+    for i in 0..frames.len {
+        if s.Tick == 0 {
+            if math.abs(frames[i].Tone-s.Tone) > 1.0e-4 { lowpass(s, frames[i].Tone) }
+            s.Tick = 64
+        }
+        s.Tick = s.Tick - 1
+        var l = frames[i].Left
+        var r = frames[i].Right
+        if math.abs(s.TailL)+math.abs(s.TailR) > 1.0e-8 {
+            l = l+s.TailL
+            r = r+s.TailR
+            s.TailL = s.TailL*s.TailDecay
+            s.TailR = s.TailR*s.TailDecay
+        } else {
+            s.TailL = 0.0
+            s.TailR = 0.0
+        }
+        let dl = l-s.Prev2L
+        let dr = r-s.Prev2R
+        s.Prev2L = s.Prev1L
+        s.Prev2R = s.Prev1R
+        s.Prev1L = l
+        s.Prev1R = r
+        var bl = 0.0
+        var br = 0.0
+        for j in 0..4 {
+            bl = bl + resonate(&mut s.BodyL[j], dl)
+            br = br + resonate(&mut s.BodyR[j], dr)
+        }
+        let body = s.BodyMix*(0.20+1.55*frames[i].Body)
+        let dry = s.DryMix*(1.10-0.20*frames[i].Body)
+        l = filter(&mut s.LPL, l*dry+bl*body)
+        r = filter(&mut s.LPR, r*dry+br*body)
+        l = filter(&mut s.HPL, l)
+        r = filter(&mut s.HPR, r)
+        let mid = (l+r)*0.5
+        let side = (l-r)*0.5
+        let width = s.Scale*frames[i].Width
+        var wide = 0.0
+        if s.MonoLow {
+            let hp = filter(&mut s.MonoHP, side)
+            s.MonoLP = s.MonoLP + s.MonoAlpha*(hp-s.MonoLP)
+            wide = (hp-s.MonoLP)*width
+        } else {
+            let ap = 0.82*mid + s.AirX - 0.82*s.AirZ
+            s.AirX = mid
+            s.AirZ = ap
+            let air = filter(&mut s.AirHP, ap-mid)
+            wide = (side+0.36*air)*width
+        }
+        output(&mut s.Output, mid+wide, mid-wide)
+        left[i] = limit(s.Output.OutL, s.Output.Ceiling, s.Output.Flush)
+        right[i] = limit(s.Output.OutR, s.Output.Ceiling, s.Output.Flush)
+    }
+}
+
+// Each lane can carry the fading tail of a previous hit. Each strike owns
+// its oscillators, bandpass noise filters and random-number state.
+@repr(c)
+struct Strike {
+    Modes: [6]Mode
+    Contact: Contact
+    Band: [3]Biquad
+    Mix: [3]f64
+    Phase: [6]f64
+    Step: [6]f64
+    RattleGain: [4]f64
+    Left: f64
+    Right: f64
+    Accent: f64
+    Bend: f64
+    BendDecay: f64
+    Noise: f64
+    NoiseDecay: f64
+    NoiseGain: f64
+    GrainPhase: f64
+    GrainStep: f64
+    GrainDepth: f64
+    Jingle: f64
+    JingleDecay: f64
+    HP: f64
+    HPAlpha: f64
+    Drive: f64
+    RattleTime: [4]u32
+    Age: u32
+    Lifetime: u32
+    Choke: u32
+    ChokeFrames: u32
+    Count: u32
+    Rise: u32
+    Attack: u32
+    Active: bool
+    Jingles: bool
+}
+
+func noise(s: &mut Strike, rate: f64) -> f64 {
+    if s.Noise <= 1.0e-6 {
+        s.Noise = 0.0
+        return 0.0
+    }
+    var env = s.Noise*onset(s.Age, s.Rise)
+    if s.GrainDepth > 0.0 {
+        s.GrainPhase = s.GrainPhase+s.GrainStep
+        if s.GrainPhase >= 1.0 { s.GrainPhase = s.GrainPhase-1.0 }
+        env = env*(1.0+s.GrainDepth*math.SinTurnsF64(s.GrainPhase))
+    }
+    if s.Jingles {
+        var rattle = 0.0
+        for i in 0..4 {
+            if s.Age >= s.RattleTime[i] {
+                let t = ((s.Age-s.RattleTime[i]) as f64)/rate
+                if t < 0.080 { rattle = rattle+s.RattleGain[i]*math.ExpF64(-t/0.008) }
+            }
+        }
+        env = env*(0.45+0.65*rattle)
+    }
+    let x = random(&mut s.Contact)*env
+    var sum = 0.0
+    for i in 0..3 {
+        let mix = s.Mix[i]
+        if mix > 0.0 { sum = sum+filter(&mut s.Band[i], x)*mix }
+    }
+    s.Noise = s.Noise*s.NoiseDecay
+    return sum*s.NoiseGain
+}
+
+func jingles(s: &mut Strike) -> f64 {
+    if !s.Jingles || s.Jingle <= 1.0e-6 {
+        s.Jingle = 0.0
+        return 0.0
+    }
+    var sum = 0.0
+    for j in 0..3 {
+        let i = 2*j
+        var a = s.Phase[i]+s.Step[i]
+        var b = s.Phase[i+1]+s.Step[i+1]
+        if a >= 1.0 { a = a-1.0 }
+        if b >= 1.0 { b = b-1.0 }
+        s.Phase[i] = a
+        s.Phase[i+1] = b
+        sum = sum+math.SinRadiansF64(6.283185307179586*a+0.85*math.SinTurnsF64(b))
+    }
+    let x = sum*(s.Jingle*0.24)
+    s.HP = s.HP+s.HPAlpha*(x-s.HP)
+    s.Jingle = s.Jingle*s.JingleDecay
+    return x-s.HP
+}
+
+func strike(s: &mut Strike, width: f64, rate: f64) {
+    if !s.Active {
+        s.Left = 0.0
+        s.Right = 0.0
+        return
+    }
+    var bend = 1.0
+    if s.Bend > 1.0e-5 {
+        bend = 1.0+s.Bend
+        s.Bend = s.Bend*s.BendDecay
+    } else { s.Bend = 0.0 }
+    let age = s.Age
+    var l = 0.0
+    var r = 0.0
+    for i in 0..(s.Count as usize) {
+        let x = hand_mode(&mut s.Modes[i], age, bend)
+        if s.Modes[i].Pan != 0.0 && width > 1.0e-5 {
+            let p = s.Modes[i].Pan*0.42*width
+            l = l+x*(1.0-p)
+            r = r+x*(1.0+p)
+        } else {
+            l = l+x
+            r = r+x
+        }
+    }
+    let bed = noise(s, rate)
+    let bells = jingles(s)
+    let common = bed+bells+contact(&mut s.Contact)
+    l = l+common
+    r = r+common
+    if s.Drive > 1.01 {
+        let norm = 1.0/s.Drive
+        l = math.TanhPadeF64(l*s.Drive)*norm
+        r = math.TanhPadeF64(r*s.Drive)*norm
+    }
+    if age < s.Attack {
+        let gain = onset(age, s.Attack)
+        l = l*gain
+        r = r*gain
+    }
+    if s.Choke > 0 {
+        let gain = (s.Choke as f64)/(s.ChokeFrames as f64)
+        l = l*gain
+        r = r*gain
+        s.Choke = s.Choke-1
+        if s.Choke == 0 { s.Active = false }
+    }
+    s.Left = l*s.Accent
+    s.Right = r*s.Accent
+    s.Age = age+1
+    if s.Age >= s.Lifetime { s.Active = false }
+}
+
+@repr(c)
+struct Lane {
+    Rate: f64
+    Pan: f64
+    Trim: f64
+    Send: f64
+    Fade: u32
+    FadeFrames: u32
+}
+
+@assert_fact(allocates == none)
+@export("hand_lane")
+func HandLane(s: &mut Strike, old: &mut Strike, lane: &mut Lane, frames: []mut Frame) {
+    var previous = 2.0
+    var gl = 0.0
+    var gr = 0.0
+    for i in 0..frames.len {
+        if !s.Active && lane.Fade == 0 { break }
+        let width = frames[i].Width
+        strike(s, width, lane.Rate)
+        var l = s.Left
+        var r = s.Right
+        if lane.Fade > 0 {
+            strike(old, width, lane.Rate)
+            let fade = (lane.Fade as f64)/(lane.FadeFrames as f64)
+            l = l+old.Left*fade
+            r = r+old.Right*fade
+            lane.Fade = lane.Fade-1
+            if lane.Fade == 0 { old.Active = false }
+        }
+        if l == 0.0 && r == 0.0 { continue }
+        let pan = math.max(-0.95, math.min(0.95, lane.Pan*width))
+        if pan != previous {
+            let t = math.SinCosF64((pan+1.0)*0.7853981633974483)
+            gl = t.cos*1.4142135623730951
+            gr = t.sin*1.4142135623730951
+            previous = pan
+        }
+        l = l*lane.Trim*gl
+        r = r*lane.Trim*gr
+        frames[i].Left = frames[i].Left+l
+        frames[i].Right = frames[i].Right+r
+        frames[i].SendL = frames[i].SendL+l*lane.Send
+        frames[i].SendR = frames[i].SendR+r*lane.Send
+    }
+}
+
+@repr(c)
+struct HandBus {
+    Output: Output
+    ToneL: Biquad
+    ToneR: Biquad
+    Tone: f64
+    Rate: f64
+    RoomMax: f64
+    Pole: f64
+    InL: f64
+    InR: f64
+    OutL: f64
+    OutR: f64
+    EarlyGain: [8]f64
+    Damping: f64
+    LP: [4]f64
+    Gain: [4]f64
+    EarlyTaps: [8]u32
+    EarlyPos: u32
+    Pos: [4]u32
+    Length: [4]u32
+    Tick: u32
+}
+
+func shelf(s: &mut HandBus, tone: f64) {
+    let a = math.PowF64(10.0, (tone-0.5)*12.0/40.0)
+    let t = math.SinCosF64(6.283185307179586*(2400.0/s.Rate))
+    let alpha = (2.0*math.sqrt(a))*(t.sin/1.4142135623730951)
+    let plus = a+1.0
+    let minus = a-1.0
+    let pc = plus*t.cos
+    let mc = minus*t.cos
+    let norm = 1.0/(plus-mc+alpha)
+    s.ToneL.B0 = a*(plus+mc+alpha)*norm
+    s.ToneL.B1 = -2.0*a*(minus+pc)*norm
+    s.ToneL.B2 = a*(plus+mc-alpha)*norm
+    s.ToneL.A1 = 2.0*(minus-pc)*norm
+    s.ToneL.A2 = (plus-mc-alpha)*norm
+    coefficients(&mut s.ToneR, &s.ToneL)
+    s.Tone = tone
+}
+
+// Early reflections feed the four delay lines through a Hadamard matrix.
+@assert_fact(allocates == none)
+@export("hand_mix")
+func HandMix(s: &mut HandBus, frames: []Frame, early_l: []mut f64, early_r: []mut f64,
+             tail: []mut [8192]f64, left: []mut f32, right: []mut f32) {
+    var t: [4]f64
+    for i in 0..frames.len {
+        if s.Tick == 0 {
+            if math.abs(frames[i].Tone-s.Tone) > 1.0e-4 { shelf(s, frames[i].Tone) }
+            s.Tick = 64
+        }
+        s.Tick = s.Tick-1
+        let l = (frames[i].SendL-s.InL)+s.Pole*s.OutL
+        let r = (frames[i].SendR-s.InR)+s.Pole*s.OutR
+        s.InL = frames[i].SendL
+        s.InR = frames[i].SendR
+        s.OutL = l
+        s.OutR = r
+        var pos = s.EarlyPos as usize
+        early_l[pos] = l
+        early_r[pos] = r
+        var el = 0.0
+        var er = 0.0
+        for j in 0..8 {
+            var idx = pos+early_l.len-(s.EarlyTaps[j] as usize)
+            if idx >= early_l.len { idx = idx-early_l.len }
+            let g = s.EarlyGain[j]
+            if (j&1) == 0 {
+                el = el+early_l[idx]*g
+                er = er+early_r[idx]*(g*0.84)
+            } else {
+                er = er+early_r[idx]*g
+                el = el+early_l[idx]*(g*0.84)
+            }
+        }
+        pos = pos+1
+        if pos >= early_l.len { pos = 0 }
+        s.EarlyPos = pos as u32
+        for j in 0..4 {
+            let x = tail[j][s.Pos[j] as usize]
+            s.LP[j] = s.LP[j]+s.Damping*(x-s.LP[j])
+            t[j] = s.LP[j]*s.Gain[j]
+        }
+        let half = (t[0]+t[1]+t[2]+t[3])*0.5
+        let il = l*0.62
+        let ir = r*0.62
+        let inputs: [4]f64 = [half-t[0]+il+el*0.26, half-t[1]+ir+er*0.26,
+                              half-t[2]-il+el*0.22, half-t[3]-ir+er*0.22]
+        for j in 0..4 {
+            tail[j][s.Pos[j] as usize] = inputs[j]
+            s.Pos[j] = s.Pos[j]+1
+            if s.Pos[j] >= s.Length[j] { s.Pos[j] = 0 }
+        }
+        let wl = el*0.56+((t[0]+t[2])*0.5)*0.84
+        let wr = er*0.56+((t[1]+t[3])*0.5)*0.84
+        let mid = (wl+wr)*0.5
+        let side = ((wl-wr)*0.5)*frames[i].Width
+        let room = frames[i].Body*s.RoomMax
+        let ml = filter(&mut s.ToneL, frames[i].Left+(mid+side)*room)
+        let mr = filter(&mut s.ToneR, frames[i].Right+(mid-side)*room)
+        output(&mut s.Output, ml, mr)
+        left[i] = limit(s.Output.OutL, s.Output.Ceiling, s.Output.Flush)
+        right[i] = limit(s.Output.OutR, s.Output.Ceiling, s.Output.Flush)
+    }
+}

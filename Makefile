@@ -214,6 +214,8 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KERNELS)/analog.kd,build/kuda-dsp/analogdsp/analog.kd,AnalogBlock)
 	mkdir -p build/kuda-dsp/pluckeddsp
 	$(call pack_module,$(KERNELS)/plucked.kd,build/kuda-dsp/pluckeddsp/plucked.kd,PluckedTrigger PluckedRelease PluckedBlock)
+	mkdir -p build/kuda-dsp/percdsp
+	$(call pack_module,$(KERNELS)/perc.kd,build/kuda-dsp/percdsp/perc.kd,PercControls OrchVoiceBlock OrchMix HandLane HandMix)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
@@ -268,6 +270,8 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/sampler
 	"$(KUDA)" run cmd/cicada-kuda/tests/battery
 	"$(KUDA)" run cmd/cicada-kuda/tests/neural
+	"$(KUDA)" run cmd/cicada-kuda/tests/analog
+	"$(KUDA)" run cmd/cicada-kuda/tests/pluck
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid
 	"$(KUDA)" run cmd/cicada-kuda/tests/strip
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine

@@ -1,0 +1,109 @@
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    lib.math
+)
+
+// Declare all seven rooms before the echo and write sends in reverse
+// order. Track 31 also addresses every group so the final aux alignment
+// and slot H are exercised in the same render.
+func return_capacity() -> bool {
+    let head = b"cicada 2 tempo 300 fx b reverb { mode = room } fx c reverb { mode = hall } fx d reverb { mode = plate } fx e reverb { mode = room } fx f reverb { mode = chamber } fx g reverb { mode = room } fx h reverb { mode = hall } fx a delay {} bus q1 {} bus q2 {} bus q3 {} bus q4 {} bus q5 {} bus q6 {} bus q7 {} bus q8 {} "
+    let track = b"track t00 audio {} "
+    let tail = b"track last acid { send h = 0.5 pre send g = 0.4 send f = 0.3 send e = 0.2 send d = 0.1 send c = 0.25 send b = 0.125 send a = 0.0625 send q1 = 0.1 send q2 = 0.1 send q3 = 0.1 send q4 = 0.1 send q5 = 0.1 send q6 = 0.1 send q7 = 0.1 send q8 = 0.1 } scene quiet { last = off } song { quiet }"
+    var data: [2048]u8
+    for j in 0..head.len { data[j] = head[j] }
+    var n = head.len
+    for i in 0..31 {
+        for j in 0..track.len { data[n + j] = track[j] }
+        data[n + 7] = 48 + ((i / 10) as u8)
+        data[n + 8] = 48 + ((i % 10) as u8)
+        n += track.len
+    }
+    for j in 0..tail.len { data[n + j] = tail[j] }
+    if !compile_probe(data[..n + tail.len], 96000) || schedule.Tracks() != 32 { return false }
+    let r = schedule.Route(31)
+    if schedule.ReturnCount() != 8 || r.Count != 16 || !r.Pre[0] || r.Pre[1] { return false }
+    for i in 0..8 {
+        if schedule.ReturnSlot(i) != i || r.Targets[i] != 7 - i || r.Targets[8 + i] != 8 + i { return false }
+        if i == 0 && schedule.ReturnStage(i).Kind != schedule.Delay { return false }
+        if i != 0 && schedule.ReturnStage(i).Kind != schedule.Reverb { return false }
+    }
+    var options = engine.Defaults()
+    options.Rate = 96000
+    options.Tail = 0
+    options.Bits = 32
+    options.Dither = false
+    let size = engine.Render(buffer[..], &options)
+    if size != 76800 * 8 + 68 { return false }
+    for i in 44..size - 24 { if buffer[i] != 0 { return false } }
+    return true
+}
+
+// Use the existing A4 test oscillator at low gain. The two wet signals
+// have distinct arrival times. Their sum must survive the page boundary
+// without stale samples, shared feedback, or a swapped pre-fader send.
+func return_signal(sends: []u8) -> bool {
+    let prefix = b"cicada 2 tempo 120 instrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } } fx near reverb { size = 1 predelay = 0ms mix = 1 } fx far reverb { size = 1 predelay = 100ms mix = 1 } track lead tone { level = -12dB "
+    let suffix = b" } pattern hold { a4 - - - - - - - - - - - - - - - } scene a { lead = hold } song { a }"
+    var src: [512]u8
+    for i in 0..prefix.len { src[i] = prefix[i] }
+    for i in 0..sends.len { src[prefix.len + i] = sends[i] }
+    let n = prefix.len + sends.len
+    for i in 0..suffix.len { src[n + i] = suffix[i] }
+    if !compile_probe(src[..n + suffix.len], 48000) { return false }
+    var options = engine.Defaults()
+    options.Tail = 0
+    options.Bits = 32
+    options.Dither = false
+    return engine.Render(buffer[..], &options) == 96000 * 8 + 68
+}
+
+func return_sample(src: []u8, index: usize) -> f64 {
+    return math.f32_from_bits(little(src, index, 4) as u32) as f64
+}
+
+func independent_returns() -> bool {
+    if !return_signal(b"") { return false }
+    for i in 0..768000 { excerpt[i] = buffer[i + 44] }
+    if !return_signal(b"send near = 0.25") { return false }
+    for i in 0..768000 { excerpt[768000 + i] = buffer[i + 44] }
+    if !return_signal(b"send far = 0.25 pre") || schedule.ReturnSlot(0) != 2 { return false }
+    // Keep the independently mixed sum in the first half of the scratch
+    // buffer, using the second half for the original near return.
+    var early = false
+    var late = false
+    var beyond = false
+    for i in 0..192000 {
+        let at = i * 4
+        let dry = return_sample(excerpt[..], at)
+        let near = return_sample(excerpt[..], at + 768000) - dry
+        let far = return_sample(buffer[..], at + 44) - dry
+        if i < 2100 && near != 0.0 { return false }
+        if i < 11000 && far != 0.0 { return false }
+        if i < 11000 && math.abs(near) > 0.00001 { early = true }
+        if i >= 13000 && math.abs(far) > 0.00001 { late = true }
+        if i > 131072 && math.abs(near) > 0.00001 && math.abs(far) > 0.00001 { beyond = true }
+        let bits = math.f32_bits((dry + near + far) as f32)
+        for j in 0..4 { excerpt[at + j] = (bits >> (8 * j as u32)) as u8 }
+    }
+    if !early || !late || !beyond { return false }
+    if !return_signal(b"send far = 0.25 pre send near = 0.25") { return false }
+    for i in 0..192000 {
+        let a = return_sample(excerpt[..], 4 * i)
+        let b = return_sample(buffer[..], 44 + 4 * i)
+        if !(math.abs(a - b) < 0.0000001) { return false }
+    }
+    return true
+}
+
+func return_checks() -> bool {
+    if compile_probe(b"fx a reverb {} fx b reverb {} track t acid {} scene s { t = off } song { s }", 48000) { return false }
+    if compile_probe(b"cicada 2 fx a reverb {} fx b reverb {} fx c reverb {} fx d reverb {} fx e reverb {} fx f reverb {} fx g reverb {} fx h reverb {} track t acid {} scene s { t = off } song { s }", 48000) { return false }
+    if compile_probe(b"cicada 2 fx r reverb {} track t acid { send r = 1 send r = 1 } scene s { t = off } song { s }", 48000) { return false }
+    if compile_probe(b"cicada 2 fx a reverb {} fx b reverb {} track t acid { send b = 1 } automate t.send.reverb { @1.1.1 0.5 } scene s { t = off } song { s }", 48000) { return false }
+    if compile_probe(b"cicada 2 fx a reverb {} fx b reverb {} track t acid { send b = 1 } automate b.decay { @1.1.1 2s } scene s { t = off } song { s }", 48000) { return false }
+    return return_capacity() && independent_returns()
+}

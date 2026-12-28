@@ -1,0 +1,146 @@
+pkg cicada.analog
+
+import (
+    analogdsp
+    lib.math
+    lib.text
+)
+
+struct Params {
+    Controls: analogdsp.Controls,
+    ReleaseMs: f64,
+    GlideMs: f64,
+    seen: u32,
+}
+
+func Defaults() -> Params {
+    let knobs = analogdsp.Controls.{
+        Model: analogdsp.Prophet,
+        Tone: 0.55,
+        Res: 0.22,
+        Warmth: 0.45,
+        Chorus: 0.35,
+        AttackMs: 12.0,
+        Width: 0.65,
+    }
+    return Params.{ Controls: knobs, ReleaseMs: 260.0 }
+}
+
+func between(x: f64, lo: f64, hi: f64) -> bool {
+    return math.IsFiniteF64(x) && x >= lo && x <= hi
+}
+
+func Valid(p: &Params) -> bool {
+    let c = &p.Controls
+    return c.Model <= analogdsp.B3 && between(c.Tone, 0.0, 1.0) && between(c.Res, 0.0, 0.95) && between(c.Warmth, 0.0, 1.0) && between(c.Chorus, 0.0, 1.0) && between(c.Width, 0.0, 1.0) && between(c.AttackMs, 1.0, 2000.0) && between(p.ReleaseMs, 10.0, 4000.0) && between(p.GlideMs, 0.0, 500.0)
+}
+
+func number(token: str, duration: bool) -> text.ParseF64Result {
+    let n = text.ParseF64Prefix(token.bytes())
+    if !n.ok {
+        return n
+    }
+    let unit = str.slice(token, n.consumed, token.len)
+    if duration {
+        if unit == "ms" || unit == "MS" || unit == "Ms" || unit == "mS" {
+            return n
+        }
+        if unit == "s" || unit == "S" {
+            return text.ParseF64Scaled(token.bytes()[..n.consumed], 3)
+        }
+    } else {
+        if unit.len == 0 {
+            return n
+        }
+        if unit == "%" {
+            return text.ParseF64Scaled(token.bytes()[..n.consumed], -2)
+        }
+    }
+    return text.ParseF64Result.{  }
+}
+
+// Commit a setting only after its unit, range and uniqueness are known.
+func Set(p: &mut Params, field: str, value: str) -> bool {
+    let names: [9]str = ["model", "tone", "res", "warmth", "chorus", "width", "attack", "release", "glide"]
+    var i = 0usize
+    while i < names.len && names[i] != field {
+        i += 1
+    }
+    let bit = 1u32 << (i as u32)
+    if i == names.len || (p.seen & bit) != 0 {
+        return false
+    }
+    var next = *p
+    if i == 0 {
+        let models: [6]str = ["prophet", "juno", "moog", "rhodes", "wurli", "b3"]
+        var index = 0usize
+        while index < models.len && models[index] != value {
+            index += 1
+        }
+        if index == models.len {
+            return false
+        }
+        next.Controls.Model = index as u8
+    } else {
+        let v = number(value, i >= 6)
+        if !v.ok {
+            return false
+        }
+        if field == "tone" {
+            next.Controls.Tone = v.val
+        }
+        if field == "res" {
+            next.Controls.Res = v.val
+        }
+        if field == "warmth" {
+            next.Controls.Warmth = v.val
+        }
+        if field == "chorus" {
+            next.Controls.Chorus = v.val
+        }
+        if field == "width" {
+            next.Controls.Width = v.val
+        }
+        if field == "attack" {
+            next.Controls.AttackMs = v.val
+        }
+        if field == "release" {
+            next.ReleaseMs = v.val
+        }
+        if field == "glide" {
+            next.GlideMs = v.val
+        }
+    }
+    if !Valid(&next) {
+        return false
+    }
+    next.seen = next.seen | bit
+    p.Controls = next.Controls
+    p.ReleaseMs = next.ReleaseMs
+    p.GlideMs = next.GlideMs
+    p.seen = next.seen
+    return true
+}
+
+// Automation enters the mixer as f32. AnalogBlock smooths each target.
+func Change(track: usize, field: str, value: f64) -> bool {
+    if track >= tracks.len || !tracks[track].Ready || !between(value, 0.0, 1.0) {
+        return false
+    }
+    let c = &mut tracks[track].Patch.Controls
+    let x = (value as f32) as f64
+    if field == "tone" {
+        c.Tone = x
+    } else if field == "res" && x <= 0.95 {
+        c.Res = x
+    } else if field == "warmth" {
+        c.Warmth = x
+    } else if field == "chorus" {
+        c.Chorus = x
+    } else if field == "width" {
+        c.Width = x
+    } else {
+        return false
+    }
+    return true
+}

@@ -10,11 +10,11 @@ import (
 struct TrackRoute {
     Group: usize,
     Count: usize,
-    Targets: [2]usize,
-    Gains: [2]f32,
+    Targets: [16]usize,
+    Gains: [16]f32,
     Sfx: bool,
     OutSet: bool,
-    Pre: [2]bool,
+    Pre: [16]bool,
     PreSet: bool,
     Legacy: bool,
 }
@@ -46,7 +46,14 @@ var group_chains: [8]Chain
 
 var group_latency: [8]usize
 
-var returns: [2]usize
+// Eight effect slots and eight auxiliary groups occupy separate ranges.
+const GroupTarget: usize = 8
+
+var returns: [8]usize
+
+var return_used: [8]bool
+
+var return_slots: [8]usize
 
 var return_count: usize
 
@@ -114,7 +121,13 @@ func ReturnStage(index: usize) -> Insert {
     if index >= return_count {
         return Insert.{  }
     }
-    return effects[returns[index]].Params
+    return effects[returns[return_slots[index]]].Params
+}
+
+// ReturnStage enumerates only routed processors, in physical slot order.
+func ReturnSlot(index: usize) -> usize {
+    if index >= return_count { return GroupTarget }
+    return return_slots[index]
 }
 
 func route_param(track: usize, field: str, value: str, node: usize) -> bool {
@@ -249,8 +262,8 @@ func add_send(track: usize, param: usize) -> bool {
     if routes[track].Legacy || routes[track].PreSet {
         return reject("cannot mix named and legacy sends")
     }
-    if count >= 2 {
-        return reject("more than two sends on a track")
+    if count >= routes[track].Targets.len {
+        return reject("too many named sends on a track")
     }
     let target = child(param, 0)
     let level = child(param, 1)
@@ -276,53 +289,59 @@ func add_send(track: usize, param: usize) -> bool {
     return true
 }
 
+// Slots A to H are stable across track order. A is the delay or tape.
+// The first reverb owns B even when only a later reverb has a send.
+// Insert processors are already bound and do not consume return slots.
+func reserve_returns() -> bool {
+    for i in 0..returns.len {
+        returns[i] = effect_count
+        return_used[i] = false
+    }
+    var next_room = 1usize
+    for i in 0..effect_count {
+        if effects[i].Used { continue }
+        let kind = effects[i].Params.Kind
+        let name = source_text(effects[i].NameNode)
+        if kind == Delay || kind == Tape {
+            if returns[0] != effect_count { return reject("only one delay or tape return is supported") }
+            if name == "reverb" { return reject("reverb names the first reverb return") }
+            returns[0] = i
+        } else if kind == Reverb {
+            if next_room > 1 && effects[i].Edition != 2 { return reject("a second reverb return needs edition 2") }
+            if next_room >= returns.len { return reject("more than seven reverb returns") }
+            if name == "delay" || (name == "reverb" && next_room != 1) {
+                return reject("effect name conflicts with a built-in send path")
+            }
+            returns[next_room] = i
+            next_room += 1
+        }
+    }
+    return true
+}
+
 func bind_send(track: usize, slot: usize) -> bool {
     let id = routes[track].Targets[slot]
-    var target = effect_count
+    var target = 0usize
     if routes[track].Legacy {
-        for i in 0..effect_count {
-            if effects[i].Params.Kind == (id as u32) || (id == (Delay as usize) && effects[i].Params.Kind == Tape) {
-                target = i
-                break
-            }
-        }
+        if id == (Reverb as usize) { target = 1 }
+        if returns[target] == effect_count { return reject("unknown send") }
     } else {
         let name = source_text(id)
         let group = find_group(name)
         if group < group_count {
-            for j in 0..slot {
-                if routes[track].Targets[j] == group + 2 {
-                    return reject("repeated send")
-                }
-            }
-            routes[track].Targets[slot] = group + 2
-            return true
+            target = GroupTarget + group
+        } else {
+            let fx = find_effect(name)
+            if fx == effect_count { return reject("unknown send") }
+            while target < returns.len && returns[target] != fx { target += 1 }
+            if target == returns.len { return reject("send requires a delay, tape or reverb return") }
         }
-        target = find_effect(name)
-    }
-    if target == effect_count {
-        return reject("unknown send")
-    }
-    if effects[target].Params.Kind != Delay && effects[target].Params.Kind != Reverb && effects[target].Params.Kind != Tape {
-        return reject("unsupported return effect")
-    }
-    var index: usize = 0
-    while index < return_count && returns[index] != target {
-        index += 1
-    }
-    if index == return_count {
-        if index >= returns.len {
-            return reject("more than two returns")
-        }
-        returns[index] = target
-        return_count += 1
     }
     for j in 0..slot {
-        if routes[track].Targets[j] == index {
-            return reject("repeated send")
-        }
+        if routes[track].Targets[j] == target { return reject("repeated send") }
     }
-    routes[track].Targets[slot] = index
+    routes[track].Targets[slot] = target
+    if target < returns.len { return_used[target] = true }
     return true
 }
 
@@ -463,6 +482,7 @@ func bind_routes() -> bool {
             buses[i].Stage = effects[fx].Params
         }
     }
+    if !reserve_returns() { return false }
     var delays: usize = 0
     var rooms: usize = 0
     for group in 0..group_count {
@@ -511,15 +531,18 @@ func bind_routes() -> bool {
             }
         }
     }
-    for i in 0..return_count {
-        if ReturnStage(i).Kind != Reverb {
+    for i in 0..returns.len {
+        if !return_used[i] { continue }
+        return_slots[return_count] = i
+        return_count += 1
+        if i == 0 {
             delays += 1
         } else {
             rooms += 1
         }
     }
-    if rooms > 4 {
-        return reject("more than four reverbs")
+    if rooms > 11 {
+        return reject("more than eleven reverb processors")
     }
     if delays > 4 {
         return reject("more than four delays")

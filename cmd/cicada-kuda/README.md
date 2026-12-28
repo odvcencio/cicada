@@ -67,15 +67,45 @@ repeats. In `examples/grid-expression-chain.cicada`, the bends occur at
 frames 14000, 68000, 122000 and 176000. Earlier renders can omit the
 later bends because they use a sixteenth-note cutoff.
 
-A schedule holds up to 16 tracks, 64 patterns, 64 scenes, 256 song entries
-and 8192 events per track. The compiler accepts up to 1 MiB of assembled
-source and 32768 named nodes. Some declarations and instruments, including
-sampler packs, are still unsupported. Run `check` before exporting.
+A schedule holds up to 32 tracks, 128 patterns, 64 scenes, 256 song
+entries, 8192 events per track and 131072 prepared controls. Tracks
+share a budget of 256 voices, including muted tracks. The compiler
+accepts up to 1 MiB of assembled source and 32768 named nodes.
+An empty `audio` track is silent until you record a take. The player
+rejects clip placements and instruments it cannot play. Run `check`
+before exporting.
 
 Studio holds the preview in memory, up to 128 MiB of audio. Larger CLI
 exports stream in 65536-frame blocks up to the RIFF size limit. On Windows
 Kuda 0.12.0 lacks the socket and positional write support for Studio and
 large streaming exports. Use the CLI there for in-memory renders.
+
+## Play a sample pack
+
+Use a trusted project with the score and the matching `packs/` directory
+side by side. Keep the relative paths and SHA-256 pins in the score.
+For instance, with the [bass demo](../../assets/sampler/demos/bass.cicada)
+and its [recordings](../../assets/sampler/README.md) in `demo/`, run
+
+```sh
+./build/cicada-kuda check demo/bass.cicada --json
+./build/cicada-kuda render demo/bass.cicada -o build/bass.wav
+```
+
+The player verifies the manifest, compressed files, decoded WAVs and
+sample dimensions before playback. A missing or changed file fails
+validation. The checkout includes manifests. Recordings must be
+available locally. Use a new output path for each render.
+
+Up to 32 banks share 512 MiB of decoded audio. Each compressed file and
+each decoded WAV must fit in 16 MiB. Tracks sharing a bank keep separate
+playback positions. Drum lanes can share a voice pool to choke open hats.
+Pitched sections support 1–16 players, up to 32 voices, and attack and
+release overrides. Each seat keeps its stereo position across slurs.
+For performed notes, use `pizzicato`, `spiccato` or `tremolo` to choose
+recordings, or `legato` and `staccato` to shape the default recording.
+Pressure can blend two held layers. A single layer retains its
+velocity-scaled gain.
 
 ## Mix tracks
 
@@ -124,7 +154,7 @@ silence, impulse responses, known frame counts and independently decoded
 RIFF fields. They compare a seek with continuous playback at 44100, 48000
 and 96000 Hz.
 
-Run `make test-kuda-compat` separately to compare selected WAVs against
+Run `make test-kuda-compat` separately to compare selected WAVs and kernels against
 hashes from the earlier renderer. A changed hash identifies a difference
 to investigate. Check timing against the notation and inspect the signal
 before deciding which behavior to keep.

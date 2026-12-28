@@ -66,6 +66,8 @@ func track_reservation(track: usize, hits: []u32) -> usize {
         }
         return 8
     }
+    if kind == Analog || kind == Pluck { return 6 }
+    if kind == Bass { return 4 }
     if kind == 42 {
         return tracks[track].Voices
     }

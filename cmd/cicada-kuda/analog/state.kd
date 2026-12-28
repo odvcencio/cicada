@@ -1,0 +1,148 @@
+pkg cicada.analog
+
+import (
+    analogdsp
+    lib.math
+)
+
+// Delay lines, wheels and voices persist in place across render spans.
+// Only oscillator tables are shared by the tracks.
+struct Instrument {
+    Patch: Params,
+    Clock: u64,
+    Last: usize,
+    LastNote: i32,
+    Held: usize,
+    Seed: u32,
+    Ready: bool,
+}
+
+var tracks: [32]Instrument
+
+var states: [32]analogdsp.AnalogState
+
+var voices: [32][12]analogdsp.AnalogVoice
+
+func random(t: &mut Instrument) -> u32 {
+    var x = t.Seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    t.Seed = x
+    return x
+}
+
+func bipolar(t: &mut Instrument) -> f64 {
+    return ((random(t) as i32) as f64) / 2147483648.0
+}
+
+func decay(seconds: f64, fs: f64) -> f64 {
+    return math.ExpF64(-1.0 / (seconds * fs))
+}
+
+func coefficients(s: &mut analogdsp.AnalogState, p: &Params) {
+    let fs = s.Fs
+    let c = &p.Controls
+    s.ToneS = c.Tone
+    s.ResS = c.Res
+    s.WarmthS = c.Warmth
+    s.ChorusS = c.Chorus
+    s.WidthS = c.Width
+    s.AlphaCtrl = 1.0 - decay(0.012, fs)
+    s.EpRhodesAtkA = 1.0 - math.ExpF64(-2.8 / (0.0025 * fs))
+    s.EpWurliAtkA = 1.0 - math.ExpF64(-2.8 / (0.0018 * fs))
+    s.StealDecay = decay(0.005, fs)
+    s.DcPole = math.ExpF64(-94.2477796076938 / fs)
+    s.JunoHpfPole = math.ExpF64(-326.7256359733385 / fs)
+    s.EpDcPole = math.ExpF64(-113.09733552923255 / fs)
+    s.ChorusPreA = 1.0 - math.ExpF64(-2.0 * pi * math.min(7600.0, 0.38 * fs) / fs)
+    s.ChorusPostA = 1.0 - math.ExpF64(-2.0 * pi * math.min(6800.0, 0.36 * fs) / fs)
+    s.ChorusLfo1 = 0.13
+    s.ChorusLfo2 = 0.41
+    s.B3PercDecay = decay(0.135, fs)
+    s.B3ClickDecay = decay(0.0024, fs)
+    s.B3ClickAlpha = 1.0 - math.ExpF64(-2.0 * pi * math.min(3200.0, 0.35 * fs) / fs)
+    s.LeslieCrossA = 1.0 - math.ExpF64(-2.0 * pi * math.min(800.0, 0.25 * fs) / fs)
+    s.B3SatA = 1.0 - math.ExpF64(-2.0 * pi * math.min(1100.0, 0.25 * fs) / fs)
+    s.HornRiseA = 1.0 - decay(0.85, fs)
+    s.HornFallA = 1.0 - decay(1.25, fs)
+    s.DrumRiseA = 1.0 - decay(2.8, fs)
+    s.DrumFallA = 1.0 - decay(3.6, fs)
+    s.LeslieHornDelay = math.min(0.0022 * fs, 2016.0)
+    s.LeslieHornSwing = math.min(0.00038 * fs, 0.45 * s.LeslieHornDelay)
+    s.LeslieDrumDelay = math.min(0.0032 * fs, 2016.0)
+    s.LeslieDrumSwing = math.min(0.00058 * fs, 0.45 * s.LeslieDrumDelay)
+    s.HornPhase = 0.17
+    s.DrumPhase = 0.53
+    s.HornSpeed = 0.78
+    s.DrumSpeed = 0.66
+    s.AtkAlpha = 1.0 - math.ExpF64(-2.8 / (c.AttackMs * 0.001 * fs))
+    s.RelMul = math.ExpF64(-6.907755278982137 / (p.ReleaseMs * 0.001 * fs))
+    var contact = 0.0024
+    if c.AttackMs > 20.0 {
+        contact = (c.AttackMs - 17.6) * 0.001
+    }
+    s.B3AtkAlpha = 1.0 - math.ExpF64(-2.8 / (contact * fs))
+    let rel = (10.0 + 0.25 * (p.ReleaseMs - 10.0)) * 0.001
+    s.B3RelMul = math.ExpF64(-6.907755278982137 / (rel * fs))
+    for i in 0..s.WheelInc.len {
+        let hz = 440.0 * math.Exp2F64((((i as i32) - 45) as f64) / 12.0)
+        let h = ((i + 1) as u32) * 2654435761u32
+        s.WheelPhase[i] = ((h & 0x00ffffffu32) as f64) / 16777216.0
+        if hz <= 0.41 * fs {
+            s.WheelInc[i] = hz / fs
+            let x = hz / 4200.0
+            s.WheelGain[i] = 1.0 / math.sqrt(1.0 + x * x)
+        }
+    }
+}
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= tracks.len || rate < 8000 || rate > 384000 || !Valid(p) {
+        return false
+    }
+    prepare_tables()
+    var x = seed ^ (((track + 1) as u32) * 0x9e3779b9u32) ^ 0x9e3779b9u32
+    if x == 0 {
+        x = 0x6d2b79f5u32
+    }
+    tracks[track] = Instrument.{ Patch: *p, Seed: x, Last: voices[track].len, LastNote: 60, Ready: true }
+    let fs = rate as f64
+    states[track] = analogdsp.AnalogState.{ Fs: fs, Fs2: 2.0 * fs }
+    coefficients(&mut states[track], p)
+    for i in 0..voices[track].len {
+        let drift = bipolar(&mut tracks[track])
+        let jitter = bipolar(&mut tracks[track])
+        voices[track][i] = analogdsp.AnalogVoice.{
+            DriftRate: (0.17 + 0.023 * (i as f64)) / fs,
+            DriftPhase: (i as f64) * 0.08333333333333333,
+            DriftCents: 0.75 * drift,
+            CutoffJitter: 0.038 * jitter,
+            EpMidPeak: analogdsp.Filter.{ B0: 1.0 },
+        }
+    }
+    return true
+}
+
+func Pressure(track: usize, value: f32) {
+    if track < tracks.len && tracks[track].Ready && math.IsFiniteF32(value) {
+        states[track].PressureT = math.ClampF64(value as f64, 0.0, 1.0)
+    }
+}
+
+@assert_fact(allocates == none)
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if track >= tracks.len || !tracks[track].Ready || left.len != right.len {
+        return false
+    }
+    analogdsp.AnalogBlock(
+        &bank,
+        &tracks[track].Patch.Controls,
+        voices[track][..],
+        &mut states[track],
+        true,
+        left,
+        right,
+    )
+    return true
+}

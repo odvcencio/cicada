@@ -1,0 +1,193 @@
+pkg plucktest
+
+import (
+    cicada.pluck
+    lib.math
+)
+
+func controls() -> bool {
+    var p = pluck.Defaults()
+    var b = pluck.BassDefaults()
+    if p.Width != 0.45 || b.Width != 0.25 || !pluck.Valid(&p) || !pluck.Valid(&b) {
+        return false
+    }
+    if pluck.Set(&mut p, "model", "pbass") || pluck.Set(&mut b, "model", "steel") || pluck.Set(&mut p, "model", "unknown") || pluck.Set(&mut p, "pluck", "1.1") || pluck.Set(&mut p, "tone", "-0.01") || pluck.Set(&mut p, "damping", "1db") || pluck.Set(&mut p, "glide", "20") || pluck.Set(&mut b, "glide", "501ms") {
+        return false
+    }
+    if !pluck.Set(&mut p, "model", "muted") || !pluck.Set(&mut p, "tone", "68%") || !pluck.Set(&mut p, "body", "0.40") || !pluck.Set(&mut p, "pluck", "0.74") || !pluck.Set(&mut p, "damping", "0.62") || !pluck.Set(&mut p, "fret_noise", "0.36") || !pluck.Set(&mut p, "width", "0.44") || !pluck.Set(&mut b, "glide", "0.024s") {
+        return false
+    }
+    if pluck.Set(&mut p, "model", "clean") || pluck.Set(&mut p, "tone", "0.5") || pluck.Set(&mut b, "glide", "0ms") {
+        return false
+    }
+    if p.Tone != 0.68 || p.Body != 0.4 || p.Pluck != 0.74 || p.Damping != 0.62 || p.FretNoise != 0.36 || p.Width != 0.44 || b.GlideMs != 24.0 {
+        return false
+    }
+    p.Tone = math.f64_from_bits(0x7ff8000000000000u64)
+    return !pluck.Valid(&p) && !pluck.Begin(0, 48000, 0, &p) && !pluck.Begin(0, 7000, 0, &b) && !pluck.Begin(32, 48000, 0, &b) && !pluck.Change(32, "tone", 0.5)
+}
+
+func energy(x: []f32) -> f64 {
+    var result = 0.0
+    for i in 0..x.len {
+        let f = x[i] as f64
+        if !math.IsFiniteF64(f) || math.abs(f) > 2.0 {
+            return -1.0
+        }
+        result += f * f
+    }
+    return result
+}
+
+func same(a: []f32, b: []f32) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    for i in 0..a.len {
+        if math.f32_bits(a[i]) != math.f32_bits(b[i]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Exercise one trigger, a slide, a target change and a release across
+// waveguide updates, filter boundaries and the 256-frame flush clock.
+func span(l: []mut f32, r: []mut f32, n: usize) -> bool {
+    var pos = 0usize
+    while pos < l.len {
+        var end = pos + n
+        if end > l.len {
+            end = l.len
+        }
+        if !pluck.Block(0, l[pos..end], r[pos..end]) {
+            return false
+        }
+        pos = end
+    }
+    return true
+}
+
+func exercise(rate: u32, p: &pluck.Params, odd: bool, l: []mut f32, r: []mut f32) -> bool {
+    if !pluck.Begin(0, rate, 224, p) || !pluck.Block(0, l[..33], r[..33]) || energy(l[..33]) != 0.0 || energy(r[..33]) != 0.0 {
+        return false
+    }
+    var n = l.len
+    if odd {
+        n = 37
+    }
+    pluck.NoteOn(0, 51, 86, false, true)
+    if !span(l[..573], r[..573], n) {
+        return false
+    }
+    if odd {
+        let unrelated = pluck.BassDefaults()
+        if !pluck.Begin(31, rate, 701, &unrelated) {
+            return false
+        }
+        pluck.NoteOn(31, 37, 92, false, false)
+        if !pluck.Block(31, l[573..], r[573..]) || energy(l[573..]) <= 0.0 {
+            return false
+        }
+        if pluck.Block(0, l[..2], r[..1]) || pluck.Change(0, "tone", 1.01) {
+            return false
+        }
+    }
+    if !pluck.Change(0, "tone", 0.77) {
+        return false
+    }
+    pluck.NoteOn(0, 63, 110, true, false)
+    pluck.NoteOn(0, 58, 87, false, false)
+    if !span(l[573..2835], r[573..2835], n) {
+        return false
+    }
+    pluck.NoteOff(0, 58)
+    pluck.ReleaseAll(0)
+    return span(l[2835..], r[2835..], n) && energy(l) > 0.0 && energy(r) > 0.0
+}
+
+func voices(rate: u32) -> bool {
+    let names: [10]str = [
+        "pbass",
+        "jbass",
+        "upright",
+        "fretless",
+        "pick_bass",
+        "steel",
+        "nylon",
+        "clean",
+        "jazz",
+        "muted",
+    ]
+    var l: [4097]f32
+    var r: [4097]f32
+    var a: [4097]f32
+    var b: [4097]f32
+    for i in 0..names.len {
+        var p = pluck.Defaults()
+        if i < 5 {
+            p = pluck.BassDefaults()
+        }
+        if !pluck.Set(&mut p, "model", names[i]) || !pluck.Valid(&p) || !exercise(rate, &p, false, l[..], r[..]) || !exercise(rate, &p, true, a[..], b[..]) || !same(l[..], a[..]) || !same(r[..], b[..]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Note-on and note-off agree at the playable range boundaries. A note
+// released by zero velocity must decay just like an explicit release.
+func edge(note: u8, clamped: u8) -> bool {
+    var p = pluck.Defaults()
+    p.Width = 0.0
+    var a: [2048]f32
+    var b: [2048]f32
+    var r: [2048]f32
+    if !pluck.Begin(1, 48000, 71, &p) {
+        return false
+    }
+    pluck.NoteOn(1, note, 91, false, false)
+    if !pluck.Block(1, a[..], r[..]) || !same(a[..], r[..]) {
+        return false
+    }
+    pluck.NoteOff(1, note)
+    if !pluck.Block(1, a[..], r[..]) || energy(a[..]) <= 0.0 {
+        return false
+    }
+    if !pluck.Begin(1, 48000, 71, &p) {
+        return false
+    }
+    pluck.NoteOn(1, clamped, 91, false, false)
+    if !pluck.Block(1, b[..], r[..]) {
+        return false
+    }
+    pluck.NoteOn(1, clamped, 0, false, false)
+    if !pluck.Block(1, b[..], r[..]) || !same(a[..], b[..]) {
+        return false
+    }
+    for i in 0..40 {
+        if !pluck.Block(1, b[..], r[..]) {
+            return false
+        }
+    }
+    return energy(b[..]) >= 0.0 && energy(b[..]) < 1.0e-12
+}
+
+func main() -> i32 {
+    if !controls() {
+        return 1
+    }
+    if !voices(44100) {
+        return 2
+    }
+    if !voices(48000) {
+        return 3
+    }
+    if !voices(96000) {
+        return 4
+    }
+    if !edge(0, 16) || !edge(127, 108) {
+        return 5
+    }
+    return 0
+}

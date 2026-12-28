@@ -6,15 +6,15 @@ import (
     mixingdsp
 )
 
-// The score names a delay or reverb, whereas the two return buffers
-// are allocated in order of first use. Resolve this once per track.
+// Use the same pre/post-fader kernel for each pair of stereo returns.
+// Only slots A and B have automation lanes. Extra pairs carry fixed
+// send gains, so they can run across an entire input span.
 struct SendState {
-    Fader: mixingdsp.Sends,
+    Faders: [4]mixingdsp.Sends,
+    Active: [4]bool,
     Frame: usize,
     Next: usize,
     Count: usize,
-    First: u32,
-    Second: u32,
 }
 
 var send_states: [32]SendState
@@ -24,72 +24,76 @@ func reset_sends(track: usize, route: &schedule.TrackRoute) {
     s.Count = schedule.SendControlCount(track)
     for i in 0..route.Count {
         let slot = route.Targets[i]
-        if slot > 1 {
-            continue
-        }
-        let stage = schedule.ReturnStage(slot)
-        var kind = schedule.SendAChange
-        if stage.Kind == schedule.Reverb {
-            kind = schedule.SendBChange
-        }
-        if slot == 0 {
-            s.Fader.A = route.Gains[i]
-            s.Fader.TargetA = route.Gains[i]
-            s.Fader.PreA = route.Pre[i]
-            s.First = kind
+        if slot >= schedule.GroupTarget { continue }
+        let pair = slot / 2
+        s.Active[pair] = true
+        let f = &mut s.Faders[pair]
+        if slot % 2 == 0 {
+            f.A = route.Gains[i]
+            f.TargetA = route.Gains[i]
+            f.PreA = route.Pre[i]
         } else {
-            s.Fader.B = route.Gains[i]
-            s.Fader.TargetB = route.Gains[i]
-            s.Fader.PreB = route.Pre[i]
-            s.Second = kind
+            f.B = route.Gains[i]
+            f.TargetB = route.Gains[i]
+            f.PreB = route.Pre[i]
         }
     }
     if s.Count != 0 {
-        s.Fader.Smooth = (1.0 - math.ExpF64(-1.0 / (0.005 * (fx_rate as f64)))) as f32
+        s.Faders[0].Smooth = (1.0 - math.ExpF64(-1.0 / (0.005 * (fx_rate as f64)))) as f32
     }
     send_states[track] = s
 }
 
+func feed_pair(
+    s: &mut SendState,
+    pair: usize,
+    offset: usize,
+    left: []f32,
+    right: []f32,
+    f: &mixingdsp.Fader,
+) {
+    let a = 2 * pair * TrackPage + offset
+    let b = a + TrackPage
+    mixingdsp.SendPair(
+        left,
+        right,
+        return_l[a..b],
+        return_r[a..b],
+        return_l[b..b + left.len],
+        return_r[b..b + left.len],
+        f,
+        &mut s.Faders[pair],
+    )
+}
+
 func send_span(track: usize, offset: usize, left: []f32, right: []f32, f: &mixingdsp.Fader) {
     let s = &mut send_states[track]
+    for pair in 1..s.Active.len {
+        if s.Active[pair] { feed_pair(s, pair, offset, left, right, f) }
+    }
+    if !s.Active[0] { return }
     var at = 0usize
     while at < left.len {
         var n = left.len - at
         while s.Next < s.Count {
             let c = schedule.SendControlAt(track, s.Next)
             if c.Frame > s.Frame {
-                if c.Frame - s.Frame < n {
-                    n = c.Frame - s.Frame
-                }
+                if c.Frame - s.Frame < n { n = c.Frame - s.Frame }
                 break
             }
-            if c.Kind == s.First {
-                s.Fader.TargetA = c.Value as f32
-                if s.Frame == 0 {
-                    s.Fader.A = s.Fader.TargetA
-                }
-            } else if c.Kind == s.Second {
-                s.Fader.TargetB = c.Value as f32
-                if s.Frame == 0 {
-                    s.Fader.B = s.Fader.TargetB
-                }
+            if c.Kind == schedule.SendAChange {
+                s.Faders[0].TargetA = c.Value as f32
+                if s.Frame == 0 { s.Faders[0].A = s.Faders[0].TargetA }
+            } else if c.Kind == schedule.SendBChange {
+                s.Faders[0].TargetB = c.Value as f32
+                if s.Frame == 0 { s.Faders[0].B = s.Faders[0].TargetB }
             } else {
                 fx_fault = true
                 return
             }
             s.Next += 1
         }
-        let start = offset + at
-        mixingdsp.SendPair(
-            left[at..at + n],
-            right[at..at + n],
-            send_a_l[start..start + n],
-            send_a_r[start..start + n],
-            send_b_l[start..start + n],
-            send_b_r[start..start + n],
-            f,
-            &mut s.Fader,
-        )
+        feed_pair(s, 0, offset + at, left[at..at + n], right[at..at + n], f)
         at += n
         s.Frame += n
     }

@@ -1,0 +1,71 @@
+pkg cicada.analog
+
+import (
+    analogdsp
+    lib.math
+)
+
+const pi: f64 = 3.141592653589793
+
+var bank: analogdsp.Tables
+
+var built: bool
+
+func blackman(m: f64) -> f64 {
+    let u = pi * m / 8.0
+    return 0.42 + 0.5 * math.CosRadiansF64(u) + 0.08 * math.CosRadiansF64(2.0 * u)
+}
+
+// The block kernel chooses between adjacent bands. Compute every partial
+// in ascending order, retaining a guard sample at each wrap point.
+func prepare_tables() {
+    if built {
+        return
+    }
+    for i in 0..2048 {
+        bank.Sin[i] = math.SinRadiansF64((2.0 * pi) * (i as f64) / 2048.0)
+    }
+    let saw: [14]usize = [256, 181, 128, 90, 64, 45, 32, 22, 16, 11, 8, 5, 3, 2]
+    for b in 0..saw.len {
+        let limit = saw[b]
+        let start = (limit as f64) * 0.75
+        for k in 1..limit + 1 {
+            var w = 1.0
+            if limit > 3 && (k as f64) > start {
+                let u = ((k as f64) - start) / ((limit as f64) - start + 1.0)
+                w = 0.5 * (1.0 + math.CosRadiansF64(pi * u))
+            }
+            let amp = w * (2.0 / (pi * (k as f64)))
+            for i in 0..2048 {
+                bank.Saw[b][i] += amp * bank.Sin[(k * i) & 2047]
+            }
+        }
+        bank.Saw[b][2048] = bank.Saw[b][0]
+    }
+    let tri: [10]usize = [64, 45, 32, 22, 16, 11, 8, 5, 3, 2]
+    let scale = 0.8105694691387022
+    for b in 0..tri.len {
+        var sign = 1.0
+        var k = 1usize
+        while k <= tri[b] {
+            let amp = sign * scale / ((k * k) as f64)
+            for i in 0..2048 {
+                bank.Tri[b][i] += amp * bank.Sin[(k * i) & 2047]
+            }
+            sign = -sign
+            k += 2
+        }
+        bank.Tri[b][2048] = bank.Tri[b][0]
+    }
+    // Windowed halfband tap pairs, normalized with the center tap at 0.5.
+    let c1 = 0.3183098861837907 * blackman(1.0)
+    let c3 = -0.1061032953945969 * blackman(3.0)
+    let c5 = 0.06366197723675814 * blackman(5.0)
+    let c7 = -0.04547284088339867 * blackman(7.0)
+    let norm = 0.25 / (c1 + c3 + c5 + c7)
+    bank.HbC1 = c1 * norm
+    bank.HbC3 = c3 * norm
+    bank.HbC5 = c5 * norm
+    bank.HbC7 = c7 * norm
+    built = true
+}

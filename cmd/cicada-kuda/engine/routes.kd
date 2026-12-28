@@ -25,13 +25,10 @@ var master_latency: usize
 
 var aligned: [32]Alignment
 
-var send_a_l: [66496]f32
+// Each physical return owns a full stereo page, including latency drain.
+var return_l: [531968]f32
 
-var send_a_r: [66496]f32
-
-var send_b_l: [66496]f32
-
-var send_b_r: [66496]f32
+var return_r: [531968]f32
 
 var sfx_l: [66496]f32
 
@@ -41,7 +38,7 @@ var key_l: [66496]f32
 
 var key_r: [66496]f32
 
-var return_stages: [2]InsertState
+var return_stages: [8]InsertState
 
 var master_stages: [8]InsertState
 
@@ -114,8 +111,9 @@ func align_tracks(track: usize, latency: usize) {
         set_group_delay(track, 0, route.Group - 1, latency)
     }
     for i in 0..route.Count {
-        if route.Targets[i] >= 2 {
-            set_group_delay(track, i + 1, route.Targets[i] - 2, latency)
+        if route.Targets[i] >= schedule.GroupTarget {
+            let group = route.Targets[i] - schedule.GroupTarget
+            set_group_delay(track, group + 1, group, latency)
         }
     }
     aligned[track] = Alignment.{ Latency: latency }
@@ -133,12 +131,11 @@ func clear_buses(count: usize) {
     if schedule.HasKeys() {
         clear_keyed(count)
     }
-    if schedule.ReturnCount() != 0 {
-        for i in 0..count {
-            send_a_l[i] = 0.0
-            send_a_r[i] = 0.0
-            send_b_l[i] = 0.0
-            send_b_r[i] = 0.0
+    for j in 0..schedule.ReturnCount() {
+        let base = schedule.ReturnSlot(j) * TrackPage
+        for i in base..base + count {
+            return_l[i] = 0.0
+            return_r[i] = 0.0
         }
     }
     if has_sfx {
@@ -250,13 +247,12 @@ func finish_buses(count: usize) -> bool {
         finish_keyed(count)
     }
     finish_groups(count)
-    if schedule.ReturnCount() != 0 {
-        apply_insert(&mut return_stages[0], send_a_l[..count], send_a_r[..count])
-        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], send_a_l[..count], send_a_r[..count], 1.0)
-    }
-    if schedule.ReturnCount() == 2 {
-        apply_insert(&mut return_stages[1], send_b_l[..count], send_b_r[..count])
-        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], send_b_l[..count], send_b_r[..count], 1.0)
+    for i in 0..schedule.ReturnCount() {
+        let base = schedule.ReturnSlot(i) * TrackPage
+        let l = return_l[base..base + count]
+        let r = return_r[base..base + count]
+        apply_insert(&mut return_stages[i], l, r)
+        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], l, r, 1.0)
     }
     mixingdsp.TrimInput(mix_l[..count], mix_r[..count], 0.7079457843841379)
     let audible_sfx = has_sfx && !sfx_mute

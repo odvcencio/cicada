@@ -10,7 +10,11 @@ import (
 
 var room_next: usize
 
-var room_data: [360000]f64
+// Share a bounded arena across returns and inserts. At 96 kHz a Studio
+// room needs 42,024 front samples, 171,880 bank samples and 28,832
+// grain samples. A classic room needs less. Each processor takes only
+// its own span, up to seven returns plus four insert processors.
+var room_data: [2670096]f64
 
 func prepare_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
     let sr = rate as f64
@@ -39,6 +43,8 @@ func prepare_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
         offset += frames
     }
     for i in 0..8 {
+        // Studio uses a different feedback network after the diffusers.
+        if s.Studio { break }
         let frames = (math.CeilF64(base[i] * 1.5 * sr / 48000.0) as u32) + 8
         state.Line[i] = sendfxdsp.Cursor.{ Start: offset, Size: frames }
         offset += frames

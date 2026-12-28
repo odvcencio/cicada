@@ -17,15 +17,7 @@ struct StudioTank {
     BankSize: usize,
 }
 
-struct RoomMemory {
-    Bank: [172000]f64,
-    Left: [14416]f64,
-    Right: [14416]f64,
-}
-
-var studio_rooms: [4]StudioTank
-
-var room_memory: [4]RoomMemory
+var studio_rooms: [11]StudioTank
 
 var studio_room_count: usize
 
@@ -220,15 +212,16 @@ func prepare_studio_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
         target.Step[i] = 2.0 * rates[i] / sr
         state.Phase[i] = (i as f64) * 0.25
     }
-    let mem = &mut room_memory[slot]
+    // Allocate the tank and its two grain rings directly after this
+    // room's front diffusers. A later room starts past all three.
     let size = 2 * (grain as usize) + 16
-    if (offset as usize) > mem.Bank.len || size > mem.Left.len {
+    let end = s.BankEnd + (offset as usize) + size * 2
+    if end > room_data.len {
         fx_fault = true
         return
     }
-    clear_ring(mem.Bank[..offset as usize])
-    clear_ring(mem.Left[..size])
-    clear_ring(mem.Right[..size])
+    clear_ring(room_data[s.BankEnd..end])
+    room_next = end
     prepare_hann()
     let t = &mut studio_rooms[slot]
     t.BankSize = offset as usize
@@ -262,7 +255,7 @@ func sweep_head(bank: []mut f64, h: studiofxdsp.ReverbHead) {
     sweep_ring(bank[h.Base..h.Base + h.Size], h.Pos)
 }
 
-func sweep_room(t: &mut StudioTank, front: []mut f64, m: &mut RoomMemory) {
+func sweep_room(t: &mut StudioTank, front: []mut f64, bank: []mut f64, left: []mut f64, right: []mut f64) {
     let s = &mut t.State
     let size = t.Params.EarlySize as usize
     for ch in 0..2 {
@@ -272,16 +265,16 @@ func sweep_room(t: &mut StudioTank, front: []mut f64, m: &mut RoomMemory) {
         for j in 0..4 {
             let i = 4 * ch + j
             sweep_head(front, s.Front[i])
-            sweep_head(m.Bank[..], s.Extra[i])
+            sweep_head(bank, s.Extra[i])
         }
-        sweep_ring(m.Bank[ch * size..ch * size + size], s.Reflections)
+        sweep_ring(bank[ch * size..ch * size + size], s.Reflections)
         s.EarlyLP[ch] = math.FlushSubnormalF64(s.EarlyLP[ch])
     }
     if (s.Sweep & 4) == 0 {
         return
     }
     for j in 0..8 {
-        sweep_head(m.Bank[..], s.Lines[j])
+        sweep_head(bank, s.Lines[j])
         s.Damper[j] = math.FlushSubnormalF64(s.Damper[j])
         s.Low[j] = math.FlushSubnormalF64(s.Low[j])
         s.High[j] = math.FlushSubnormalF64(s.High[j])
@@ -291,23 +284,41 @@ func sweep_room(t: &mut StudioTank, front: []mut f64, m: &mut RoomMemory) {
         s.Grain.Input[i] = math.FlushSubnormalF64(s.Grain.Input[i])
         s.Grain.Output[i] = math.FlushSubnormalF64(s.Grain.Output[i])
     }
-    sweep_ring(m.Left[..t.GrainSize], s.Grain.Head)
-    sweep_ring(m.Right[..t.GrainSize], s.Grain.Head)
+    sweep_ring(left, s.Grain.Head)
+    sweep_ring(right, s.Grain.Head)
 }
 
 func studio_room_span(s: &mut InsertState, left: []mut f32, right: []mut f32) {
     let t = &mut studio_rooms[s.StudioRoom]
-    let m = &mut room_memory[s.StudioRoom]
+    let mid = s.BankEnd + t.BankSize
+    let end = mid + 2 * t.GrainSize
     t.Params.Mix = s.Reverb.Mix
+    process_room(t, left, right, room_data[s.Buffer..mid], room_data[mid..end], s.BankEnd - s.Buffer)
+}
+
+// The two split points keep all four mutable bank ranges disjoint.
+func process_room(
+    t: &mut StudioTank,
+    left: []mut f32,
+    right: []mut f32,
+    rings: []mut f64,
+    grains: []mut f64,
+    boundary: usize,
+) {
+    let front = rings[..boundary]
+    let bank = rings[boundary..]
+    let mid = t.GrainSize
+    let grain_l = grains[..mid]
+    let grain_r = grains[mid..]
     var at = 0usize
     while at < left.len {
         let n = studiofxdsp.StudioReverbBlock(
             left[at..],
             right[at..],
-            room_data[s.Buffer..s.BankEnd],
-            m.Bank[..t.BankSize],
-            m.Left[..t.GrainSize],
-            m.Right[..t.GrainSize],
+            front,
+            bank,
+            grain_l,
+            grain_r,
             hann[..],
             &mut t.State,
             &t.Params,
@@ -318,7 +329,7 @@ func studio_room_span(s: &mut InsertState, left: []mut f32, right: []mut f32) {
             return
         }
         if t.State.Sweep != 0 {
-            sweep_room(t, room_data[s.Buffer..s.BankEnd], m)
+            sweep_room(t, front, bank, grain_l, grain_r)
         }
     }
 }

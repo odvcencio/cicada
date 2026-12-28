@@ -69,8 +69,8 @@ func group_latencies(total: []usize, master: usize) -> bool {
         }
         for j in 0..r.Count {
             let id = r.Targets[j]
-            if id >= 2 && group_latency[id - 2] > d {
-                d = group_latency[id - 2]
+            if id >= GroupTarget && group_latency[id - GroupTarget] > d {
+                d = group_latency[id - GroupTarget]
             }
         }
         if total[t] + d > longest {

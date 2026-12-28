@@ -1,0 +1,183 @@
+pkg analogtest
+
+import (
+    cicada.analog
+    lib.math
+)
+
+var left: [4096]f32
+
+var right: [4096]f32
+
+var probe_l: [4096]f32
+
+var probe_r: [4096]f32
+
+func settings() -> bool {
+    var p = analog.Defaults()
+    if !analog.Valid(&p) || p.Controls.Tone != 0.55 || p.ReleaseMs != 260.0 {
+        return false
+    }
+    if analog.Begin(32, 48000, 0, &p) || analog.Begin(31, 7999, 0, &p) || analog.Begin(31, 384001, 0, &p) {
+        return false
+    }
+    if analog.Block(31, left[..], right[..]) || analog.Change(31, "width", 0.5) {
+        return false
+    }
+    if analog.Set(&mut p, "model", "unknown") || analog.Set(&mut p, "res", "96%") || analog.Set(&mut p, "tone", "0.5ms") || analog.Set(&mut p, "attack", "10") || analog.Set(&mut p, "glide", "501ms") || analog.Set(&mut p, "release", "0.009s") || analog.Set(&mut p, "width", "1.1") || analog.Set(&mut p, "attack", "4s") {
+        return false
+    }
+    if !analog.Set(&mut p, "tone", "30%") || !analog.Set(&mut p, "res", "95%") || !analog.Set(&mut p, "model", "moog") || !analog.Set(&mut p, "warmth", "1.0") || !analog.Set(&mut p, "chorus", "0") || !analog.Set(&mut p, "width", "25%") || !analog.Set(&mut p, "attack", "1ms") || !analog.Set(&mut p, "release", "4s") || !analog.Set(&mut p, "glide", "0.5s") || analog.Set(&mut p, "tone", "0.5") {
+        return false
+    }
+    if p.Controls.Tone != 0.3 || p.Controls.Res != 0.95 || p.Controls.Width != 0.25 || p.Controls.AttackMs != 1.0 || p.GlideMs != 500.0 || p.ReleaseMs != 4000.0 {
+        return false
+    }
+    if !analog.Begin(31, 48000, 0, &p) || analog.Block(31, left[..1], right[..2]) {
+        return false
+    }
+    p.Controls.Tone = math.f64_from_bits(0x7ff8000000000000u64)
+    return !analog.Valid(&p) && !analog.Begin(31, 48000, 0, &p) && !analog.Change(31, "tone", p.Controls.Tone) && !analog.Change(31, "res", 0.96) && !analog.Change(31, "volume", 0.5) && analog.Change(31, "res", 0.95)
+}
+
+// Project the isolated A4 onto the expected frequency and two neighbors.
+// Checking the fundamental catches both wrong octave and rate conversion.
+func power(hz: f64, rate: u32) -> f64 {
+    var re = 0.0
+    var im = 0.0
+    let inc = 6.283185307179586 * hz / (rate as f64)
+    for i in 0..left.len {
+        let mono = (left[i] as f64) + (right[i] as f64)
+        let sc = math.SinCosF64(inc * (i as f64))
+        re += mono * sc.cos
+        im += mono * sc.sin
+    }
+    return re * re + im * im
+}
+
+func bounded(l: []f32, r: []f32) -> bool {
+    for i in 0..l.len {
+        if !math.IsFiniteF32(l[i]) || !math.IsFiniteF32(r[i]) || math.abs(l[i]) > 0.940001 || math.abs(r[i]) > 0.940001 {
+            return false
+        }
+    }
+    return true
+}
+
+func run(model: str, rate: u32) -> i32 {
+    var p = analog.Defaults()
+    if !analog.Set(&mut p, "model", model) || !analog.Set(&mut p, "release", "30ms") {
+        return 1
+    }
+    if !analog.Begin(2, rate, 17, &p) {
+        return 2
+    }
+    analog.NoteOn(2, 69, 100, false, false)
+    if !analog.Block(2, left[..], right[..]) || !bounded(left[..], right[..]) {
+        return 3
+    }
+    let signal = power(440.0, rate)
+    if signal < 1.0 || signal < 4.0 * math.max(power(400.0, rate), power(480.0, rate)) {
+        return 4
+    }
+    // Restart over used state, interleave a second track and cross every
+    // 256-frame flush boundary at a different offset.
+    if !analog.Begin(2, rate, 17, &p) || !analog.Begin(31, 44100, 23, &p) {
+        return 5
+    }
+    analog.NoteOn(2, 69, 100, false, false)
+    analog.NoteOn(31, 69, 100, false, true)
+    var pos = 0usize
+    while pos < left.len {
+        var end = pos + 127
+        if end > left.len {
+            end = left.len
+        }
+        if !analog.Block(31, probe_l[pos..end], probe_r[pos..end]) || !analog.Block(2, probe_l[pos..end], probe_r[pos..end]) {
+            return 6
+        }
+        pos = end
+    }
+    for i in 0..left.len {
+        if math.f32_bits(left[i]) != math.f32_bits(probe_l[i]) || math.f32_bits(right[i]) != math.f32_bits(probe_r[i]) {
+            return 7
+        }
+    }
+    // With no off event the same strike should still be sounding.
+    if !analog.Block(2, probe_l[..], probe_r[..]) {
+        return 14
+    }
+    var sustain = 0.0
+    for i in 0..probe_l.len {
+        sustain += math.abs(probe_l[i] as f64) + math.abs(probe_r[i] as f64)
+    }
+    if !math.IsFiniteF64(sustain) || sustain < 1.0 {
+        return 14
+    }
+    // Holding pitch, seed and velocity fixed isolates aftertouch.
+    if !analog.Begin(2, rate, 17, &p) {
+        return 15
+    }
+    analog.NoteOn(2, 69, 100, false, false)
+    analog.Pressure(2, 1.0)
+    if !analog.Block(2, probe_l[..], probe_r[..]) || !bounded(probe_l[..], probe_r[..]) {
+        return 15
+    }
+    var change = 0.0
+    for i in 0..left.len {
+        change += math.abs((left[i] - probe_l[i]) as f64) + math.abs((right[i] - probe_r[i]) as f64)
+    }
+    if change < 0.1 {
+        return 15
+    }
+    analog.NoteOn(2, 69, 0, false, false)
+    for i in 0..8 {
+        if !analog.Block(2, left[..], right[..]) {
+            return 8
+        }
+    }
+    for i in 0..left.len {
+        if math.abs(left[i]) > 0.00001 || math.abs(right[i]) > 0.00001 {
+            return 9
+        }
+    }
+    // Overflow the twelve slots using repeated strikes, then glide and
+    // change every live control while the release tails overlap.
+    for i in 0..13 {
+        analog.NoteOn(31, 69, 127, false, true)
+        if !analog.Block(31, left[..19], right[..19]) {
+            return 10
+        }
+    }
+    analog.Pressure(31, 1.0)
+    analog.NoteOn(31, 70, 90, true, false)
+    if !analog.Change(31, "tone", 0.75) || !analog.Change(31, "res", 0.3) || !analog.Change(31, "warmth", 1.0) || !analog.Change(31, "width", 0.1) || !analog.Change(31, "chorus", 0.9) {
+        return 11
+    }
+    if !analog.Block(31, left[..], right[..]) || !bounded(left[..], right[..]) {
+        return 12
+    }
+    analog.NoteOff(31, 70)
+    analog.ReleaseAll(31)
+    if !analog.Block(31, left[..], right[..]) || !bounded(left[..], right[..]) {
+        return 13
+    }
+    return 0
+}
+
+func main() -> i32 {
+    if !settings() {
+        return 1
+    }
+    let models: [6]str = ["prophet", "juno", "moog", "rhodes", "wurli", "b3"]
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..models.len {
+        for r in 0..rates.len {
+            let err = run(models[i], rates[r])
+            if err != 0 {
+                return (i as i32) * 16 + 16 + err
+            }
+        }
+    }
+    return 0
+}

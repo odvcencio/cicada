@@ -121,6 +121,9 @@ func add_track(node: usize) -> bool {
     if kind == "bell_keys" { t.Kind = 5 }
     if kind == "acid" { t.Kind = 6 }
     if kind == "audio" { t.Kind = AudioTrack }
+    if kind == "analog" { t.Kind = Analog }
+    if kind == "pluck" { t.Kind = Pluck }
+    if kind == "bass" { t.Kind = Bass }
     if t.Kind == 0 { t.Kind = extra_kind(kind) }
     if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && t.Kind >= 24 { return reject("unknown std/keys preset") }
     if !builtin && pack != pack_count {
@@ -142,6 +145,7 @@ func add_track(node: usize) -> bool {
     if t.Kind == 6 { reset_acid(track_count) }
     if t.Kind == 24 || t.Kind == 27 { reset_piano(track_count) }
     reset_extra(track_count, t.Kind)
+    studio_defaults(track_count, &mut t)
     if fm_kind(t.Kind) { reset_fm(track_count, t.Kind) }
     if t.Kind == 1 { reset_drum_controls(track_count) }
     var seen = false
@@ -196,7 +200,7 @@ func add_track(node: usize) -> bool {
         } else if field == "voices" && t.Kind != 1 && t.Kind != 6 && t.Voices == 0 {
             let n = text.ParseU64(value.bytes())
             if !n.ok || n.val < 1 || n.val > 8 { return reject("voices must be 1 to 8") }
-            if t.Kind >= 25 && t.Kind <= 36 { return reject("instrument has a fixed voice count") }
+            if (t.Kind >= 25 && t.Kind <= 36) || StudioVoice(t.Kind) { return reject("instrument has a fixed voice count") }
             if t.Kind == 24 && n.val != 8 { return reject("piano requires eight voices") }
             t.Voices = n.val as usize
         } else if field == "insert" {
@@ -244,6 +248,8 @@ func add_track(node: usize) -> bool {
             if !piano_sustain(track_count, value) { return false }
         } else if t.Kind == 41 {
             if !graph_control(track_count, field, value) { return false }
+        } else if StudioVoice(t.Kind) {
+            if !studio_option(track_count, t.Kind, field, value) { return reject("invalid or repeated Studio instrument setting") }
         } else if extra_patch(t.Kind) {
             if !extra_control(track_count, field, value) { return false }
         } else if fm_kind(t.Kind) {
@@ -253,6 +259,7 @@ func add_track(node: usize) -> bool {
         }
         i = tree[i].After
     }
+    if StudioVoice(t.Kind) && !studio_valid(track_count, t.Kind) { return reject("invalid Studio instrument configuration") }
     if extra_patch(t.Kind) && !extra_valid(track_count) { return false }
     if fm_kind(t.Kind) && !fm_valid(track_count) { return false }
     if !strip_valid(track_count, t.Pan) { return false }

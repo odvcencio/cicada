@@ -108,7 +108,8 @@ func send_lane(name: str, field: str, lane: &mut AutomationLane) -> bool {
     let requested = find_effect(field)
     for i in 0..routes[track].Count {
         let target = routes[track].Targets[i]
-        if target >= return_count { continue }
+        // Named and canonical automation address A and B only.
+        if target > 1 { continue }
         let effect = returns[target]
         let verb = effects[effect].Params.Kind == Reverb
         if effect != requested && !(verb && field == "reverb") && !(!verb && field == "delay") { continue }
@@ -185,11 +186,20 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
             lane.Kind = AccentChange
         } else if field == "sustain" && (tracks[track].Kind == 24 || tracks[track].Kind == 27) {
             lane.Kind = PedalChange
+        } else if StudioVoice(tracks[track].Kind) {
+            let id = studio_lane(tracks[track].Kind, field)
+            if id == 0 { return reject("unknown Studio automation parameter") }
+            lane.Kind = StudioChange
+            lane.Node = id
+            lane.High = studio_limit(id)
         } else if tracks[track].Kind == 41 {
             if !graph_lane(track, field, lane) { return false }
         }
     } else if fx != effect_count {
         let kind = effects[fx].Params.Kind
+        if kind == Reverb && !effects[fx].Used && fx != returns[1] {
+            return reject("automation supports only the first reverb return")
+        }
         lane.Target = FX_TARGET + fx
         if (kind == Delay || kind == Tape) && field == "highpass" {
             lane.Kind = HighpassChange

@@ -229,7 +229,8 @@ func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, r
     if !load_pattern(slot - 2) { return false }
     if is_performance { return performance_events(track, start, end, next, restart) }
     let drums = tracks[track].Kind == 1
-    let keys = !drums && tracks[track].Kind != 6 && tracks[track].Kind != 36 && tracks[track].Kind != 41
+    let kind = tracks[track].Kind
+    let keys = !drums && kind != 6 && kind != 36 && kind != 41 && !StudioVoice(kind)
     let first = tracks[track].Count
     var tick = start
     while tick < end {

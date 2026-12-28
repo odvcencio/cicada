@@ -1,0 +1,108 @@
+pkg cicada.pluck
+
+import (
+    lib.math
+    pluckeddsp
+)
+
+const PI: f64 = 3.141592653589793
+
+const TAU: f64 = 6.283185307179586
+
+func pole(hz: f64, rate: f64) -> f64 {
+    return 1.0 - math.ExpF64(-TAU * math.min(hz, 0.45 * rate) / rate)
+}
+
+// Symmetric numerator for both the cabinet and body cutoff stages.
+func cutoff(hz: f64, q: f64, rate: f64, high: bool) -> pluckeddsp.PluckedBiquad {
+    let sc = math.SinCosF64(TAU * math.min(hz, 0.45 * rate) / rate)
+    let alpha = sc.sin / (2.0 * q)
+    let inv = 1.0 / (1.0 + alpha)
+    var first = 1.0 - sc.cos
+    var middle = first
+    if high {
+        first = 1.0 + sc.cos
+        middle = -first
+    }
+    let b0 = first * 0.5 * inv
+    return pluckeddsp.PluckedBiquad.{ B0: b0, B1: middle * inv, B2: b0, A1: -2.0 * sc.cos * inv, A2: (1.0 - alpha) * inv }
+}
+
+func peaking(model: &Profile, rate: f64) -> pluckeddsp.PluckedBiquad {
+    let gain = math.Exp10F64(model.EqGainDB / 40.0)
+    let sc = math.SinCosF64(TAU * math.min(model.EqFreqHz, 0.45 * rate) / rate)
+    let alpha = sc.sin / (2.0 * model.EqQ)
+    let inv = 1.0 / (1.0 + alpha / gain)
+    let b1 = -2.0 * sc.cos * inv
+    return pluckeddsp.PluckedBiquad.{
+        B0: (1.0 + alpha * gain) * inv,
+        B1: b1,
+        B2: (1.0 - alpha * gain) * inv,
+        A1: b1,
+        A2: (1.0 - alpha / gain) * inv,
+    }
+}
+
+// Normalize the two-pole resonance at its tuned frequency. The kernel
+// applies the two-sample input difference shared by all four body modes.
+func resonator(frequency: f64, q: f64, gain: f64, rate: f64) -> pluckeddsp.PluckedMode {
+    let hz = math.min(frequency, 0.44 * rate)
+    let radius = math.min(0.9992, math.ExpF64(-PI * hz / (q * rate)))
+    let w = TAU * hz / rate
+    let sc = math.SinCosF64(w)
+    let r2 = radius * radius
+    let rad = math.max(1.0e-12, 1.0 + r2 - 2.0 * radius * math.CosRadiansF64(2.0 * w))
+    let den = (1.0 - radius) * math.sqrt(rad)
+    let num = math.max(1.0e-4, 2.0 * math.abs(sc.sin))
+    return pluckeddsp.PluckedMode.{ B1: 2.0 * radius * sc.cos, B2: -r2, Scale: math.min(12.0, gain * den / num) }
+}
+
+func prepare(v: &mut Player, settings: &Params, rate: f64, seed: u32) {
+    let model = profile(settings.Model)
+    v.Params = model.String
+    let p = &mut v.Params
+    p.Rate = rate
+    p.Seed = seed
+    p.Bass = settings.Bass
+    p.Flush = true
+    p.Tone = settings.Tone
+    p.Body = settings.Body
+    p.Pluck = settings.Pluck
+    p.Damping = settings.Damping
+    p.FretNoise = settings.FretNoise
+    p.Width = settings.Width
+    p.GlideMs = settings.GlideMs
+    p.CtrlAlpha = 1.0 - math.ExpF64(-1.0 / (0.010 * rate))
+    p.BendAlpha = 1.0 - math.ExpF64(-1.0 / (0.005 * rate))
+    p.TailDecay = math.ExpF64(-1.0 / (0.006 * rate))
+    p.DcPole = math.ExpF64(-TAU * 15.0 / rate)
+    p.OutNorm = 0.88
+    p.SlideHPAlpha = pole(1800.0, rate)
+    p.SlideLPAlpha = pole(4200.0, rate)
+    p.BassSideAlp = pole(175.0, rate)
+    v.State = pluckeddsp.PluckedState.{
+        ToneSmooth: p.Tone,
+        ToneApplied: p.Tone,
+        BodySmooth: p.Body,
+        PluckSmooth: p.Pluck,
+        DampSmooth: p.Damping,
+        FretSmooth: p.FretNoise,
+        WidthSmooth: p.Width,
+    }
+    let s = &mut v.State
+    let tilt_l: [4]f64 = [1.06, 1.04, 0.94, 0.90]
+    let tilt_r: [4]f64 = [0.94, 0.96, 1.06, 1.10]
+    for i in 0..4 {
+        s.BodyL[i] = resonator(model.ModesHz[i], model.ModesQ[i], model.ModesGain[i] * tilt_l[i], rate)
+        s.BodyR[i] = resonator(model.ModesHz[i] * 1.036, model.ModesQ[i], model.ModesGain[i] * tilt_r[i], rate)
+    }
+    s.EqL = peaking(&model, rate)
+    s.EqR = s.EqL
+    s.BodyHPL = cutoff(model.HpHz, 0.70710678, rate, true)
+    s.BodyHPR = s.BodyHPL
+    s.BassSideHP = cutoff(190.0, 0.70710678, rate, true)
+    s.MicSideHP = cutoff(165.0, 0.70710678, rate, true)
+    let fc = math.ClampF64(p.CabLPHz * math.Exp2F64((p.Tone - 0.55) * 2.55), 380.0, 0.43 * rate)
+    s.CabLPL = cutoff(fc, p.CabLPQ, rate, false)
+    s.CabLPR = s.CabLPL
+}

@@ -1,0 +1,101 @@
+// Each track owns its pool, excitation history and body filters. The delay
+// lines stay in place across render pages and the kernel selects or steals
+// a string on each trigger.
+pkg cicada.pluck
+
+import pluckeddsp
+
+struct Player {
+    Voices: [12]pluckeddsp.PluckedVoice,
+    State: pluckeddsp.PluckedState,
+    Params: pluckeddsp.PluckedParams,
+}
+
+var players: [32]Player
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= players.len || rate < 8000 || rate > 192000 || !Valid(p) {
+        return false
+    }
+    let v = &mut players[track]
+    for i in 0..v.Voices.len {
+        v.Voices[i] = pluckeddsp.PluckedVoice.{  }
+    }
+    prepare(v, p, rate as f64, seed ^ (((track + 1) as u32) * 0x9e3779b9))
+    return true
+}
+
+func ready(track: usize) -> bool {
+    return track < players.len && players[track].Params.Rate != 0.0
+}
+
+// A note clamped to the playable range must also release at that pitch.
+func pitch(note: u8) -> i32 {
+    if note < 16 {
+        return 16
+    }
+    if note > 108 {
+        return 108
+    }
+    return note as i32
+}
+
+func NoteOn(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    if !ready(track) {
+        return
+    }
+    let v = &mut players[track]
+    pluckeddsp.PluckedTrigger(v.Voices[..], &mut v.State, &v.Params, pitch(note), velocity, slide, accent)
+}
+
+func release(track: usize, note: i32) {
+    if !ready(track) {
+        return
+    }
+    let v = &mut players[track]
+    pluckeddsp.PluckedRelease(v.Voices[..], &v.State, &v.Params, note)
+}
+
+func NoteOff(track: usize, note: u8) {
+    release(track, pitch(note))
+}
+
+func ReleaseAll(track: usize) {
+    release(track, -1)
+}
+
+@assert_fact(allocates == none)
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if !ready(track) || left.len != right.len {
+        return false
+    }
+    let v = &mut players[track]
+    return pluckeddsp.PluckedBlock(v.Voices[..], &mut v.State, &v.Params, left, right) == left.len
+}
+
+// Leave the smoothing state untouched. The shared kernel advances controls
+// and refreshes the cabinet filter on its own 64-frame clock.
+func Change(track: usize, field: str, value: f64) -> bool {
+    if !ready(track) || !unit(value) {
+        return false
+    }
+    // Scene and automation lanes carry f32 control values.
+    let x = (value as f32) as f64
+    let p = &mut players[track].Params
+    if field == "tone" {
+        p.Tone = x
+    } else if field == "body" {
+        p.Body = x
+    } else if field == "pluck" {
+        p.Pluck = x
+    } else if field == "damping" {
+        p.Damping = x
+    } else if field == "fret_noise" {
+        p.FretNoise = x
+    } else if field == "width" {
+        p.Width = x
+    } else {
+        return false
+    }
+    return true
+}

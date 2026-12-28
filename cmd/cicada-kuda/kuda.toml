@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2026"
 
 [dependencies]
+percdsp = { path = "../../build/kuda-dsp/percdsp" }
 pluckeddsp = { path = "../../build/kuda-dsp/pluckeddsp" }
 analogdsp = { path = "../../build/kuda-dsp/analogdsp" }
 modeldsp = { path = "../../build/kuda-dsp/modeldsp" }

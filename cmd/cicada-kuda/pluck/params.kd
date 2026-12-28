@@ -1,0 +1,130 @@
+// The two score voices share a waveguide but use different model families
+// and stereo widths. Preserve the author's decimal controls until setup.
+pkg cicada.pluck
+
+import lib.text
+
+struct Params {
+    Tone: f64,
+    Body: f64,
+    Pluck: f64,
+    Damping: f64,
+    FretNoise: f64,
+    Width: f64,
+    GlideMs: f64,
+    Model: usize,
+    Bass: bool,
+    seen: [8]bool,
+}
+
+func Defaults() -> Params {
+    return Params.{ Model: 5, Tone: 0.55, Body: 0.5, Pluck: 0.5, Damping: 0.45, FretNoise: 0.35, Width: 0.45 }
+}
+
+func BassDefaults() -> Params {
+    var result = Defaults()
+    result.Model = 0
+    result.Bass = true
+    result.Width = 0.25
+    return result
+}
+
+func unit(x: f64) -> bool {
+    return x >= 0.0 && x <= 1.0
+}
+
+func Valid(p: &Params) -> bool {
+    return p.Model < 10 && p.Bass == (p.Model < 5) && unit(p.Tone) && unit(p.Body) && unit(p.Pluck) && unit(p.Damping) && unit(p.FretNoise) && unit(p.Width) && p.GlideMs >= 0.0 && p.GlideMs <= 500.0
+}
+
+func Set(p: &mut Params, field: str, value: str) -> bool {
+    let fields: [8]str = ["model", "tone", "body", "pluck", "damping", "fret_noise", "width", "glide"]
+    for i in 0..fields.len {
+        if fields[i] == field {
+            if p.seen[i] || !set_value(p, field, value) {
+                return false
+            }
+            p.seen[i] = true
+            return true
+        }
+    }
+    return false
+}
+
+func set_value(p: &mut Params, field: str, value: str) -> bool {
+    if field == "model" {
+        let names: [10]str = [
+            "pbass",
+            "jbass",
+            "upright",
+            "fretless",
+            "pick_bass",
+            "steel",
+            "nylon",
+            "clean",
+            "jazz",
+            "muted",
+        ]
+        var name = value
+        if name.len >= 2 && name[0] == 34 && name[name.len - 1] == 34 {
+            name = str.slice(value, 1, value.len - 1)
+        }
+        for i in 0..names.len {
+            if p.Bass == (i < 5) && names[i] == name {
+                p.Model = i
+                return true
+            }
+        }
+        return false
+    }
+    let parsed = text.ParseF64Prefix(value.bytes())
+    if !parsed.ok || parsed.consumed > value.len {
+        return false
+    }
+    let suffix = str.slice(value, parsed.consumed, value.len)
+    var v = parsed.val
+    if field == "glide" {
+        if suffix == "s" || suffix == "S" {
+            let ms = text.ParseF64Scaled(value.bytes()[..parsed.consumed], 3)
+            if !ms.ok {
+                return false
+            }
+            v = ms.val
+        } else if suffix != "ms" && suffix != "MS" && suffix != "mS" && suffix != "Ms" {
+            return false
+        }
+        if !(v >= 0.0 && v <= 500.0) {
+            return false
+        }
+        p.GlideMs = v
+        return true
+    }
+    if suffix == "%" {
+        let ratio = text.ParseF64Scaled(value.bytes()[..parsed.consumed], -2)
+        if !ratio.ok {
+            return false
+        }
+        v = ratio.val
+    } else if suffix != "" {
+        return false
+    }
+    if !unit(v) {
+        return false
+    }
+    if field == "tone" {
+        p.Tone = v
+    } else if field == "body" {
+        p.Body = v
+    } else if field == "pluck" {
+        p.Pluck = v
+    } else if field == "damping" {
+        p.Damping = v
+    } else if field == "fret_noise" {
+        p.FretNoise = v
+    } else if field == "width" {
+        p.Width = v
+    } else {
+        return false
+    }
+    return true
+}

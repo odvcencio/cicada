@@ -189,6 +189,16 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
     let track = find_track(name)
     if track == track_count { return reject("unknown scene setting target") }
     let kind = tracks[track].Kind
+    if field == "level" {
+        if tracks[track].Muted || value.len < 3 || (!value.ends_with("dB") && !value.ends_with("db")) {
+            return reject("scene level requires an unmuted track and dB")
+        }
+        let parsed = text.ParseF64(value.bytes()[..value.len - 2])
+        if !parsed.ok || parsed.consumed != value.len - 2 || parsed.val < -60.0 || parsed.val > 6.0 {
+            return reject("scene level must be -60 to 6 dB")
+        }
+        return add_setting(scene, track, Control.{ Kind: LevelChange, Value: parsed.val })
+    }
     if kind == 36 { return guitar_scene(scene, track, field, value) }
     if field == "pan" {
         let pan = text.ParseF64(value.bytes())
@@ -196,6 +206,12 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
             return reject("invalid scene pan")
         }
         return add_setting(scene, track, Control.{ Kind: PanChange, Value: pan.val })
+    }
+    if StudioVoice(kind) {
+        let id = studio_lane(kind, field)
+        let amount = live_number(value)
+        if id == 0 || !(amount >= 0.0 && amount <= studio_limit(id)) { return reject("invalid Studio scene setting") }
+        return add_setting(scene, track, Control.{ Kind: StudioChange, Lane: id, Value: amount })
     }
     if kind == 6 && field == "cutoff" {
         let hz = cutoff_value(value)

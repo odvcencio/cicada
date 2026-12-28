@@ -71,6 +71,7 @@ struct Insert {
 
 struct Effect {
     NameNode: usize,
+    Edition: u32,
     Params: Insert,
     Used: bool,
     Legacy: bool,
@@ -740,7 +741,7 @@ func add_effect(node: usize, edition: u32) -> bool {
     if p.Kind == Eq && !valid_eq(&p) {
         return false
     }
-    effects[effect_count] = Effect.{ NameNode: id, Params: p, Legacy: legacy, MixSet: (seen & 256) != 0 }
+    effects[effect_count] = Effect.{ NameNode: id, Edition: edition, Params: p, Legacy: legacy, MixSet: (seen & 256) != 0 }
     effect_count += 1
     return true
 }
