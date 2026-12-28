@@ -201,8 +201,10 @@ func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw
             return usage()
         }
         let arg = os.argv(i)
-        let parsed = text.ParseU64(arg.bytes())
-        if !parsed.ok || parsed.consumed != arg.len || parsed.val > 67108864 {
+        let parsed_opt = text.ParseU64(arg.bytes())
+        if parsed_opt.is_none() { return usage() }
+        let parsed = parsed_opt.val
+        if parsed.consumed != arg.len || parsed.val > 67108864 {
             return usage()
         }
         let v = parsed.val as usize

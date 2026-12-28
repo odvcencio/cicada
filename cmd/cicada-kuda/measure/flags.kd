@@ -55,8 +55,10 @@ func option(o: &mut Options, flag: str, raw: str) -> bool {
         o.Preset = raw
         return true
     }
-    let n = text.ParseF64(raw.bytes())
-    if !n.ok || n.consumed != raw.len || !math.IsFiniteF64(n.val) {
+    let n_opt = text.ParseF64(raw.bytes())
+    if n_opt.is_none() { return false }
+    let n = n_opt.val
+    if n.consumed != raw.len || !math.IsFiniteF64(n.val) {
         return false
     }
     let goal = value(n.val)

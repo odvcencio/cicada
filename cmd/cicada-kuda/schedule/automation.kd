@@ -269,8 +269,11 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
         if !graph_point(lane, value, point) { return false }
     } else if lane.Kind == LevelChange {
         if !value.ends_with("dB") && !value.ends_with("db") { return reject("automation level requires dB") }
-        let n = text.ParseF64(value.bytes()[..value.len - 2])
-        if !n.ok || n.consumed + 2 != value.len { return reject("invalid automation level") }
+        let n_opt = text.ParseF64(value.bytes()[..value.len - 2])
+        let number_error = "invalid automation level"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.consumed + 2 != value.len { return reject(number_error) }
         point.Value = n.val
     } else if lane.Mapping == 0 && lane.Target >= FX_TARGET {
         var patch = Insert.{ Kind: effects[lane.Target - FX_TARGET].Params.Kind }
@@ -300,8 +303,11 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
     } else if lane.Kind == CutoffChange {
         point.Value = cutoff_value(value)
     } else {
-        let n = text.ParseF64(value.bytes())
-        if !n.ok || n.consumed != value.len { return reject("expected a numeric automation value") }
+        let n_opt = text.ParseF64(value.bytes())
+        let number_error = "expected a numeric automation value"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.consumed != value.len { return reject(number_error) }
         point.Value = n.val
     }
     if point.Value < lane.Low || point.Value > lane.High { return reject("automation value out of range") }
@@ -323,9 +329,12 @@ func automation_point(lane: &AutomationLane, node: usize, point: &mut Automation
     let tension = child(node, 3)
     if shape == "curve" {
         let token = source_text(tension)
-        let n = text.ParseF64(token.bytes())
-        if !n.ok || n.consumed != token.len || n.val < -8.0 || n.val > 8.0 {
-            return reject("curve requires a tension from -8 to 8")
+        let n_opt = text.ParseF64(token.bytes())
+        let number_error = "curve requires a tension from -8 to 8"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.consumed != token.len || n.val < -8.0 || n.val > 8.0 {
+            return reject(number_error)
         }
         point.Curve = n.val
     } else if tension != 0 {

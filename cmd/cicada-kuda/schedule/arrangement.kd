@@ -101,8 +101,10 @@ func position_tick(value: str) -> usize {
     var start = 1usize
     for i in 0..3 {
         let end = text.SplitNextEnd(value.bytes(), start, 46)
-        let n = text.ParseU64(value.bytes()[start..end])
-        if !n.ok || n.val == 0 || n.val > 1048577 { return INVALID_TICK }
+        let n_opt = text.ParseU64(value.bytes()[start..end])
+        if n_opt.is_none() { return INVALID_TICK }
+        let n = n_opt.val
+        if n.val == 0 || n.val > 1048577 { return INVALID_TICK }
         parts[i] = (n.val as usize) - 1
         if (i == 2) != (end == value.len) { return INVALID_TICK }
         start = end + 1
@@ -132,8 +134,10 @@ func musical_tick(value: str, position: bool) -> usize {
     } else {
         return INVALID_TICK
     }
-    let n = text.ParseU64(value.bytes()[..value.len - suffix])
-    if !n.ok || n.val > 4294967294u64 / (multiplier as u64) { return INVALID_TICK }
+    let n_opt = text.ParseU64(value.bytes()[..value.len - suffix])
+    if n_opt.is_none() { return INVALID_TICK }
+    let n = n_opt.val
+    if n.val > 4294967294u64 / (multiplier as u64) { return INVALID_TICK }
     return (n.val as usize) * multiplier
 }
 

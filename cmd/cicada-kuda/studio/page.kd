@@ -5,7 +5,7 @@ pkg cicada.studio
 import (
     cicada.audio
     cicada.clip
-    shimu.net.http
+    std.http
 )
 
 func timecode(w: &mut http.ChunkWriter, frames: usize, rate: u32) uses /net:rw {
@@ -14,37 +14,37 @@ func timecode(w: &mut http.ChunkWriter, frames: usize, rate: u32) uses /net:rw {
     let seconds = (ms / 1000) % 60
     let fraction = ms % 1000
     if minutes < 10 {
-        http.WriteByte(w, 48)
+        w.WriteByte(48)
     }
-    http.WriteU64(w, minutes)
-    http.WriteByte(w, 58)
+    w.WriteU64(minutes)
+    w.WriteByte(58)
     if seconds < 10 {
-        http.WriteByte(w, 48)
+        w.WriteByte(48)
     }
-    http.WriteU64(w, seconds)
-    http.WriteByte(w, 46)
+    w.WriteU64(seconds)
+    w.WriteByte(46)
     if fraction < 100 {
-        http.WriteByte(w, 48)
+        w.WriteByte(48)
     }
     if fraction < 10 {
-        http.WriteByte(w, 48)
+        w.WriteByte(48)
     }
-    http.WriteU64(w, fraction)
+    w.WriteU64(fraction)
 }
 
 func clip_url(w: &mut http.ChunkWriter, edit: &clip.Edit) uses /net:rw {
-    http.Write(w, b"?start=")
-    http.WriteU64(w, edit.Start as u64)
-    http.Write(w, b"&amp;end=")
-    http.WriteU64(w, edit.End as u64)
-    http.Write(w, b"&amp;in=")
-    http.WriteU64(w, edit.FadeIn as u64)
-    http.Write(w, b"&amp;out=")
-    http.WriteU64(w, edit.FadeOut as u64)
-    http.Write(w, b"&amp;gain=")
-    http.WriteU64(w, edit.Gain as u64)
+    w.Write(b"?start=")
+    w.WriteU64(edit.Start as u64)
+    w.Write(b"&amp;end=")
+    w.WriteU64(edit.End as u64)
+    w.Write(b"&amp;in=")
+    w.WriteU64(edit.FadeIn as u64)
+    w.Write(b"&amp;out=")
+    w.WriteU64(edit.FadeOut as u64)
+    w.Write(b"&amp;gain=")
+    w.WriteU64(edit.Gain as u64)
     if edit.Reverse {
-        http.Write(w, b"&amp;reverse=1")
+        w.Write(b"&amp;reverse=1")
     }
 }
 
@@ -52,7 +52,7 @@ func channel_path(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: 
     let frames = edit.End - edit.Start
     var peak = 0.0f32
     let y = 100u64 + (channel as u64) * 200u64
-    http.Write(w, b"<path d='")
+    w.Write(b"<path d='")
     for i in 0usize..1024 {
         let from = (i * frames) / 1024
         var to = ((i + 1) * frames) / 1024
@@ -82,99 +82,94 @@ func channel_path(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: 
         if low < -1.0 {
             low = -1.0
         }
-        http.WriteByte(w, 77)
-        http.WriteU64(w, (2 * i + 1) as u64)
-        http.WriteByte(w, 32)
-        http.WriteU64(w, y - ((high * 94.0) as u64))
-        http.WriteByte(w, 86)
-        http.WriteU64(w, y + ((-low * 94.0) as u64) + 1)
+        w.WriteByte(77)
+        w.WriteU64((2 * i + 1) as u64)
+        w.WriteByte(32)
+        w.WriteU64(y - ((high * 94.0) as u64))
+        w.WriteByte(86)
+        w.WriteU64(y + ((-low * 94.0) as u64) + 1)
     }
-    http.Write(w, b"'/>")
+    w.Write(b"'/>")
     return peak
 }
 
 func draw_meter(w: &mut http.ChunkWriter, peak: f32) uses /net:rw {
     if peak > 1.0 {
-        http.Write(w, b"<span class='clip'>Clipping &middot; reduce gain</span>")
+        w.Write(b"<span class='clip'>Clipping &middot; reduce gain</span>")
     } else {
-        http.Write(w, b"<span>Peak <strong>")
-        http.WriteU64(w, ((peak * 100.0) + 0.5) as u64)
-        http.Write(w, b"%</strong></span>")
+        w.Write(b"<span>Peak <strong>")
+        w.WriteU64(((peak * 100.0) + 0.5) as u64)
+        w.Write(b"%</strong></span>")
     }
 }
 
 func timeline(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: &clip.Edit) uses /net:rw {
     let frames = edit.End - edit.Start
-    http.Write(
-        w,
+    w.Write(
         b"<section class='monitor' aria-label='Clip preview'><div class='bar'><h2>Waveform</h2><time>",
     )
     timecode(w, frames, wave.Rate)
-    http.Write(w, b"</time></div><div class='track'><div class='ruler'>")
+    w.Write(b"</time></div><div class='track'><div class='ruler'>")
     for i in 0usize..5 {
-        http.Write(w, b"<span>")
+        w.Write(b"<span>")
         timecode(w, i * frames / 4, wave.Rate)
-        http.Write(w, b"</span>")
+        w.Write(b"</span>")
     }
-    http.Write(
-        w,
+    w.Write(
         b"</div><div class='plot'><svg viewBox='0 0 2048 400' preserveAspectRatio='none' role='img' aria-label='Stereo output waveform'><path class='axis' d='M0 100H2048M0 300H2048'/>",
     )
     let left = channel_path(w, src, wave, edit, 0)
     let right = channel_path(w, src, wave, edit, 1)
-    http.Write(
-        w,
+    w.Write(
         b"</svg><span class='channel'>L</span><span class='channel right'>R</span></div></div>",
     )
-    http.Write(w, b"<div class='legend'><span>")
-    http.WriteU64(w, frames as u64)
-    http.Write(w, b" frames</span>")
+    w.Write(b"<div class='legend'><span>")
+    w.WriteU64(frames as u64)
+    w.Write(b" frames</span>")
     if edit.Reverse {
-        http.Write(w, b"<span>Reversed</span>")
+        w.Write(b"<span>Reversed</span>")
     }
     var peak = left
     if right > peak {
         peak = right
     }
     draw_meter(w, peak)
-    http.Write(
-        w,
+    w.Write(
         b"</div><audio controls preload='metadata' aria-label='Listen to this edit' src='/preview.wav",
     )
     clip_url(w, edit)
-    http.Write(w, b"'></audio></section>")
+    w.Write(b"'></audio></section>")
 }
 
 func number_field(w: &mut http.ChunkWriter, label: []u8, field: []u8, value: usize, max: usize) uses /net:rw {
-    http.Write(w, b"<label>")
-    http.Write(w, label)
-    http.Write(w, b"<input name='")
-    http.Write(w, field)
-    http.Write(w, b"' type='number' inputmode='numeric' required min='0' max='")
-    http.WriteU64(w, max as u64)
-    http.Write(w, b"' value='")
-    http.WriteU64(w, value as u64)
-    http.Write(w, b"'></label>")
+    w.Write(b"<label>")
+    w.Write(label)
+    w.Write(b"<input name='")
+    w.Write(field)
+    w.Write(b"' type='number' inputmode='numeric' required min='0' max='")
+    w.WriteU64(max as u64)
+    w.Write(b"' value='")
+    w.WriteU64(value as u64)
+    w.Write(b"'></label>")
 }
 
 func inspector(w: &mut http.ChunkWriter, wave: &audio.Wave, edit: &clip.Edit) uses /net:rw {
-    http.Write(
-        w,
+    w.Write(
         b"<form action='/' method='get'><div class='bar'><h2>Clip settings</h2><a href='/'>Reset</a></div>",
     )
-    http.Write(w, b"<fieldset><legend>Range in frames</legend><div class='fields'>")
+    w.Write(b"<fieldset><legend>Range in frames</legend><div class='fields'>")
     number_field(w, b"Start", b"start", edit.Start, wave.Frames - 1)
     number_field(w, b"End (exclusive)", b"end", edit.End, wave.Frames)
-    http.Write(w, b"</div></fieldset><fieldset><legend>Fades in frames</legend><div class='fields'>")
+    w.Write(b"</div></fieldset><fieldset><legend>Fades in frames</legend><div class='fields'>")
     number_field(w, b"Fade in", b"in", edit.FadeIn, wave.Frames)
     number_field(w, b"Fade out", b"out", edit.FadeOut, wave.Frames)
-    http.Write(w, b"</div></fieldset><div class='fields level'>")
+    w.Write(b"</div></fieldset><div class='fields level'>")
     number_field(w, b"Gain (%)", b"gain", edit.Gain as usize, 200)
-    http.Write(w, b"<label class='reverse'><input type='checkbox' name='reverse' value='1'")
+    w.Write(b"<label class='reverse'><input type='checkbox' name='reverse' value='1'")
     if edit.Reverse {
-        http.Write(w, b" checked")
+        w.Write(b" checked")
     }
-    http.Write(w, b">Reverse</label></div><button type='submit'>Apply changes</button></form>")
+    w.Write(b">Reverse</label></div><button type='submit'>Apply changes</button></form>")
 }
 
 func Page(fd: i32, src: []u8, wave: &audio.Wave, edit: &clip.Edit, name: str) -> bool uses /net:rw {
@@ -182,45 +177,41 @@ func Page(fd: i32, src: []u8, wave: &audio.Wave, edit: &clip.Edit, name: str) ->
         return false
     }
     var w = http.NewWriter(fd)
-    http.Write(
-        &mut w,
+    w.Write(
         b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Cicada Studio &middot; Clip editor</title><link rel='stylesheet' href='/studio.css'></head><body>",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"<header><div class='shell'><div class='brand'><svg width='36' height='30' viewBox='0 0 36 30' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' aria-hidden='true'><path d='M2 13v4M8 8v14M14 3v24M20 8v14M26 5v20M32 12v6'/></svg>Cicada <span>Studio</span></div><span class='mode'>Clip editor</span></div></header>",
     )
-    http.Write(&mut w, b"<main class='shell'><div class='heading'><div><h1>")
-    http.WriteEsc(&mut w, name.bytes())
-    http.Write(&mut w, b"</h1><div class='meta'>")
-    http.WriteU64(&mut w, wave.Rate as u64)
-    http.Write(&mut w, b" Hz &middot; ")
-    http.WriteU64(&mut w, wave.Bits as u64)
+    w.Write(b"<main class='shell'><div class='heading'><div><h1>")
+    w.WriteEsc(name.bytes())
+    w.Write(b"</h1><div class='meta'>")
+    w.WriteU64(wave.Rate as u64)
+    w.Write(b" Hz &middot; ")
+    w.WriteU64(wave.Bits as u64)
     if wave.Encoding == 3 {
-        http.Write(&mut w, b"-bit float")
+        w.Write(b"-bit float")
     } else {
-        http.Write(&mut w, b"-bit PCM")
+        w.Write(b"-bit PCM")
     }
     if wave.Channels == 1 {
-        http.Write(&mut w, b" &middot; Mono")
+        w.Write(b" &middot; Mono")
     } else {
-        http.Write(&mut w, b" &middot; Stereo")
+        w.Write(b" &middot; Stereo")
     }
-    http.Write(&mut w, b" &middot; ")
+    w.Write(b" &middot; ")
     timecode(&mut w, wave.Frames, wave.Rate)
-    http.Write(&mut w, b"</div></div><a class='save' download='cicada-clip.wav' href='/export.wav")
+    w.Write(b"</div></div><a class='save' download='cicada-clip.wav' href='/export.wav")
     clip_url(&mut w, edit)
-    http.Write(
-        &mut w,
+    w.Write(
         b"'><svg width='18' height='18' viewBox='0 0 18 18' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M9 2v9m-4-4 4 4 4-4M2 12v4h14v-4'/></svg>Export WAV</a></div><div class='desk'>",
     )
     timeline(&mut w, src, wave, edit)
     inspector(&mut w, wave, edit)
-    http.Write(
-        &mut w,
+    w.Write(
         b"</div><footer>Export uses the applied settings. Stereo WAV &middot; 16-bit PCM &middot; ",
     )
-    http.WriteU64(&mut w, wave.Rate as u64)
-    http.Write(&mut w, b" Hz</footer></main></body></html>")
-    return http.Finish(&mut w)
+    w.WriteU64(wave.Rate as u64)
+    w.Write(b" Hz</footer></main></body></html>")
+    return w.Finish()
 }

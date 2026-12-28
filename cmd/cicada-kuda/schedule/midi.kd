@@ -11,8 +11,10 @@ func midi_number(node: usize) -> usize {
         if n < 0 { return 128 }
         return n as usize
     }
-    let n = text.ParseU64(s.bytes())
-    if !n.ok || n.val > 127 { return 128 }
+    let n_opt = text.ParseU64(s.bytes())
+    if n_opt.is_none() { return 128 }
+    let n = n_opt.val
+    if n.val > 127 { return 128 }
     return n.val as usize
 }
 

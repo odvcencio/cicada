@@ -33,13 +33,19 @@ func hit_modifiers(token: str, cell: &mut Cell, lane: usize) -> bool {
         pos += 1
         let start = pos
         while pos < token.len && token[pos] >= 48 && token[pos] <= 57 { pos += 1 }
-        let n = text.ParseU64(token.bytes()[start..pos])
+        let amount = text.ParseU64(token.bytes()[start..pos])
         if kind == 42 {
-            if !n.ok || n.val < 2 || n.val > 8 { return reject("ratchet must be 2 to 8") }
-            cell.Hits[lane] = n.val as u8
+            let detail = "ratchet must be 2 to 8"
+            if amount.is_none() { return reject(detail) }
+            let hits = amount.val
+            if hits.val < 2 || hits.val > 8 { return reject(detail) }
+            cell.Hits[lane] = hits.val as u8
         } else if kind == 63 || kind == 37 {
-            if !n.ok || n.val < 1 || n.val > 99 { return reject("probability must be 1 to 99") }
-            cell.Chance[lane] = n.val as u8
+            let detail = "probability must be 1 to 99"
+            if amount.is_none() { return reject(detail) }
+            let chance = amount.val
+            if chance.val < 1 || chance.val > 99 { return reject(detail) }
+            cell.Chance[lane] = chance.val as u8
         } else {
             return reject("unsupported hit modifier")
         }
@@ -157,9 +163,12 @@ func grid_ticks(value: str) -> usize {
         num *= 3
         den = 2
     }
-    let top = text.ParseU64(value.bytes()[0..slash])
-    let bottom = text.ParseU64(value.bytes()[slash + 1..last])
-    if !top.ok || !bottom.ok || top.val > 4294967295u64 || bottom.val > 4294967295u64 { return 0 }
+    let top_opt = text.ParseU64(value.bytes()[0..slash])
+    let bottom_opt = text.ParseU64(value.bytes()[slash + 1..last])
+    if top_opt.is_none() || bottom_opt.is_none() { return 0 }
+    let top = top_opt.val
+    let bottom = bottom_opt.val
+    if top.val > 4294967295u64 || bottom.val > 4294967295u64 { return 0 }
     num *= top.val
     den *= bottom.val
     if den == 0 || num % den != 0 { return 0 }
@@ -200,8 +209,10 @@ const NO_OFFSET: i32 = 1000
 func offset_ticks(value: str) -> i32 {
     if value == "0" { return 0 }
     if value.ends_with("ticks") {
-        let n = text.ParseI64(value.bytes()[..value.len - 5])
-        if !n.ok || n.val < -240 || n.val > 240 { return NO_OFFSET }
+        let n_opt = text.ParseI64(value.bytes()[..value.len - 5])
+        if n_opt.is_none() { return NO_OFFSET }
+        let n = n_opt.val
+        if n.val < -240 || n.val > 240 { return NO_OFFSET }
         return n.val as i32
     }
     if !value.ends_with("ms") { return NO_OFFSET }
@@ -211,8 +222,10 @@ func offset_ticks(value: str) -> i32 {
     let dot = text.SplitNextEnd(value.bytes(), start, 46)
     var stop = end
     if dot < stop { stop = dot }
-    let whole = text.ParseU64(value.bytes()[start..stop])
-    if !whole.ok || whole.val > 120 { return NO_OFFSET }
+    let whole_opt = text.ParseU64(value.bytes()[start..stop])
+    if whole_opt.is_none() { return NO_OFFSET }
+    let whole = whole_opt.val
+    if whole.val > 120 { return NO_OFFSET }
     var milli = whole.val * 1000
     var place = 100u64
     var i = stop + 1
@@ -302,8 +315,10 @@ func shared_shift() -> bool {
 func gate_value(value: str) -> usize {
     var n = value.len
     if n > 0 && value[n - 1] == 37 { n -= 1 }
-    let g = text.ParseU64(value.bytes()[0..n])
-    if !g.ok || g.val < 10 || g.val > 100 { return 0 }
+    let g_opt = text.ParseU64(value.bytes()[0..n])
+    if g_opt.is_none() { return 0 }
+    let g = g_opt.val
+    if g.val < 10 || g.val > 100 { return 0 }
     return g.val as usize
 }
 
@@ -329,8 +344,11 @@ func velocity_row(node: usize) -> bool {
     var velocity = 0u8
     while at < tree[node].End {
         if i < tree[node].After && tree[i].Start == at {
-            let n = text.ParseU64(source_text(i).bytes())
-            if !n.ok || n.val == 0 || n.val > 127 { return reject("velocity must be 1 to 127 or a dot") }
+            let n_opt = text.ParseU64(source_text(i).bytes())
+            let number_error = "velocity must be 1 to 127 or a dot"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.val == 0 || n.val > 127 { return reject(number_error) }
             velocity = n.val as u8
             at = tree[i].End
             i = tree[i].After
@@ -429,18 +447,27 @@ func load_pattern(index: usize) -> bool {
                 if gate == 0 { return reject("gate must be 10 to 100 percent") }
                 has_gate = true
             } else if name == "seed" && !has_seed {
-                let n = text.ParseU64(value.bytes())
-                if !n.ok || n.val > 4294967295u64 { return reject("pattern seed must fit in 32 bits") }
+                let n_opt = text.ParseU64(value.bytes())
+                let number_error = "pattern seed must fit in 32 bits"
+                if n_opt.is_none() { return reject(number_error) }
+                let n = n_opt.val
+                if n.val > 4294967295u64 { return reject(number_error) }
                 pattern_seed = n.val
                 has_seed = true
             } else if name == "humanize" && !has_humanize {
-                let n = text.ParseU64(value.bytes())
-                if !n.ok || n.val > 32 { return reject("humanize must be 0 to 32") }
+                let n_opt = text.ParseU64(value.bytes())
+                let number_error = "humanize must be 0 to 32"
+                if n_opt.is_none() { return reject(number_error) }
+                let n = n_opt.val
+                if n.val > 32 { return reject(number_error) }
                 humanize = n.val
                 has_humanize = true
             } else if name == "slot" && requested_slots[index] == 0 {
-                let n = text.ParseU64(value.bytes())
-                if !n.ok || n.val > 15 { return reject("slot must be 0 to 15") }
+                let n_opt = text.ParseU64(value.bytes())
+                let number_error = "slot must be 0 to 15"
+                if n_opt.is_none() { return reject(number_error) }
+                let n = n_opt.val
+                if n.val > 15 { return reject(number_error) }
                 requested_slots[index] = (n.val as usize) + 1
             } else if name == "swing" && swing == 0 {
                 swing = swing_value(value)
@@ -466,13 +493,19 @@ func load_pattern(index: usize) -> bool {
                 if grid == 0 { return reject("step must divide the bar into exact 30 to 3840 tick cells") }
                 has_step = true
             } else if name == "steps" && steps == 0 {
-                let n = text.ParseU64(value.bytes())
-                if !n.ok || n.val < 1 || n.val > 64 { return reject("steps must be 1 to 64") }
+                let n_opt = text.ParseU64(value.bytes())
+                let number_error = "steps must be 1 to 64"
+                if n_opt.is_none() { return reject(number_error) }
+                let n = n_opt.val
+                if n.val < 1 || n.val > 64 { return reject(number_error) }
                 steps = n.val as usize
             } else if name == "transpose" && !has_transpose {
-                let t = text.ParseI64(value.bytes())
-                if !t.ok || t.val < -24 || t.val > 24 || (patterns[index].Drums && t.val != 0) {
-                    return reject("invalid transpose")
+                let t_opt = text.ParseI64(value.bytes())
+                let number_error = "invalid transpose"
+                if t_opt.is_none() { return reject(number_error) }
+                let t = t_opt.val
+                if t.val < -24 || t.val > 24 || (patterns[index].Drums && t.val != 0) {
+                    return reject(number_error)
                 }
                 transpose = t.val as i32
                 has_transpose = true

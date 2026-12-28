@@ -32,8 +32,11 @@ func configure_fx(fx: &mut MidiFx, name: str, value: str) -> bool {
         }
     } else if name == "arp_octaves" {
         bit = 2
-        let n = text.ParseU64(value.bytes())
-        if !n.ok || n.val < 1 || n.val > 4 { return reject("arp_octaves must be 1 to 4") }
+        let n_opt = text.ParseU64(value.bytes())
+        let number_error = "arp_octaves must be 1 to 4"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.val < 1 || n.val > 4 { return reject(number_error) }
         fx.Octaves = n.val as usize
     } else if name == "arp_rate" {
         bit = 4

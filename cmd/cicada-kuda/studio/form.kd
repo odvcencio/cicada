@@ -122,8 +122,10 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                     return 400
                 }
             } else if text.Equal(key[..k], b"revision") && action.Revision == 0 {
-                let num = text.ParseU64(digits[..n])
-                if !num.ok || num.consumed != n || num.val == 0 {
+                let revision = text.ParseU64(digits[..n])
+                if revision.is_none() { return 400 }
+                let num = revision.val
+                if num.consumed != n || num.val == 0 {
                     return 400
                 }
                 action.Revision = num.val

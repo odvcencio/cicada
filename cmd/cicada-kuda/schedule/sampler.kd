@@ -102,15 +102,21 @@ func add_sampler(node: usize) -> bool {
             if !manifest_pin(manifest_string(token)) { return reject("sampler sha256 requires 64 lowercase hex digits") }
             p.Hash = token
         } else if field == "voices" && p.Voices == 0 {
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.consumed != value.len || n.val < 1 || n.val > 32 {
-                return reject("sampler voices must be 1 to 32")
+            let n_opt = text.ParseU64(value.bytes())
+            let number_error = "sampler voices must be 1 to 32"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.consumed != value.len || n.val < 1 || n.val > 32 {
+                return reject(number_error)
             }
             p.Voices = n.val as usize
         } else if field == "players" && p.Players == 0 {
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.consumed != value.len || n.val < 1 || n.val > 16 {
-                return reject("sampler players must be 1 to 16")
+            let n_opt = text.ParseU64(value.bytes())
+            let number_error = "sampler players must be 1 to 16"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.consumed != value.len || n.val < 1 || n.val > 16 {
+                return reject(number_error)
             }
             p.Players = n.val as usize
         } else if field == "attack" && p.Attack < 0.0 {

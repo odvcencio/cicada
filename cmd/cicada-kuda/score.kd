@@ -73,8 +73,10 @@ func score_duration(value: str) -> f64 {
     if ms {
         end -= 1
     }
-    let n = text.ParseF64(value.bytes()[..end])
-    if !n.ok || n.consumed != end {
+    let n_opt = text.ParseF64(value.bytes()[..end])
+    if n_opt.is_none() { return -1.0 }
+    let n = n_opt.val
+    if n.consumed != end {
         return -1.0
     }
     if ms {
@@ -105,8 +107,10 @@ func score_command(data: []u8, check: bool, path: str, args: usize) -> i32 uses 
             output = flag
         } else if !check && (flag == "--from" || flag == "--bars") && i < argc {
             let value = os.argv(i)
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.consumed != value.len || n.val > 255744 {
+            let n_opt = text.ParseU64(value.bytes())
+            if n_opt.is_none() { return usage() }
+            let n = n_opt.val
+            if n.consumed != value.len || n.val > 255744 {
                 return usage()
             }
             if flag == "--bars" {
@@ -126,8 +130,10 @@ func score_command(data: []u8, check: bool, path: str, args: usize) -> i32 uses 
             i += 1
         } else if i < argc && (flag == "--rate" || (!check && flag == "--bits")) {
             let v = os.argv(i)
-            let n = text.ParseU64(v.bytes())
-            if !n.ok || n.consumed != v.len {
+            let n_opt = text.ParseU64(v.bytes())
+            if n_opt.is_none() { return usage() }
+            let n = n_opt.val
+            if n.consumed != v.len {
                 return usage()
             }
             if flag == "--rate" {

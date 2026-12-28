@@ -7,16 +7,25 @@ same Kuda renderer. Playback uses the browser's audio player.
 
 ## Build and run
 
-Run these commands from the Cicada root with Kuda 0.12.0. Make looks for
-`../kuda/dist/kuda-0.12.0` and falls back to `kuda` on your path. Set
-`KUDA` to select a compiler explicitly.
+On Linux x86-64, put the self-hosted Kuda 0.15.1 executable on your
+path as `kuda`, or set `KUDA_SEED` to its absolute path. The first build
+compiles the pinned Kuda compiler and checks that its second and third
+builds match byte for byte. Make caches that compiler under `build/`.
 
-Make reads Kuda `99b09bc` and Shimu `c901b58` from the sibling Git
-repositories without switching branches. If either revision is missing,
-fetch the corresponding branch with `git -C ../kuda fetch origin feat/cicada-native-kuda`
-or `git -C ../shimu fetch origin feat/cicada-shimu-audio`. To test local edits,
-set `KUDA_ROOT` or `SHIMU_ROOT` to the corresponding source directory.
-Make prepares the app's dependencies under `build/`.
+Make reads the compiler, grammar tools and Shimu audio sources from sibling
+Git repositories without switching branches. Fetch the branches once if
+the pinned revisions are missing.
+
+```sh
+git -C ../kuda fetch origin feat/cicada-selfhost feat/cicada-native-kuda
+git -C ../shimu fetch origin feat/cicada-shimu-audio
+```
+
+The Shimu revision comes from `cmd/cicada-kuda/kuda.toml`. Its local
+replacement contains only the WAV, FLAC and level meter modules. Studio
+uses Kuda's `std.http`. For local development, set `SHIMU_ROOT` to the
+Shimu source directory, `KUDA_ROOT` to the grammar and library sources,
+or `KUDA` to an already built compiler. Run these commands from Cicada's root.
 
 ```sh
 make build-kuda
@@ -243,7 +252,7 @@ take time because the renderer needs earlier instrument and effect state.
 Uncached backward seeks replay from the start. Large CLI exports stream
 in 65536-frame blocks.
 
-On Windows with Kuda 0.12.0, use `fmt` for stdout or `--check`, and use
+On the previously tested Windows runtime, use `fmt` for stdout or `--check`, and use
 `render` for in-memory exports. Project creation, `fmt -w`, Studio and
 streaming exports need filesystem or socket operations unavailable in that
 runtime. You can redirect `fmt` to a **different** file.
@@ -256,7 +265,8 @@ Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each
 24-bit Studio preview and its export after **Format & apply** with the
-Clang CLI render using `curl` and `cmp`. Both compilers must also reject the expected negative fixtures.
+Clang CLI render using `curl` and `cmp`. All three builds must reject the
+expected negative fixtures.
 Use `make test-kuda-scores` for the float32 CLI and signal checks.
 Limit either sweep with `KUDA_SCORE_GLOB='examples/first-song/*.cicada'`.
 
@@ -343,11 +353,13 @@ silence, impulse responses, known frame counts and independently decoded
 RIFF fields. They compare a seek with continuous playback at 44100, 48000
 and 96000 Hz.
 
-On Linux, `make test-kuda-scores` builds the CLI with FTLC and Clang. It
+On Linux, `make test-kuda-scores` compares native Kuda with FTLC and
+Clang builds of the same source. Set `KUDA_CROSS` to a compiler with the
+two C backends if it is not installed as `kuda-stage0`. The test
 renders every tracked song at 48000 Hz as stereo float with a three-second
 tail and dither off. It compares every byte, checks RIFF fields and scans
 every sample for non-finite values, clipping and unexpected silence.
-Both builds must reject negative fixtures and inputs that cannot play
+All three builds must reject negative fixtures and inputs that cannot play
 standalone. Agreement establishes reproducibility. The timing and signal
 tests above check what the renderer should do.
 

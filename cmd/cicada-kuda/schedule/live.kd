@@ -76,8 +76,10 @@ func map_macro(node: usize, at: f32) -> bool {
 }
 
 func live_number(value: str) -> f64 {
-    let n = text.ParseF64(value.bytes())
-    if !n.ok || n.consumed != value.len { return -1.0 }
+    let n_opt = text.ParseF64(value.bytes())
+    if n_opt.is_none() { return -1.0 }
+    let n = n_opt.val
+    if n.consumed != value.len { return -1.0 }
     return n.val
 }
 
@@ -92,8 +94,10 @@ func bar_count_in(value: str, low: u64, high: u64) -> bool {
     if value.ends_with("bars") { n -= 4 }
     else if value.ends_with("bar") { n -= 3 }
     else { return false }
-    let count = text.ParseU64(value.bytes()[..n])
-    return count.ok && count.val >= low && count.val <= high
+    let parsed_count = text.ParseU64(value.bytes()[..n])
+    if parsed_count.is_none() { return false }
+    let count = parsed_count.val
+    return count.val >= low && count.val <= high
 }
 
 func live_timing(node: usize, index: usize, phrase: bool) -> bool {

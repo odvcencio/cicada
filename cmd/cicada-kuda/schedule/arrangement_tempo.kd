@@ -30,9 +30,12 @@ func anchors_through(tick: u64) -> usize {
 
 func add_tempo(node: usize, tick: usize) -> bool {
     let value = source_text(child(node, 1))
-    let bpm = text.ParseF64(value.bytes())
-    if !bpm.ok || bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
-        return reject("arrangement tempo must be 20 to 300 BPM")
+    let bpm_opt = text.ParseF64(value.bytes())
+    let number_error = "arrangement tempo must be 20 to 300 BPM"
+    if bpm_opt.is_none() { return reject(number_error) }
+    let bpm = bpm_opt.val
+    if bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
+        return reject(number_error)
     }
     let milli = (bpm.val * 1000.0 + 0.5) as u32
     return anchor_tempo(tick, milli)

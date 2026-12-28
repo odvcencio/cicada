@@ -6,7 +6,7 @@ import (
     cicada.editor
     cicada.symbols
     kudac
-    shimu.net.http
+    std.http
 )
 
 struct ScoreCursor {
@@ -75,8 +75,7 @@ func keyword_end(src: []u8, start: usize, end: usize) -> usize {
 }
 
 func score_index(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /net:rw {
-    http.Write(
-        w,
+    w.Write(
         b"<nav class='monitor score-index' id='index' aria-label='Score index'><div class='bar'><h2>Index</h2><a href='#source'>View source</a></div><ol>",
     )
     var cursor = ScoreCursor.{ Walk: kudac.GtsBegin(file.Root) }
@@ -89,24 +88,24 @@ func score_index(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /ne
             }
             pos += 1
         }
-        http.Write(w, b"<li><a href='#decl-")
-        http.WriteU64(w, cursor.Start as u64)
-        http.Write(w, b"'><span><b>")
+        w.Write(b"<li><a href='#decl-")
+        w.WriteU64(cursor.Start as u64)
+        w.Write(b"'><span><b>")
         let keyword = keyword_end(src, cursor.Start, cursor.End)
-        http.WriteEsc(w, src[cursor.Start..keyword])
-        http.Write(w, b"</b>")
+        w.WriteEsc(src[cursor.Start..keyword])
+        w.Write(b"</b>")
         if cursor.LabelEnd > cursor.Label {
-            http.Write(w, b" ")
-            http.WriteEsc(w, src[cursor.Label..cursor.LabelEnd])
+            w.Write(b" ")
+            w.WriteEsc(src[cursor.Label..cursor.LabelEnd])
         }
-        http.Write(w, b"</span><small aria-label='Line'>")
-        http.WriteU64(w, line as u64)
-        http.Write(w, b"</small></a></li>")
+        w.Write(b"</span><small aria-label='Line'>")
+        w.WriteU64(line as u64)
+        w.Write(b"</small></a></li>")
     }
     if file.Count == 0 {
-        http.Write(w, b"<li class='meta'>No declarations</li>")
+        w.Write(b"<li class='meta'>No declarations</li>")
     }
-    http.Write(w, b"</ol></nav>")
+    w.Write(b"</ol></nav>")
 }
 
 // Preserve every byte of displayed source. The browser follows local
@@ -126,34 +125,33 @@ func linked_text(w: &mut http.ChunkWriter, src: []u8, start: usize, end: usize, 
         if !item.Definition && item.Target >= symbols.Count() {
             continue
         }
-        http.WriteEsc(w, src[pos..item.Start])
+        w.WriteEsc(src[pos..item.Start])
         if item.Definition {
-            http.Write(w, b"<span class='definition' tabindex='-1' id='sym-")
-            http.WriteU64(w, item.Start as u64)
-            http.Write(w, b"'>")
-            http.WriteEsc(w, src[item.Start..item.End])
-            http.Write(w, b"</span>")
+            w.Write(b"<span class='definition' tabindex='-1' id='sym-")
+            w.WriteU64(item.Start as u64)
+            w.Write(b"'>")
+            w.WriteEsc(src[item.Start..item.End])
+            w.Write(b"</span>")
         } else {
             let target = symbols.At(item.Target)
-            http.Write(w, b"<a href='#sym-")
-            http.WriteU64(w, target.Start as u64)
-            http.Write(w, b"' title='Go to ")
-            http.WriteEsc(w, target.Kind.bytes())
-            http.Write(w, b" on line ")
-            http.WriteU64(w, target.Line as u64)
-            http.Write(w, b"'>")
-            http.WriteEsc(w, src[item.Start..item.End])
-            http.Write(w, b"</a>")
+            w.Write(b"<a href='#sym-")
+            w.WriteU64(target.Start as u64)
+            w.Write(b"' title='Go to ")
+            w.WriteEsc(target.Kind.bytes())
+            w.Write(b" on line ")
+            w.WriteU64(target.Line as u64)
+            w.Write(b"'>")
+            w.WriteEsc(src[item.Start..item.End])
+            w.Write(b"</a>")
         }
         pos = item.End
     }
-    http.WriteEsc(w, src[pos..end])
+    w.WriteEsc(src[pos..end])
     return i
 }
 
 func score_source(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /net:rw {
-    http.Write(
-        w,
+    w.Write(
         b"<section class='monitor score-source' id='source'><div class='bar'><h2>Source</h2><a href='#index'>Back to index</a></div><pre><code>",
     )
     symbols.AnalyzeRoot(src, file.Blob, file.Root)
@@ -162,18 +160,18 @@ func score_source(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /n
     var pos = 0usize
     while file.Root != 0 && next_declaration(&mut cursor, file.Blob, src.len) {
         index = linked_text(w, src, pos, cursor.Start, index)
-        http.Write(w, b"<span id='decl-")
-        http.WriteU64(w, cursor.Start as u64)
-        http.Write(w, b"' tabindex='-1'><strong>")
+        w.Write(b"<span id='decl-")
+        w.WriteU64(cursor.Start as u64)
+        w.Write(b"' tabindex='-1'><strong>")
         let keyword = keyword_end(src, cursor.Start, cursor.End)
-        http.WriteEsc(w, src[cursor.Start..keyword])
-        http.Write(w, b"</strong>")
+        w.WriteEsc(src[cursor.Start..keyword])
+        w.Write(b"</strong>")
         index = linked_text(w, src, keyword, cursor.End, index)
-        http.Write(w, b"</span>")
+        w.Write(b"</span>")
         pos = cursor.End
     }
     linked_text(w, src, pos, src.len, index)
-    http.Write(w, b"</code></pre></section>")
+    w.Write(b"</code></pre></section>")
 }
 
 func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /net:rw {
@@ -181,68 +179,63 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
         return false
     }
     var w = http.NewWriter(fd)
-    http.Write(
-        &mut w,
+    w.Write(
         b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='same-origin'><meta name='viewport' content='width=device-width,initial-scale=1'><title>",
     )
-    http.WriteEsc(&mut w, name.bytes())
-    http.Write(
-        &mut w,
+    w.WriteEsc(name.bytes())
+    w.Write(
         b" &middot; Cicada Studio</title><link rel='stylesheet' href='/studio.css'></head><body>",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"<header><div class='shell'><div class='brand'><svg width='36' height='30' viewBox='0 0 36 30' fill='none' stroke='currentColor' stroke-width='2.7' stroke-linecap='round' aria-hidden='true'><path d='M2 13v4M8 8v14M14 3v24M20 8v14M26 5v20M32 12v6'/></svg>Cicada <span>Studio</span></div><span class='mode'>Score</span></div></header>",
     )
-    http.Write(&mut w, b"<main class='shell score'><div class='heading'><div><h1>")
-    http.WriteEsc(&mut w, name.bytes())
-    http.Write(&mut w, b"</h1><div class='meta'>Revision ")
-    http.WriteU64(&mut w, editor.Revision())
-    http.Write(&mut w, b" &middot; ")
-    http.WriteU64(&mut w, file.Count as u64)
+    w.Write(b"<main class='shell score'><div class='heading'><div><h1>")
+    w.WriteEsc(name.bytes())
+    w.Write(b"</h1><div class='meta'>Revision ")
+    w.WriteU64(editor.Revision())
+    w.Write(b" &middot; ")
+    w.WriteU64(file.Count as u64)
     if file.Count == 1 {
-        http.Write(&mut w, b" declaration")
+        w.Write(b" declaration")
     } else {
-        http.Write(&mut w, b" declarations")
+        w.Write(b" declarations")
     }
     if file.Size > 0 {
-        http.Write(
-            &mut w,
+        w.Write(
             b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/play.wav?r=",
         )
-        http.WriteU64(&mut w, editor.Revision())
-        http.Write(&mut w, b"'></audio><a class='save' href='/export.wav?r=")
-        http.WriteU64(&mut w, editor.Revision())
-        http.Write(&mut w, b"' download='cicada-score.wav'>Export WAV</a></div>")
+        w.WriteU64(editor.Revision())
+        w.Write(b"'></audio><a class='save' href='/export.wav?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"' download='cicada-score.wav'>Export WAV</a></div>")
     } else {
-        http.Write(&mut w, b"</div></div><div class='notice'>Playback unavailable &middot; ")
-        http.WriteEsc(&mut w, file.Reason.bytes())
-        http.Write(&mut w, b"</div>")
+        w.Write(b"</div></div><div class='notice'>Playback unavailable &middot; ")
+        w.WriteEsc(file.Reason.bytes())
+        w.Write(b"</div>")
     }
-    http.Write(&mut w, b"</div><div class='actions'><a class='edit-link' href='/edit'>Edit score</a>")
+    w.Write(b"</div><div class='actions'><a class='edit-link' href='/edit'>Edit score</a>")
     if file.Writable {
         if file.Unsaved {
-            http.Write(&mut w, b"<form method='post' action='/edit'>")
+            w.Write(b"<form method='post' action='/edit'>")
             revision_field(&mut w)
-            http.Write(&mut w, b"<button name='action' value='save'>Save to disk</button></form>")
+            w.Write(b"<button name='action' value='save'>Save to disk</button></form>")
         } else {
-            http.Write(&mut w, b"<span>Saved to disk</span>")
+            w.Write(b"<span>Saved to disk</span>")
         }
     }
     if file.Size > 0 {
-        http.Write(&mut w, b"<a class='edit-link' href='/measure?r=")
-        http.WriteU64(&mut w, editor.Revision())
-        http.Write(&mut w, b"'>Measure mix</a>")
+        w.Write(b"<a class='edit-link' href='/measure?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"'>Measure mix</a>")
     }
     download_link(&mut w)
-    http.Write(&mut w, b"</div><div class='score-grid'>")
+    w.Write(b"</div><div class='score-grid'>")
     score_index(&mut w, src, file)
     score_source(&mut w, src, file)
-    http.Write(
-        &mut w,
+    w.Write(
         b"</div><footer><a href='#index'>Back to index</a></footer></main></body></html>",
     )
-    return http.Finish(&mut w)
+    return w.Finish()
 }
 
 struct ScoreFile {
@@ -274,36 +267,28 @@ func Describe(src: []u8, blob: []u8, root: u32, size: usize, reason: str) -> Sco
 
 func ScoreStyles(w: &mut http.ChunkWriter) uses /net:rw {
     editor_styles(w)
-    http.Write(
-        w,
+    w.Write(
         b".transport{display:flex;gap:14px;align-items:center;max-width:100%;flex:0 1 480px}.transport audio{min-width:0;width:100%;margin:0}.notice{color:var(--amber);font-size:14px;overflow-wrap:anywhere}@media(max-width:650px){.transport{flex-direction:column;gap:10px;flex-basis:100%}}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score .heading>div{min-width:0}.score-grid{display:grid;grid-template-columns:minmax(235px,28%) minmax(0,1fr);align-items:start;gap:20px}.score-grid .bar{border-bottom:1px solid var(--line);flex:none}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score-index{position:sticky;top:16px;max-height:calc(100vh - 32px)}.score-index ol{list-style:none;margin:0;padding:9px 12px;overflow:auto;scrollbar-color:var(--line) var(--box)}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score-index li a{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:9px 12px;border-radius:7px;font:14px/1.5 var(--mono);color:var(--ink)}.score-index li a:hover,.score-index li a:focus{background:#293a31}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score-index li span{overflow-wrap:anywhere}.score-index b,.score-source strong{color:var(--mint);font-weight:600}.score-index small{color:var(--dim);font-size:12px}.score a:hover{text-decoration:underline}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score-source pre{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;margin:0;padding:20px 24px;background:#0b120f;border-radius:0 0 16px 16px}.score-source code{font:14px/1.65 var(--mono);color:var(--ink)}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b".score-source code a{color:#9ad5ff;text-decoration:underline dotted;text-underline-offset:3px}.score-source code a:is(:hover,:focus-visible){color:#ecf7ff;text-decoration:underline}.score-source code .definition{color:var(--amber)}.score-source code span{scroll-margin-top:24px}.score-source .definition:target{outline:2px solid var(--amber);outline-offset:3px;border-radius:3px}.score-source :target{background:#3e3521;color:#fff8e9}.score-source :target strong{color:var(--amber)}\n",
     )
-    http.Write(
-        w,
+    w.Write(
         b"@media(max-width:760px){.score-grid{grid-template-columns:minmax(0,1fr);gap:14px}.score-index{position:static;max-height:38vh}.score-index ol{padding:6px}.score-index li a{padding:8px 9px}.score-source pre{padding:15px}.score-source code{font-size:13px}}\n",
     )
 }

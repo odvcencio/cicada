@@ -147,9 +147,12 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
     let value = source_text(node)
     if path == "tempo" {
         if scene_tempo[scene] != 0 { return reject("duplicate scene tempo") }
-        let bpm = text.ParseF64(value.bytes())
-        if !bpm.ok || bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
-            return reject("scene tempo must be 20 to 300 BPM")
+        let bpm_opt = text.ParseF64(value.bytes())
+        let number_error = "scene tempo must be 20 to 300 BPM"
+        if bpm_opt.is_none() { return reject(number_error) }
+        let bpm = bpm_opt.val
+        if bpm.consumed != value.len || bpm.val < 20.0 || bpm.val > 300.0 {
+            return reject(number_error)
         }
         scene_tempo[scene] = (bpm.val * 1000.0 + 0.5) as u32
         return true
@@ -193,17 +196,23 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
         if tracks[track].Muted || value.len < 3 || (!value.ends_with("dB") && !value.ends_with("db")) {
             return reject("scene level requires an unmuted track and dB")
         }
-        let parsed = text.ParseF64(value.bytes()[..value.len - 2])
-        if !parsed.ok || parsed.consumed != value.len - 2 || parsed.val < -60.0 || parsed.val > 6.0 {
-            return reject("scene level must be -60 to 6 dB")
+        let parsed_opt = text.ParseF64(value.bytes()[..value.len - 2])
+        let number_error = "scene level must be -60 to 6 dB"
+        if parsed_opt.is_none() { return reject(number_error) }
+        let parsed = parsed_opt.val
+        if parsed.consumed != value.len - 2 || parsed.val < -60.0 || parsed.val > 6.0 {
+            return reject(number_error)
         }
         return add_setting(scene, track, Control.{ Kind: LevelChange, Value: parsed.val })
     }
     if kind == 36 { return guitar_scene(scene, track, field, value) }
     if field == "pan" {
-        let pan = text.ParseF64(value.bytes())
-        if !pan.ok || pan.consumed != value.len || pan.val < -1.0 || pan.val > 1.0 || strips[track].Dual {
-            return reject("invalid scene pan")
+        let pan_opt = text.ParseF64(value.bytes())
+        let number_error = "invalid scene pan"
+        if pan_opt.is_none() { return reject(number_error) }
+        let pan = pan_opt.val
+        if pan.consumed != value.len || pan.val < -1.0 || pan.val > 1.0 || strips[track].Dual {
+            return reject(number_error)
         }
         return add_setting(scene, track, Control.{ Kind: PanChange, Value: pan.val })
     }
@@ -213,8 +222,11 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
         if id == 19 {
             amount = live_time(value)
         } else {
-            let n = text.ParseF64(value.bytes())
-            if !n.ok || n.consumed != value.len { return reject("expected a numeric Studio setting") }
+            let n_opt = text.ParseF64(value.bytes())
+            let number_error = "expected a numeric Studio setting"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.consumed != value.len { return reject(number_error) }
             amount = n.val
         }
         if id == 0 || !(amount >= studio_low(id) && amount <= studio_limit(id)) { return reject("invalid Studio scene setting") }
@@ -233,8 +245,11 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
         return add_setting(scene, track, Control.{ Kind: key, Value: mix.Value, Lane: mix.Lane })
     }
     if (kind == 24 || kind == 27) && field == "sustain" {
-        let n = text.ParseF64(value.bytes())
-        if !n.ok || n.consumed != value.len || n.val < 0.0 || n.val > 1.0 { return reject("invalid sustain value") }
+        let n_opt = text.ParseF64(value.bytes())
+        let number_error = "invalid sustain value"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.consumed != value.len || n.val < 0.0 || n.val > 1.0 { return reject(number_error) }
         return add_setting(scene, track, Control.{ Kind: PedalChange, Value: n.val })
     }
     return reject("unsupported scene setting")

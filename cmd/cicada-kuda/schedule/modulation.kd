@@ -85,11 +85,15 @@ var mod_watched: [32]bool
 
 func mod_fraction(token: str) -> f64 {
     let split = text.SplitNextEnd(token.bytes(), 0, 47)
-    let a = text.ParseF64(token.bytes()[..split])
-    if !a.ok || a.consumed != split { return -1.0 }
+    let a_opt = text.ParseF64(token.bytes()[..split])
+    if a_opt.is_none() { return -1.0 }
+    let a = a_opt.val
+    if a.consumed != split { return -1.0 }
     if split == token.len { return a.val }
-    let b = text.ParseU64(token.bytes()[split + 1..])
-    if !b.ok || b.consumed != token.len - split - 1 || b.val == 0 { return -1.0 }
+    let b_opt = text.ParseU64(token.bytes()[split + 1..])
+    if b_opt.is_none() { return -1.0 }
+    let b = b_opt.val
+    if b.consumed != token.len - split - 1 || b.val == 0 { return -1.0 }
     return a.val / (b.val as f64)
 }
 
@@ -126,8 +130,10 @@ func add_mod_point(index: usize, node: usize, spec: &mut ModSourceSpec) -> bool 
     if at.len < 2 || at[0] != 64 { return false }
     let phase = mod_fraction(str.slice(at, 1, at.len))
     let token = source_text(child(node, 1))
-    let value = text.ParseF64(token.bytes())
-    if !value.ok || value.consumed != token.len || value.val < -1.0 || value.val > 1.0 ||
+    let value_opt = text.ParseF64(token.bytes())
+    if value_opt.is_none() { return false }
+    let value = value_opt.val
+    if value.consumed != token.len || value.val < -1.0 || value.val > 1.0 ||
         phase < 0.0 || phase > 1.0 { return false }
     let id = index * 64 + spec.Points
     let q = (phase * 4294967296.0 + 0.5) as u64
@@ -179,8 +185,11 @@ func parse_mod_source(index: usize) -> bool {
             if phase < 0.0 || phase >= 1.0 { return reject("modulation phase must be in [0,1)") }
             spec.Offset = (phase * 4294967296.0) as u64
         } else if name == "octaves" && kind == N_SWAY_DECL {
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.consumed != value.len || n.val < 1 || n.val > 4 { return reject("sway needs 1 to 4 octaves") }
+            let n_opt = text.ParseU64(value.bytes())
+            let number_error = "sway needs 1 to 4 octaves"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.consumed != value.len || n.val < 1 || n.val > 4 { return reject(number_error) }
             spec.Octaves = n.val as usize
         } else if name == "source" && kind == N_ENVELOPE_DECL {
             spec.Watched = find_track(value)

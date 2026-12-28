@@ -55,11 +55,15 @@ func tempo(value: str) -> bool {
 func read_meter(value: str, groups: str) -> bool {
     let split = text.SplitNextEnd(value.bytes(), 0, 47)
     if split == value.len { return reject("expected a meter fraction") }
-    let beats = text.ParseU64(value.bytes()[..split])
-    let unit = text.ParseU64(value.bytes()[split + 1..])
-    if !beats.ok || beats.val < 1 || beats.val > 32 || !unit.ok ||
+    let beats_opt = text.ParseU64(value.bytes()[..split])
+    let unit_opt = text.ParseU64(value.bytes()[split + 1..])
+    let meter_error = "meter requires 1 to 32 beats and a unit of 2, 4, 8 or 16"
+    if beats_opt.is_none() || unit_opt.is_none() { return reject(meter_error) }
+    let beats = beats_opt.val
+    let unit = unit_opt.val
+    if beats.val < 1 || beats.val > 32 ||
         (unit.val != 2 && unit.val != 4 && unit.val != 8 && unit.val != 16) {
-        return reject("meter requires 1 to 32 beats and a unit of 2, 4, 8 or 16")
+        return reject(meter_error)
     }
     bar_ticks = (beats.val as usize) * (TICKS_PER_WHOLE / (unit.val as usize))
     if bar_ticks > 8 * TICKS_PER_WHOLE { return reject("a bar may last at most 30720 ticks") }
@@ -68,8 +72,11 @@ func read_meter(value: str, groups: str) -> bool {
         var sum = 0u64
         while pos < groups.len {
             let end = text.SplitNextEnd(groups.bytes(), pos, 43)
-            let n = text.ParseU64(groups.bytes()[pos..end])
-            if !n.ok || n.val < 1 || n.val > 32 { return reject("beat groups must be 1 to 32") }
+            let n_opt = text.ParseU64(groups.bytes()[pos..end])
+            let number_error = "beat groups must be 1 to 32"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.val < 1 || n.val > 32 { return reject(number_error) }
             sum += n.val
             pos = end + 1
         }
@@ -200,13 +207,19 @@ func add_track(node: usize) -> bool {
             return reject("sampler tracks accept mixer settings only")
         }
         if field == "octave" && !drum_pattern(t.Kind) && !seen {
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.val > 6 { return reject("octave must be 0 to 6") }
+            let n_opt = text.ParseU64(value.bytes())
+            let number_error = "octave must be 0 to 6"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.val > 6 { return reject(number_error) }
             t.Octave = n.val as i32
             seen = true
         } else if field == "voices" && t.Kind != 1 && t.Kind != 6 && t.Voices == 0 {
-            let n = text.ParseU64(value.bytes())
-            if !n.ok || n.val < 1 || n.val > 8 { return reject("voices must be 1 to 8") }
+            let n_opt = text.ParseU64(value.bytes())
+            let number_error = "voices must be 1 to 8"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.val < 1 || n.val > 8 { return reject(number_error) }
             if (t.Kind >= 25 && t.Kind <= 36) || StudioVoice(t.Kind) { return reject("instrument has a fixed voice count") }
             if t.Kind == 24 && n.val != 8 { return reject("piano requires eight voices") }
             t.Voices = n.val as usize
@@ -218,9 +231,12 @@ func add_track(node: usize) -> bool {
         } else if strip_field(field) {
             if !strip_control(track_count, field, value) { return false }
         } else if field == "pan" {
-            let v = text.ParseF64(value.bytes())
-            if seen_pan || !v.ok || v.consumed != value.len || v.val < -1.0 || v.val > 1.0 {
-                return reject("pan must be one unitless value from -1 to 1")
+            let v_opt = text.ParseF64(value.bytes())
+            let number_error = "pan must be one unitless value from -1 to 1"
+            if v_opt.is_none() { return reject(number_error) }
+            let v = v_opt.val
+            if seen_pan || v.consumed != value.len || v.val < -1.0 || v.val > 1.0 {
+                return reject(number_error)
             }
             t.Pan = v.val
             seen_pan = true
@@ -237,9 +253,12 @@ func add_track(node: usize) -> bool {
             if value.len < 3 { return reject("level requires a dB value") }
             let unit = str.slice(value, value.len - 2, value.len)
             if unit != "dB" && unit != "db" { return reject("level requires a dB value") }
-            let v = text.ParseF64(value.bytes()[..value.len - 2])
-            if !v.ok || v.consumed != value.len - 2 || v.val < -60.0 || v.val > 6.0 {
-                return reject("level must be -60 to 6 dB")
+            let v_opt = text.ParseF64(value.bytes()[..value.len - 2])
+            let number_error = "level must be -60 to 6 dB"
+            if v_opt.is_none() { return reject(number_error) }
+            let v = v_opt.val
+            if v.consumed != value.len - 2 || v.val < -60.0 || v.val > 6.0 {
+                return reject(number_error)
             }
             t.Level = v.val
             t.HasLevel = true
@@ -359,8 +378,11 @@ func read_song(node: usize) -> bool {
         var span = 1usize
         let count = child(i, 1)
         if count != 0 {
-            let n = text.ParseU64(source_text(count).bytes())
-            if !n.ok || n.val < 1 || n.val > 999 { return reject("song entry requires 1 to 999 bars") }
+            let n_opt = text.ParseU64(source_text(count).bytes())
+            let number_error = "song entry requires 1 to 999 bars"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if n.val < 1 || n.val > 999 { return reject(number_error) }
             span = n.val as usize
         }
         bars += span as u32
@@ -444,8 +466,11 @@ func declarations() -> bool {
             if !read_meter(name, source_text(child(i, 1))) { return false }
             has_meter = true
         } else if kind == N_SEED_DECL {
-            let n = text.ParseU64(name.bytes())
-            if has_seed || !n.ok || n.val > 4294967295u64 { return reject("expected one 32-bit seed") }
+            let n_opt = text.ParseU64(name.bytes())
+            let number_error = "expected one 32-bit seed"
+            if n_opt.is_none() { return reject(number_error) }
+            let n = n_opt.val
+            if has_seed || n.val > 4294967295u64 { return reject(number_error) }
             seed = n.val
             has_seed = true
         } else if kind == N_KEY_DECL {

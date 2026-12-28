@@ -3,7 +3,8 @@ pkg cicada.studio
 import (
     cicada.audio
     cicada.clip
-    shimu.net.http
+    request
+    std.http
     std.text
     x.web
 )
@@ -141,8 +142,10 @@ func readEdit(query: []u8, frames: usize, edit: &mut clip.Edit) -> bool {
             return false
         }
         seen = seen | bit
-        let num = text.ParseU64(digits[0..n])
-        if !num.ok || num.consumed != n {
+        let parsed = text.ParseU64(digits[0..n])
+        if parsed.is_none() { return false }
+        let num = parsed.val
+        if num.consumed != n {
             return false
         }
         if bit == 32 {
@@ -351,7 +354,7 @@ func Serve(
             return client.err
         }
         let fd = client.val
-        let msg = http.ReadReq(fd, req[..], 1000)
+        let msg = request.Read(fd, req[..], 1000)
         if msg.state == 1 && msg.used <= req.len {
             respond(
                 fd,

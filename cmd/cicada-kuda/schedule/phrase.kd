@@ -43,14 +43,20 @@ func expand_phrase(node: usize, octave: i32) -> bool {
     var times = 1usize
     var shift_node = child(node, 1)
     if tree[shift_node].Kind == N_INTEGER {
-        let n = text.ParseU64(source_text(shift_node).bytes())
-        if !n.ok || n.val < 1 || n.val > 64 { return reject("phrase repeat must be 1 to 64") }
+        let n_opt = text.ParseU64(source_text(shift_node).bytes())
+        let number_error = "phrase repeat must be 1 to 64"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.val < 1 || n.val > 64 { return reject(number_error) }
         times = n.val as usize
         shift_node = child(node, 2)
     }
     if shift_node != 0 {
-        let n = text.ParseI64(source_text(shift_node).bytes())
-        if !n.ok || n.val < -24 || n.val > 24 { return reject("phrase transpose must be -24 to 24 semitones") }
+        let n_opt = text.ParseI64(source_text(shift_node).bytes())
+        let number_error = "phrase transpose must be -24 to 24 semitones"
+        if n_opt.is_none() { return reject(number_error) }
+        let n = n_opt.val
+        if n.val < -24 || n.val > 24 { return reject(number_error) }
         phrase_transpose = n.val as i32
     }
     let phrase = phrases[index]

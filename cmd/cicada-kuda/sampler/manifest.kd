@@ -16,8 +16,9 @@ struct list_cursor {
 }
 
 func field(src: []u8, name: str) -> []u8 {
-    let span = json.FindFieldValue(src, name.bytes())
-    if !span.ok { return src[..0] }
+    let found = json.FindFieldValue(src, name.bytes())
+    if found.is_none() { return src[..0] }
+    let span = found.val
     return src[span.start..span.end]
 }
 

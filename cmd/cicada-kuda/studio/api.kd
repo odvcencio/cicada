@@ -63,8 +63,10 @@ func revision_status(query: []u8) -> usize {
     if query.len < 3 || !text.Equal(query[..2], b"r=") {
         return 400
     }
-    let n = text.ParseU64(query[2..])
-    if !n.ok || n.consumed != query.len - 2 || n.val == 0 {
+    let revision = text.ParseU64(query[2..])
+    if revision.is_none() { return 400 }
+    let n = revision.val
+    if n.consumed != query.len - 2 || n.val == 0 {
         return 400
     }
     if n.val != editor.Revision() {

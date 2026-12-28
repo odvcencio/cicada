@@ -22,10 +22,14 @@ var full_pitch_range: bool
 
 func read_performed_note(node: usize, kind: u32) -> bool {
     if performed_count >= performed.len { return reject("more than 512 performed notes") }
-    let pitch_value = text.ParseU64(source_text(child(node, 0)).bytes())
-    let velocity = text.ParseU64(source_text(child(node, 3)).bytes())
-    if !pitch_value.ok || pitch_value.val > 127 || !velocity.ok || velocity.val == 0 || velocity.val > 127 {
-        return reject("invalid performed pitch or velocity")
+    let pitch_value_opt = text.ParseU64(source_text(child(node, 0)).bytes())
+    let velocity_opt = text.ParseU64(source_text(child(node, 3)).bytes())
+    let selection_error = "invalid performed pitch or velocity"
+    if pitch_value_opt.is_none() || velocity_opt.is_none() { return reject(selection_error) }
+    let pitch_value = pitch_value_opt.val
+    let velocity = velocity_opt.val
+    if pitch_value.val > 127 || velocity.val == 0 || velocity.val > 127 {
+        return reject(selection_error)
     }
     let start = musical_tick(source_text(child(node, 1)), true)
     let ticks = musical_tick(source_text(child(node, 2)), false)
@@ -67,8 +71,11 @@ func load_performance(index: usize) -> bool {
                 grid = musical_tick(value, false)
                 if grid < 30 || grid == INVALID_TICK { return reject("invalid performance length") }
             } else if name == "transpose" && !has_transpose {
-                let n = text.ParseI64(value.bytes())
-                if !n.ok || n.val < -24 || n.val > 24 { return reject("invalid transpose") }
+                let n_opt = text.ParseI64(value.bytes())
+                let number_error = "invalid transpose"
+                if n_opt.is_none() { return reject(number_error) }
+                let n = n_opt.val
+                if n.val < -24 || n.val > 24 { return reject(number_error) }
                 transpose = n.val as i32
                 has_transpose = true
             } else {

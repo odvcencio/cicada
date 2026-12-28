@@ -9,7 +9,7 @@ import (
     cicada.schedule
     cicada.studio
     shimu.audio.wav
-    shimu.net.http
+    std.http
     std.text
 )
 
@@ -58,27 +58,27 @@ func measure_mix() -> bool {
 
 func reading(w: &mut http.ChunkWriter, v: measure.Reading, unit: str) uses /net:rw {
     if !v.Present {
-        http.Write(w, b"&mdash;")
+        w.Write(b"&mdash;")
         return
     }
     var buf: [64]u8
     let n = text.FmtF64(v.Value, 2, false, 0, 32u8, buf[..])
-    http.Write(w, buf[..n])
-    http.Write(w, b" ")
-    http.WriteEsc(w, unit.bytes())
+    w.Write(buf[..n])
+    w.Write(b" ")
+    w.WriteEsc(unit.bytes())
 }
 
 func row(w: &mut http.ChunkWriter, label: str, i: usize, unit: str) uses /net:rw {
-    http.Write(w, b"<div><dt>")
-    http.WriteEsc(w, label.bytes())
-    http.Write(w, b"</dt><dd>")
+    w.Write(b"<div><dt>")
+    w.WriteEsc(label.bytes())
+    w.Write(b"</dt><dd>")
     reading(w, measured.Values[i], unit)
     if (i == 9 || i == 12) && measured.Values[i + 1].Present {
-        http.Write(w, b" <small>at ")
+        w.Write(b" <small>at ")
         reading(w, measured.Values[i + 1], "s")
-        http.Write(w, b"</small>")
+        w.Write(b"</small>")
     }
-    http.Write(w, b"</dd></div>")
+    w.Write(b"</dd></div>")
 }
 
 func mix_page(fd: i32, name: str) -> bool uses /net:rw {
@@ -89,35 +89,31 @@ func mix_page(fd: i32, name: str) -> bool uses /net:rw {
         return false
     }
     var w = http.NewWriter(fd)
-    http.Write(
-        &mut w,
+    w.Write(
         b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Mix report &middot; Cicada Studio</title><link rel='stylesheet' href='/studio.css'></head><body><header><div class='shell'><a class='brand' href='/'>Cicada <span>Studio</span></a><a href='/'>Back to score</a></div></header>",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"<main class='shell mix'><div class='heading'><div><h1>Mix report</h1><div class='meta'>",
     )
-    http.WriteEsc(&mut w, name.bytes())
-    http.Write(&mut w, b" &middot; Revision ")
-    http.WriteU64(&mut w, measured_revision)
-    http.Write(&mut w, b" &middot; 48 kHz / 24-bit</div></div><a class='save' href='/export.wav?r=")
-    http.WriteU64(&mut w, measured_revision)
-    http.Write(&mut w, b"' download='cicada-score.wav'>Export WAV</a></div>")
+    w.WriteEsc(name.bytes())
+    w.Write(b" &middot; Revision ")
+    w.WriteU64(measured_revision)
+    w.Write(b" &middot; 48 kHz / 24-bit</div></div><a class='save' href='/export.wav?r=")
+    w.WriteU64(measured_revision)
+    w.Write(b"' download='cicada-score.wav'>Export WAV</a></div>")
     if !measured.Values[5].Present {
-        http.Write(&mut w, b"<p class='notice'>This mix is silent.</p>")
+        w.Write(b"<p class='notice'>This mix is silent.</p>")
     } else if !measured.Values[0].Present {
-        http.Write(
-            &mut w,
+        w.Write(
             b"<p class='notice'>Below the integrated loudness gate. Dither can still register at low levels.</p>",
         )
     }
-    http.Write(&mut w, b"<section class='monitor'><div class='bar'><h2>Loudness</h2></div><dl>")
+    w.Write(b"<section class='monitor'><div class='bar'><h2>Loudness</h2></div><dl>")
     row(&mut w, "Integrated", 0, "LUFS")
     row(&mut w, "Loudness range", 1, "LU")
     row(&mut w, "Momentary maximum", 2, "LUFS")
     row(&mut w, "Short-term maximum", 3, "LUFS")
-    http.Write(
-        &mut w,
+    w.Write(
         b"</dl></section><section class='monitor'><div class='bar'><h2>Peaks and dynamics</h2></div><dl>",
     )
     row(&mut w, "True peak", 4, "dBTP")
@@ -125,11 +121,10 @@ func mix_page(fd: i32, name: str) -> bool uses /net:rw {
     row(&mut w, "RMS", 6, "dBFS")
     row(&mut w, "Largest burst", 9, "dB")
     row(&mut w, "Maximum mono loss", 12, "dB")
-    http.Write(&mut w, b"<div><dt>Full-scale samples</dt><dd>")
-    http.WriteU64(&mut w, measured.Clipped as u64)
-    http.Write(
-        &mut w,
+    w.Write(b"<div><dt>Full-scale samples</dt><dd>")
+    w.WriteU64(measured.Clipped as u64)
+    w.Write(
         b"</dd></div></dl></section><p>Measured from the complete WAV export, including the tail. A dash means there was too little audio or signal to measure.</p></main></body></html>",
     )
-    return http.Finish(&mut w)
+    return w.Finish()
 }

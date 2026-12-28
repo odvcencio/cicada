@@ -29,9 +29,12 @@ func expression_number(token: str, field: str, dst: &mut f32) -> bool {
         high = 100.0
     }
     if start >= size { return reject("missing expression value") }
-    let n = text.ParseF64(token.bytes()[start..size])
-    if !n.ok || n.consumed != size - start || n.val < low || n.val > high {
-        return reject("expression value out of range")
+    let n_opt = text.ParseF64(token.bytes()[start..size])
+    let number_error = "expression value out of range"
+    if n_opt.is_none() { return reject(number_error) }
+    let n = n_opt.val
+    if n.consumed != size - start || n.val < low || n.val > high {
+        return reject(number_error)
     }
     *dst = n.val as f32
     return true

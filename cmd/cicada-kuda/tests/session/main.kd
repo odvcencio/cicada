@@ -106,8 +106,10 @@ func mix_report(path: []u8, muted: bool) -> bool uses /net:rw {
 
 func field(key: []u8, value: []u8) -> bool {
     let src = body()
-    let span = json.FindFieldValue(src, key)
-    return span.ok && text.Equal(src[span.start..span.end], value)
+    let found = json.FindFieldValue(src, key)
+    if found.is_none() { return false }
+    let span = found.val
+    return text.Equal(src[span.start..span.end], value)
 }
 
 func state(form: []u8, status: usize, revision: []u8, undo: []u8, redo: []u8) -> bool uses /net:rw {
@@ -115,7 +117,7 @@ func state(form: []u8, status: usize, revision: []u8, undo: []u8, redo: []u8) ->
         return false
     }
     let err = json.FindFieldValue(body(), b"error")
-    return field(b"schema", b"\"cicada.studio.score.v1\"") && field(b"playable", b"true") && field(b"revision", revision) && field(b"can_undo", undo) && field(b"can_redo", redo) && err.ok && field(b"error", b"\"\"") == (status == 200)
+    return field(b"schema", b"\"cicada.studio.score.v1\"") && field(b"playable", b"true") && field(b"revision", revision) && field(b"can_undo", undo) && field(b"can_redo", redo) && err.is_some() && field(b"error", b"\"\"") == (status == 200)
 }
 
 // The range covers frames 1024..2047 in the stereo PCM24 preview.
@@ -144,8 +146,10 @@ func main() -> !i32 uses /net:rw, /fs:ro {
         return 1
     }
     let arg = os.argv(1)
-    let port = text.ParseU64(arg.bytes())
-    if !port.ok || port.consumed != arg.len || port.val < 1024 || port.val > 65535 {
+    let parsed = text.ParseU64(arg.bytes())
+    if parsed.is_none() { return 1 }
+    let port = parsed.val
+    if port.consumed != arg.len || port.val < 1024 || port.val > 65535 {
         return 1
     }
     let prefix = text.Put(address[..], 0, b"127.0.0.1:")

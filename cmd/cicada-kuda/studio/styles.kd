@@ -1,141 +1,109 @@
 pkg cicada.studio
 
-import shimu.net.http
+import std.http
 
-// Keep the stylesheet same-origin under Shimu's default security policy.
+// Keep the stylesheet same-origin under Studio's default security policy.
 func Styles(fd: i32) -> bool uses /net:rw {
     if !SendChunkedHead(fd, b"text/css; charset=utf-8") {
         return false
     }
     var w = http.NewWriter(fd)
-    http.Write(
-        &mut w,
+    w.Write(
         b":root{color-scheme:dark;--bg:#0f1411;--box:#19211c;--line:#354439;--ink:#e2e9dc;--mint:#88d9bb;--amber:#f2c66d;--dim:#a6b5a6;--mono:ui-monospace,\"SFMono-Regular\",Consolas,monospace}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,\"Segoe UI\",sans-serif}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".shell{width:min(1250px,92%);margin:auto}header{border-bottom:1px solid var(--line)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"header .shell,.bar,.heading,.brand,.legend,.ruler,.save,.reverse{display:flex;align-items:center;justify-content:space-between}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"header .shell{height:74px}.brand{font-size:22px;font-weight:750;letter-spacing:-.05em;gap:6px}.brand svg{margin-right:5px;color:var(--mint)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".brand span{font-weight:400;color:var(--dim)}.mode,legend{text-transform:uppercase;font-size:11px;letter-spacing:.13em;font-weight:700;color:var(--dim)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".heading{padding:35px 0 27px;gap:16px;flex-wrap:wrap}h1,h2{margin:0;line-height:1.22}h1{font-size:clamp(26px,3.4vw,40px);letter-spacing:-.045em;overflow-wrap:anywhere}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"h2{font-size:18px;letter-spacing:-.025em}.meta{color:var(--dim);font-size:14px;margin-top:8px;font-variant-numeric:tabular-nums}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"button,.save{font:700 15px system-ui;border-radius:9px;padding:13px 22px;color:#0d2119;cursor:pointer;min-height:46px;justify-content:center}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"button{background:var(--mint);width:100%;border:0;margin-top:auto}.save{background:var(--amber);gap:10px;white-space:nowrap;color:#221905}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"button:hover,.save:hover{filter:brightness(1.09)}a{color:var(--mint);text-decoration:none;font-weight:600;font-size:14px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"form a:hover{text-decoration:underline}:focus-visible{outline:3px solid var(--amber);outline-offset:4px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".desk{display:grid;grid-template-columns:minmax(0,1fr) 334px;gap:20px}.monitor,form{border:1px solid var(--line);border-radius:16px;background:var(--box);display:flex;flex-direction:column;min-width:0}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".bar{min-height:63px;gap:10px}.monitor .bar{padding:0 24px}.bar time{font:600 18px var(--mono);color:var(--mint)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".track{background:#0b120f;border-block:1px solid var(--line);padding:14px 24px 20px;flex:1;display:flex;flex-direction:column}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".ruler{color:var(--dim);font:11px var(--mono);margin-bottom:11px;gap:5px}.plot{position:relative;flex:1;min-height:246px;border-inline:2px solid var(--amber)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".plot{background:linear-gradient(0deg,transparent calc(50% - .5px),var(--line) 50%,transparent calc(50% + .5px)),repeating-linear-gradient(90deg,#263b304d 0 1px,transparent 1px 6.25%)}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".plot svg{width:100%;height:100%;position:absolute;inset:0;fill:none;stroke:var(--mint);stroke-width:1.7}.plot .axis{stroke:#466759;stroke-width:1}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".channel{position:absolute;top:3%;left:8px;padding:1px 5px;background:#0b120fcc;border-radius:3px;color:var(--dim);font:12px var(--mono)}.right{top:54%}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".legend{gap:8px;color:var(--dim);font:13px var(--mono);padding:17px 24px;flex-wrap:wrap}.legend strong{color:var(--ink)}.clip{color:#ff936f}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"audio{width:calc(100% - 40px);margin:0 20px 19px;display:block;height:46px}audio::-webkit-media-controls-panel{background:#26392e}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"form{padding:0 22px 22px}fieldset{margin:0 0 20px;padding:0;min-width:0;border:0}legend{padding:0;width:100%;border-top:1px solid var(--line);padding-top:17px;margin-bottom:9px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}label{font-size:13px;color:#c6d3c8;font-weight:500}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"input[type=number]{font:15px var(--mono);display:block;color:var(--ink);margin-top:6px;width:100%;border-radius:7px;border:1px solid #425448;background:#101813;padding:10px 8px;min-height:42px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"input:hover{border-color:var(--mint)}input:user-invalid{outline:2px solid #ff936f}input[type=checkbox]{width:18px;height:18px;accent-color:var(--mint);margin:0}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".level{align-items:end;margin-bottom:24px}.reverse{min-height:42px;justify-content:flex-start;gap:9px;font-size:15px;cursor:pointer}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"footer{text-align:right;font-size:13px;color:var(--dim);padding:16px 0 30px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"@media(max-width:940px){.desk{grid-template-columns:1fr}.plot{min-height:200px}form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}form .bar{grid-column:1/-1}.level{margin-bottom:0}footer{text-align:left}}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"@media(max-width:650px){header .shell{height:58px}.brand{font-size:19px}.brand svg{width:28px}.heading{padding:20px 0;gap:14px}.meta{font-size:13px}.save{width:100%;min-height:42px;padding:11px}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".monitor .bar{padding:0 15px}.bar{min-height:54px}.track{padding:13px}.plot{min-height:154px}.legend{padding:13px;font-size:12px}.bar time{font-size:16px}.ruler span:nth-child(even){display:none}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b"audio{width:calc(100% - 20px);margin:0 10px 10px}form{display:flex;padding:0 15px 16px}.level{margin-bottom:18px}.desk{gap:14px}fieldset{margin-bottom:15px}legend{padding-top:13px;font-size:10px}footer{padding-bottom:18px}}\n",
     )
-    http.Write(
-        &mut w,
+    w.Write(
         b".mix{max-width:780px;padding-bottom:42px}.mix h1{overflow-wrap:anywhere}.mix .meta{overflow-wrap:anywhere}.mix .monitor{margin-bottom:20px}.mix dl{margin:0;padding:0 20px}.mix dl div{display:flex;align-items:baseline;justify-content:space-between;gap:6px 20px;padding:14px 0;flex-wrap:wrap}.mix dl div+div{border-top:1px solid var(--line)}.mix dd{font:15px var(--mono);color:var(--mint);margin:0 0 0 auto}.mix p,.mix small{color:var(--dim);line-height:1.6}\n",
     )
     ScoreStyles(&mut w)
-    return http.Finish(&mut w)
+    return w.Finish()
 }
