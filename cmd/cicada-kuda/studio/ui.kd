@@ -1,0 +1,98 @@
+pkg cicada.studio
+
+import (
+    cicada.editor
+    shimu.net.http
+)
+
+func download_link(w: &mut http.ChunkWriter) uses /net:rw {
+    http.Write(w, b"<a href='/score.cicada?r=")
+    http.WriteU64(w, editor.Revision())
+    http.Write(w, b"' download='score.cicada'>Download score</a>")
+}
+
+func revision_field(w: &mut http.ChunkWriter) uses /net:rw {
+    http.Write(w, b"<input type='hidden' name='revision' value='")
+    http.WriteU64(w, editor.Revision())
+    http.Write(w, b"'>")
+}
+
+func history_button(w: &mut http.ChunkWriter, op: []u8, label: []u8, enabled: bool) uses /net:rw {
+    http.Write(w, b"<button name='action' value='")
+    http.Write(w, op)
+    http.Write(w, b"'")
+    if !enabled {
+        http.Write(w, b" disabled")
+    }
+    http.Write(w, b">")
+    http.Write(w, label)
+    http.Write(w, b"</button>")
+}
+
+// Keep rejected drafts out of the active revision. The browser removes
+// one leading newline in a textarea, so supply one before the actual text.
+func EditorPage(fd: i32, name: str, draft: []u8, status: usize, reason: str) -> bool uses /net:rw {
+    if !chunkedStatus(fd, b"text/html; charset=utf-8", status) {
+        return false
+    }
+    var w = http.NewWriter(fd)
+    http.Write(
+        &mut w,
+        b"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='same-origin'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Edit score &middot; Cicada Studio</title><link rel='stylesheet' href='/studio.css'></head>",
+    )
+    http.Write(
+        &mut w,
+        b"<body><header><div class='shell'><a class='brand' href='/'>Cicada <span>Studio</span></a><a href='/'>Back to score</a></div></header><main class='shell score'><div class='heading'><div><h1>",
+    )
+    http.WriteEsc(&mut w, name.bytes())
+    http.Write(&mut w, b"</h1><div class='meta'>Editing revision ")
+    http.WriteU64(&mut w, editor.Revision())
+    http.Write(&mut w, b"</div></div><form class='actions history' method='post' action='/edit'>")
+    revision_field(&mut w)
+    history_button(&mut w, b"undo", b"Undo", editor.CanUndo())
+    history_button(&mut w, b"redo", b"Redo", editor.CanRedo())
+    http.Write(&mut w, b"</form></div>")
+    if reason.len != 0 {
+        http.Write(&mut w, b"<p role='alert' class='notice'>")
+        http.WriteEsc(&mut w, reason.bytes())
+        http.Write(&mut w, b"</p>")
+    }
+    http.Write(&mut w, b"<form class='draft' method='post' action='/edit'>")
+    revision_field(&mut w)
+    http.Write(&mut w, b"<div class='bar'><label for='source'>Score source</label>")
+    download_link(&mut w)
+    http.Write(
+        &mut w,
+        b"</div><textarea id='source' name='source' spellcheck='false' autocapitalize='off' autocomplete='off' wrap='soft' required>\n",
+    )
+    http.WriteEsc(&mut w, draft)
+    http.Write(&mut w, b"</textarea><div class='actions'>")
+    if status == 409 {
+        http.Write(
+            &mut w,
+            b"<a class='edit-link' href='/edit'>Reload current score</a><span>Copy your draft before reloading.</span>",
+        )
+    } else {
+        http.Write(
+            &mut w,
+            b"<button name='action' value='apply'>Apply changes</button><span>Changes last until Studio closes. Download the score to keep them.</span>",
+        )
+    }
+    http.Write(&mut w, b"</div></form></main></body></html>")
+    return http.Finish(&mut w)
+}
+
+func editor_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    http.Write(
+        w,
+        b".score form{display:block;border:0;background:transparent;padding:0}.score .actions{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px 20px;margin:0 0 20px;color:var(--dim);font-size:14px}.actions button,.edit-link{width:auto;margin:0;min-height:42px;padding:10px 18px;border-radius:8px}.edit-link{background:var(--mint);color:#0d2119}\n",
+    )
+    http.Write(
+        w,
+        b".score .history{gap:8px;margin:0}.history button{background:var(--box);border:1px solid var(--line);color:var(--ink)}.history button:disabled{opacity:.5;cursor:default}.draft .bar{padding:14px 18px;border:1px solid var(--line);border-radius:12px 12px 0 0;background:var(--box);gap:8px;flex-wrap:wrap}\n",
+    )
+    http.Write(
+        w,
+        b".draft textarea{width:100%;display:block;min-height:230px;height:54vh;resize:vertical;border:1px solid var(--line);border-top:0;border-radius:0 0 12px 12px;color:var(--ink);background:#0b120f;tab-size:4;font:15px/1.6 var(--mono);padding:16px 18px;margin-bottom:18px}.draft textarea:focus{outline:2px solid var(--mint)}@media(max-width:480px){.draft textarea{height:48vh;font-size:16px;padding:14px}}.draft .actions span{flex:1 1 250px}.score [role=alert]{border-left:3px solid var(--amber);padding:6px 14px}\n",
+    )
+}

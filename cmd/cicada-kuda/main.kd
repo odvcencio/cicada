@@ -120,9 +120,15 @@ func main() -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
         return parse_score(data, path, argc == 4)
     }
     if command == "check" || ((command == "render" || command == "studio") && path.ends_with(".cicada")) {
-        if !(snapshot(path, data) ?? false) { return failure("score", "invalid project or unreadable score member", 1) }
-        if !link_score(path) { return failure("score", "invalid or unavailable library import", 1) }
-        if command != "studio" { return score_command(assembled[..assembled_len], command == "check") }
+        if !(snapshot(path, data) ?? false) {
+            return failure("score", "invalid project or unreadable score member", 1)
+        }
+        if command != "studio" {
+            if !link_score(path) {
+                return failure("score", "invalid or unavailable library import", 1)
+            }
+            return score_command(assembled[..assembled_len], command == "check")
+        }
     }
     if command == "studio" && path.ends_with(".cicada") {
         var score_port = 8461u16

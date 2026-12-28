@@ -1,0 +1,108 @@
+pkg cicada.studio
+
+import (
+    cicada.editor
+    std.json
+    std.text
+    x.web
+)
+
+func ScoreState(fd: i32, file: &ScoreFile, code: usize, error: str) -> bool uses /net:rw {
+    var out: [8192]u8
+    var w = json.JsonInit(out.len)
+    json.ObjBegin(&mut w, out[..])
+    json.Key(&mut w, out[..], b"schema")
+    json.StrVal(&mut w, out[..], b"cicada.studio.score.v1")
+    json.Key(&mut w, out[..], b"revision")
+    json.U64Val(&mut w, out[..], editor.Revision())
+    json.Key(&mut w, out[..], b"size")
+    json.U64Val(&mut w, out[..], editor.Source().len as u64)
+    json.Key(&mut w, out[..], b"can_undo")
+    json.BoolVal(&mut w, out[..], editor.CanUndo())
+    json.Key(&mut w, out[..], b"can_redo")
+    json.BoolVal(&mut w, out[..], editor.CanRedo())
+    json.Key(&mut w, out[..], b"playable")
+    json.BoolVal(&mut w, out[..], file.Size > 0)
+    json.Key(&mut w, out[..], b"wav_bytes")
+    json.U64Val(&mut w, out[..], file.Size as u64)
+    json.Key(&mut w, out[..], b"reason")
+    json.StrVal(&mut w, out[..], file.Reason.bytes())
+    json.Key(&mut w, out[..], b"error")
+    json.StrVal(&mut w, out[..], error.bytes())
+    json.ObjEnd(&mut w, out[..])
+    if w.overflow {
+        return Problem(fd, 500, b"")
+    }
+    var head: [768]u8
+    let pos = responseHead(head[..], code)
+    let n = web.Body(head[..], pos, b"application/json", w.pos, false, false)
+    return n <= head.len && Send(fd, head[..n]) && Send(fd, out[..w.pos])
+}
+
+func Redirect(fd: i32) -> bool uses /net:rw {
+    var head: [768]u8
+    let pos = responseHead(head[..], 303)
+    let n = text.Put(head[..], pos, b"Location: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    return n <= head.len && Send(fd, head[..n])
+}
+
+func send_source(fd: i32) -> bool uses /net:rw {
+    let src = editor.Source()
+    var head: [768]u8
+    let pos = responseHead(head[..], 200)
+    let at = text.Put(head[..], pos, b"Content-Disposition: attachment; filename=\"score.cicada\"\r\n")
+    let n = web.Body(head[..], at, b"text/plain; charset=utf-8", src.len, false, false)
+    return n <= head.len && Send(fd, head[..n]) && Send(fd, src)
+}
+
+func revision_status(query: []u8) -> usize {
+    if query.len < 3 || !text.Equal(query[..2], b"r=") {
+        return 400
+    }
+    let n = text.ParseU64(query[2..])
+    if !n.ok || n.consumed != query.len - 2 || n.val == 0 {
+        return 400
+    }
+    if n.val != editor.Revision() {
+        return 409
+    }
+    return 200
+}
+
+// Only WAV responses have a nonempty span. The caller streams those
+// bytes directly from the current schedule after the headers are sent.
+func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreFile, name: str) -> ByteSpan uses /net:rw {
+    let code = requestStatus(req, msg, origin)
+    if code != 200 {
+        Problem(fd, code, b"")
+        return ByteSpan.{  }
+    }
+    let target = req[msg.path..msg.end]
+    let mark = web.Find(target, 0, 63)
+    let path = target[..mark]
+    if mark < target.len {
+        let status = revision_status(target[mark + 1..])
+        if status != 200 {
+            Problem(fd, status, b"Invalid or stale revision. Reload the score.\n")
+            return ByteSpan.{  }
+        }
+    }
+    if text.Equal(path, b"/studio.css") {
+        Styles(fd)
+    } else if text.Equal(path, b"/") {
+        score_page(fd, editor.Source(), file, name)
+    } else if text.Equal(path, b"/edit") {
+        EditorPage(fd, name, editor.Source(), 200, file.Reason)
+    } else if text.Equal(path, b"/score.cicada") {
+        send_source(fd)
+    } else if text.Equal(path, b"/api/v1/score") {
+        ScoreState(fd, file, 200, "")
+    } else {
+        let download = text.Equal(path, b"/export.wav")
+        if file.Size != 0 && (download || text.Equal(path, b"/preview.wav")) {
+            return waveHeader(fd, file.Size, download, web.Header(req, msg.headers, b"Range"), true)
+        }
+        Problem(fd, 404, b"")
+    }
+    return ByteSpan.{  }
+}

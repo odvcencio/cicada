@@ -1,7 +1,7 @@
 # Cicada with Kuda and Shimu
 
-Open the starter score in Studio to hear it, seek through the mix and
-download the rendered WAV. The native process compiles the score, schedules
+Open the starter score in Studio to edit it, hear the mix and download
+the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. Playback uses the browser's audio player.
 
@@ -9,7 +9,9 @@ same Kuda renderer. Playback uses the browser's audio player.
 
 From the Cicada root, use Kuda 0.12.0 and sibling checkouts of Kuda and
 Shimu. Set `KUDA` to the compiler path and `KUDA_ROOT` to the Kuda checkout
-if needed. The manifest resolves Shimu at `../shimu` from the Cicada root.
+if needed. Kuda must include `lib/request` (commit `f1d0224` or later on
+`feat/cicada-native-kuda`). The manifest resolves Shimu at `../shimu`
+and uses its WAV and HTTP modules from `feat/cicada-shimu-audio`.
 
 ```sh
 make build-kuda
@@ -17,11 +19,50 @@ make build-kuda
 ```
 
 Open [Cicada Studio](http://127.0.0.1:8461/) when the address appears.
-Studio takes a snapshot of the score and its linked sources and listens on loopback. Select an
-index entry to find its declaration. Supported scores render before the
-listener opens. For other scores with valid syntax the viewer shows the
-source and explains why playback is unavailable. Stop with Ctrl+C or use
-`--port` to choose a port from 1024 through 65535.
+Studio listens on loopback. Select an index entry to find its declaration.
+Press Play to start rendering. Use `--port` to choose a port from 1024 to
+65535. Ctrl+C ends the session.
+
+### Edit a score
+
+1. Choose **Edit score**. In the starter score, change `tempo 120` to `tempo 100`.
+2. Choose **Apply changes**. Studio checks the draft and renders the first audio
+   block before accepting it. The new preview lasts 22.2 seconds including the
+   tail. If compilation fails, the editor keeps your draft for repair and
+   the previous revision stays active.
+3. Use **Undo** and **Redo** in the editor to move through up to eight changes.
+   **Download score** saves the active revision. **Export WAV** saves the mix.
+
+Edits live in memory. Download the applied score before closing Studio.
+Project files stay untouched. A project download combines the edition header,
+entry and declared parts in project order. It keeps import statements.
+Keep the project's lockfile, libraries and sample packs with the download.
+New edits use LF line endings. Unchanged submissions preserve the original
+bytes and history.
+
+### Automate the session
+
+Read `GET /api/v1/score` for `cicada.studio.score.v1`. The JSON contains
+`revision`, `size` in source bytes, `can_undo`, `can_redo`, `playable`,
+`wav_bytes`, `reason` for unavailable playback and `error` for a rejected
+action. Revisions start at 1 and increase on each change, including undo.
+
+```sh
+base=http://127.0.0.1:8461
+curl -fsS "$base/api/v1/score"
+curl -fsS "$base/score.cicada?r=1" | sed 's/^tempo 120$/tempo 100/' |
+  curl -fsS -H "Origin: $base" -d 'action=apply&revision=1' \
+    --data-urlencode 'source@-' "$base/api/v1/score"
+curl -fsS -H "Origin: $base" -d 'action=undo&revision=2' "$base/api/v1/score"
+```
+
+Send a fixed-length URL-encoded POST with the exact loopback Origin.
+`apply` takes the full UTF-8 source. Omit `source` for `undo` or `redo`.
+A stale revision or unavailable history step returns 409. A rejected
+draft returns 422. Oversized source returns 413. Read the current revision
+before retrying. Pin downloads and playback to that revision with `?r=N`
+on `/score.cicada`, `/preview.wav` or `/export.wav`. The preview accepts a
+single HTTP byte range. Requests without a revision use the active score.
 
 ## Check or export a score
 
@@ -85,10 +126,34 @@ An empty `audio` track is silent until you record a take. The player
 rejects clip placements and instruments it cannot play. Run `check`
 before exporting.
 
-Studio holds the preview in memory, up to 128 MiB of audio. Larger CLI
-exports stream in 65536-frame blocks up to the RIFF size limit. On Windows
+Studio serves audio on demand up to the RIFF file size limit. It caches
+four encoded blocks and processes one request at a time. A distant seek can
+take time because the renderer needs earlier instrument and effect state.
+Uncached backward seeks replay from the start. Large CLI exports stream
+in 65536-frame blocks. On Windows
 Kuda 0.12.0 lacks the socket and positional write support for Studio and
 large streaming exports. Use the CLI there for in-memory renders.
+
+## Check playback
+
+Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`
+to exercise a fresh listener, including rejected edits and sample-exact undo.
+Set `STUDIO_TEST_PORT` if port 18461 is busy.
+
+With the sample packs installed, `make test-kuda-studio-scores` compares each
+24-bit Studio preview from FTLC with the Clang CLI render using `curl` and
+`cmp`. Both compilers must also reject the expected negative fixtures.
+Use `make test-kuda-scores` for the float32 CLI and signal checks.
+Limit either sweep with `KUDA_SCORE_GLOB='examples/first-song/*.cicada'`.
+
+```sh
+make bench-kuda-playback SCORE=examples/first-song/main.cicada
+```
+
+The benchmark accepts a self-contained score. It times the first read and
+subsequent 65536-frame reads at 48 kHz. The first block primes the queue.
+Each following full block has about 1.365 seconds of playback time.
+The benchmark excludes compilation, browser buffering and the audio device.
 
 ## Play a sample pack
 

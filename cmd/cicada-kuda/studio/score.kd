@@ -3,10 +3,9 @@
 pkg cicada.studio
 
 import (
+    cicada.editor
     kudac
     shimu.net.http
-    std.text
-    x.web
 )
 
 struct ScoreCursor {
@@ -74,7 +73,7 @@ func keyword_end(src: []u8, start: usize, end: usize) -> usize {
     return p
 }
 
-func score_index(w: &mut http.ChunkWriter, src: []u8, file: &StudioFile) uses /net:rw {
+func score_index(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /net:rw {
     http.Write(
         w,
         b"<nav class='monitor score-index' id='index' aria-label='Score index'><div class='bar'><h2>Index</h2><a href='#source'>View source</a></div><ol>",
@@ -82,7 +81,7 @@ func score_index(w: &mut http.ChunkWriter, src: []u8, file: &StudioFile) uses /n
     var cursor = ScoreCursor.{ Walk: kudac.GtsBegin(file.Root) }
     var line = 1usize
     var pos = 0usize
-    while next_declaration(&mut cursor, file.Blob, src.len) {
+    while file.Root != 0 && next_declaration(&mut cursor, file.Blob, src.len) {
         while pos < cursor.Start {
             if src[pos] == 10 {
                 line += 1
@@ -109,14 +108,14 @@ func score_index(w: &mut http.ChunkWriter, src: []u8, file: &StudioFile) uses /n
     http.Write(w, b"</ol></nav>")
 }
 
-func score_source(w: &mut http.ChunkWriter, src: []u8, file: &StudioFile) uses /net:rw {
+func score_source(w: &mut http.ChunkWriter, src: []u8, file: &ScoreFile) uses /net:rw {
     http.Write(
         w,
         b"<section class='monitor score-source' id='source'><div class='bar'><h2>Source</h2><a href='#index'>Back to index</a></div><pre><code>",
     )
     var cursor = ScoreCursor.{ Walk: kudac.GtsBegin(file.Root) }
     var pos = 0usize
-    while next_declaration(&mut cursor, file.Blob, src.len) {
+    while file.Root != 0 && next_declaration(&mut cursor, file.Blob, src.len) {
         http.WriteEsc(w, src[pos..cursor.Start])
         http.Write(w, b"<span id='decl-")
         http.WriteU64(w, cursor.Start as u64)
@@ -132,7 +131,7 @@ func score_source(w: &mut http.ChunkWriter, src: []u8, file: &StudioFile) uses /
     http.Write(w, b"</code></pre></section>")
 }
 
-func score_page(fd: i32, src: []u8, file: &StudioFile, name: str) -> bool uses /net:rw {
+func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /net:rw {
     if !SendChunkedHead(fd, b"text/html; charset=utf-8") {
         return false
     }
@@ -152,23 +151,31 @@ func score_page(fd: i32, src: []u8, file: &StudioFile, name: str) -> bool uses /
     )
     http.Write(&mut w, b"<main class='shell score'><div class='heading'><div><h1>")
     http.WriteEsc(&mut w, name.bytes())
-    http.Write(&mut w, b"</h1><div class='meta'>Read-only &middot; ")
+    http.Write(&mut w, b"</h1><div class='meta'>Revision ")
+    http.WriteU64(&mut w, editor.Revision())
+    http.Write(&mut w, b" &middot; ")
     http.WriteU64(&mut w, file.Count as u64)
     if file.Count == 1 {
         http.Write(&mut w, b" declaration")
     } else {
         http.Write(&mut w, b" declarations")
     }
-    if file.Preview.len > 0 {
+    if file.Size > 0 {
         http.Write(
             &mut w,
-            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/preview.wav'></audio><a class='save' href='/export.wav' download='cicada-score.wav'>Export WAV</a></div>",
+            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/preview.wav?r=",
         )
+        http.WriteU64(&mut w, editor.Revision())
+        http.Write(&mut w, b"'></audio><a class='save' href='/export.wav?r=")
+        http.WriteU64(&mut w, editor.Revision())
+        http.Write(&mut w, b"' download='cicada-score.wav'>Export WAV</a></div>")
     } else {
         http.Write(&mut w, b"</div></div><div class='notice'>Playback unavailable &middot; ")
         http.WriteEsc(&mut w, file.Reason.bytes())
         http.Write(&mut w, b"</div>")
     }
+    http.Write(&mut w, b"</div><div class='actions'><a class='edit-link' href='/edit'>Edit score</a>")
+    download_link(&mut w)
     http.Write(&mut w, b"</div><div class='score-grid'>")
     score_index(&mut w, src, file)
     score_source(&mut w, src, file)
@@ -179,50 +186,33 @@ func score_page(fd: i32, src: []u8, file: &StudioFile, name: str) -> bool uses /
     return http.Finish(&mut w)
 }
 
-func score_response(
-    fd: i32,
-    req: []u8,
-    msg: &web.Message,
-    origin: []u8,
-    src: []u8,
-    file: &StudioFile,
-    name: str,
-) -> bool uses /net:rw {
-    let code = requestStatus(req, msg, origin)
-    if code != 200 {
-        return problem(fd, code, b"")
-    }
-    let path = req[msg.path..msg.end]
-    if text.Equal(path, b"/studio.css") {
-        return Styles(fd)
-    }
-    if text.Equal(path, b"/") {
-        return score_page(fd, src, file, name)
-    }
-    let download = text.Equal(path, b"/export.wav")
-    if file.Preview.len > 0 && (download || text.Equal(path, b"/preview.wav")) {
-        return waveReply(fd, file.Preview, download, web.Header(req, msg.headers, b"Range"), true)
-    }
-    return problem(fd, 404, b"")
+struct ScoreFile {
+    Blob: []u8,
+    Count: usize,
+    Size: usize,
+    Reason: str,
+    Root: u32,
 }
 
-// Validate the whole walk before opening the listener. The tree and input
-// are immutable for the lifetime of this studio.
-func ScoreStudio(src: []u8, blob: []u8, root: u32, name: str, port: u16, preview: []u8, reason: str) -> i32 uses /net:rw, /io/stderr:wo {
+func Describe(src: []u8, blob: []u8, root: u32, size: usize, reason: str) -> ScoreFile {
+    var file = ScoreFile.{ Blob: blob, Size: size, Reason: reason }
+    if root == 0 {
+        return file
+    }
     var cursor = ScoreCursor.{ Walk: kudac.GtsBegin(root) }
     var count = 0usize
     while next_declaration(&mut cursor, blob, src.len) {
         count += 1
     }
-    if cursor.Walk.Failed || cursor.Depth != 0 {
-        return 22
+    if !cursor.Walk.Failed && cursor.Depth == 0 {
+        file.Root = root
+        file.Count = count
     }
-    let file = StudioFile.{ Root: root, Blob: blob, Count: count, Preview: preview, Reason: reason }
-    var empty: [1]u8
-    return serveFile(src, &file, empty[0..0], name, port)
+    return file
 }
 
 func ScoreStyles(w: &mut http.ChunkWriter) uses /net:rw {
+    editor_styles(w)
     http.Write(
         w,
         b".transport{display:flex;gap:14px;align-items:center;max-width:100%;flex:0 1 480px}.transport audio{min-width:0;width:100%;margin:0}.notice{color:var(--amber);font-size:14px;overflow-wrap:anywhere}@media(max-width:650px){.transport{flex-direction:column;gap:10px;flex-basis:100%}}\n",

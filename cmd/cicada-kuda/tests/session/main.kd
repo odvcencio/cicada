@@ -1,0 +1,161 @@
+// Run against a fresh Studio serving examples/first-song/main.cicada.
+pkg sessiontest
+
+import (
+    cicada.studio
+    std.json
+    std.text
+    x.web
+)
+
+var address: [32]u8
+
+var size: usize
+
+var response: [8192]u8
+
+var message: web.Message
+
+func body() -> []u8 {
+    return response[message.body..message.used]
+}
+
+// Read one complete, bounded HTTP response, even when headers and
+// audio arrive in different reads.
+func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
+    let host = address[..size]
+    let socket = net.dial_timeout(host.as_str(), 2000)
+    if socket.err != 0 {
+        return false
+    }
+    defer net.close(socket.val)
+    var req: [512]u8
+    var n = text.Put(req[..], 0, b"GET ")
+    if form.len > 0 {
+        n = text.Put(req[..], 0, b"POST ")
+    }
+    n = text.Put(req[..], n, path)
+    n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
+    n = text.Put(req[..], n, host)
+    n = text.Put(req[..], n, b"\r\n")
+    if form.len > 0 {
+        n = text.Put(req[..], n, b"Origin: http://")
+        n = text.Put(req[..], n, host)
+        n = text.Put(req[..], n, b"\r\n")
+        n = web.Body(req[..], n, b"application/x-www-form-urlencoded", form.len, false, false)
+        n = text.Put(req[..], n, form)
+    } else {
+        if path.as_str().starts_with("/preview.wav") {
+            n = text.Put(req[..], n, b"Range: bytes=6188-12331\r\n")
+        }
+        n = text.Put(req[..], n, b"\r\n")
+    }
+    if n > req.len || !studio.Send(socket.val, req[..n]) {
+        return false
+    }
+    var have = 0usize
+    while have < response.len {
+        let got = net.read_timeout(socket.val, response[have..], 5000)
+        if got.err != 0 || got.val == 0 {
+            return false
+        }
+        have += got.val
+        message = web.Parse(response[..have], false)
+        if message.state != 0 {
+            return message.state == 1 && message.status == status && message.used == have
+        }
+    }
+    return false
+}
+
+func field(key: []u8, value: []u8) -> bool {
+    let src = body()
+    let span = json.FindFieldValue(src, key)
+    return span.ok && text.Equal(src[span.start..span.end], value)
+}
+
+func state(form: []u8, status: usize, revision: []u8, undo: []u8, redo: []u8) -> bool uses /net:rw {
+    if !send(b"/api/v1/score", form, status) {
+        return false
+    }
+    let err = json.FindFieldValue(body(), b"error")
+    return field(b"schema", b"\"cicada.studio.score.v1\"") && field(b"playable", b"true") && field(b"revision", revision) && field(b"can_undo", undo) && field(b"can_redo", redo) && err.ok && field(b"error", b"\"\"") == (status == 200)
+}
+
+// The range covers frames 1024..2047 in the stereo PCM24 preview.
+// Ignore low-byte dither when checking that an attack is present.
+func preview(path: []u8, audible: bool) -> bool uses /net:rw {
+    if !send(path, b"", 206) || body().len != 6144 {
+        return false
+    }
+    let content_range = web.Header(response[..message.used], message.headers, b"Content-Range")
+    if !content_range.as_str().starts_with("bytes 6188-12331/") {
+        return false
+    }
+    let pcm = body()
+    for i in 0..2048 {
+        let hi = pcm[3 * i + 2]
+        if hi != 0 && hi != 255 {
+            return audible
+        }
+    }
+    return !audible
+}
+
+func main() -> !i32 uses /net:rw, /fs:ro {
+    if os.argc() != 2 {
+        return 1
+    }
+    let arg = os.argv(1)
+    let port = text.ParseU64(arg.bytes())
+    if !port.ok || port.consumed != arg.len || port.val < 1024 || port.val > 65535 {
+        return 1
+    }
+    let prefix = text.Put(address[..], 0, b"127.0.0.1:")
+    size = web.Format(address[..], prefix, port.val as usize, 10)
+    let initial = fs.mmap_ro("examples/first-song/main.cicada")?
+    defer fs.munmap(initial)
+    if !state(b"", 200, b"1", b"false", b"false") {
+        return 2
+    }
+    let first = b"/preview.wav?r=1"
+    if !preview(first, true) {
+        return 3
+    }
+    var saved: [6144]u8
+    if text.Put(saved[..], 0, body()) != saved.len {
+        return 4
+    }
+    if !state(b"revision=1&action=apply&source=tempo+999", 422, b"1", b"false", b"false") {
+        return 5
+    }
+    if !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 6
+    }
+    if !preview(first, true) || !text.Equal(body(), saved[..]) {
+        return 7
+    }
+    let edit = b"revision=1&action=apply&source=track+t+drums+%7B%7D+scene+a+%7B+t+%3D+off+%7D+song+%7B+a+%7D"
+    if !state(edit, 200, b"2", b"true", b"false") {
+        return 8
+    }
+    if !state(b"revision=1&action=undo", 409, b"2", b"true", b"false") {
+        return 9
+    }
+    if !send(first, b"", 409) || !preview(b"/preview.wav?r=2", false) {
+        return 10
+    }
+    if !state(b"revision=2&action=undo", 200, b"3", b"false", b"true") {
+        return 11
+    }
+    if !state(edit, 409, b"3", b"false", b"true") || !send(first, b"", 409) {
+        return 12
+    }
+    if !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 13
+    }
+    if !preview(b"/preview.wav?r=3", true) || !text.Equal(body(), saved[..]) {
+        return 14
+    }
+    return 0
+}

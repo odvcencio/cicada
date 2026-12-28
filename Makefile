@@ -240,16 +240,35 @@ kuda-dsp: kuda-grammar
 build-kuda: kuda-dsp
 	"$(KUDA)" build --target=bin -o build/cicada-kuda cmd/cicada-kuda
 
-# Rebuild both executables from the same Kuda source. Use the tracked
-# notes in every case, including projects with local sample packs.
-.PHONY: test-kuda-scores
-test-kuda-scores: kuda-dsp
+STUDIO_TEST_PORT ?= 18461
+KUDA_SCORE_GLOB ?= *.cicada
+# Wait for this process to bind before addressing its port. A busy port
+# fails the test without sending edits to a different Studio session.
+define studio_functions
+stop_studio() { if [ -n "$$pid" ]; then kill "$$pid" 2>/dev/null || true; wait "$$pid" 2>/dev/null || true; pid=; fi; }; \
+start_studio() { \
+	: >"$$log"; \
+	"$$1" studio "$$2" --port "$(STUDIO_TEST_PORT)" >"$$log" 2>&1 & pid=$$!; \
+	i=0; until grep -q 'Cicada Studio  http://' "$$log"; do \
+		if ! kill -0 "$$pid" 2>/dev/null || [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
+		i=$$((i+1)); sleep 0.05; \
+	done; \
+}
+endef
+
+# Build both executables once for the CLI and HTTP comparisons.
+.PHONY: build-kuda-score-tests test-kuda-scores test-kuda-studio-scores
+build-kuda-score-tests: kuda-dsp
 	"$(KUDA)" build --no-cache --target=bin --cc=ftlc -o build/cicada-ftlc cmd/cicada-kuda
 	"$(KUDA)" build --no-cache --target=bin --cc=clang -o build/cicada-clang cmd/cicada-kuda
 	"$(KUDA)" build --target=bin -o build/check-recording cmd/cicada-kuda/tests/recording
-	@set -eu; tmp=$$(mktemp -d); \
-	trap 'rm -f "$$tmp/ftlc.wav" "$$tmp/clang.wav" "$$tmp/scores"; rmdir "$$tmp"' EXIT; \
-	git ls-files -- '*.cicada' > "$$tmp/scores"; \
+
+test-kuda-studio-scores: compare_studio = yes
+test-kuda-scores test-kuda-studio-scores: build-kuda-score-tests
+	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
+	$(studio_functions); \
+	trap 'stop_studio; rm -f "$$tmp/ftlc.wav" "$$tmp/clang.wav" "$$tmp/scores" "$$log"; rmdir "$$tmp"' EXIT; \
+	git ls-files -- '$(KUDA_SCORE_GLOB)' > "$$tmp/scores"; \
 	count=0; fixtures=0; \
 	while IFS= read -r path; do \
 		score="$$path"; mode=$$(./build/check-recording --expect "$$path"); \
@@ -267,11 +286,18 @@ test-kuda-scores: kuda-dsp
 			done; \
 			fixtures=$$((fixtures + 1)); continue; \
 		fi; \
-		for cc in ftlc clang; do \
-			"./build/cicada-$$cc" render "$$score" --bits 32 --dither=false -o "$$tmp/$$cc.wav" >/dev/null; \
-		done; \
-		cmp "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
-		./build/check-recording "$$tmp/ftlc.wav" "$$mode"; \
+		if [ "$(compare_studio)" = yes ]; then \
+			./build/cicada-clang render "$$score" -o "$$tmp/clang.wav" >/dev/null; \
+			start_studio ./build/cicada-ftlc "$$score"; \
+			curl --noproxy '*' -fsS "http://127.0.0.1:$(STUDIO_TEST_PORT)/preview.wav?r=1" | cmp "$$tmp/clang.wav" -; \
+			stop_studio; \
+		else \
+			for cc in ftlc clang; do \
+				"./build/cicada-$$cc" render "$$score" --bits 32 --dither=false -o "$$tmp/$$cc.wav" >/dev/null; \
+			done; \
+			cmp "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
+			./build/check-recording "$$tmp/ftlc.wav" "$$mode"; \
+		fi; \
 		rm -f "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
 		count=$$((count + 1)); \
 	done < "$$tmp/scores"; \
@@ -292,6 +318,18 @@ test-kuda-compat: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_modal -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture -- --compat
 
+.PHONY: test-kuda-studio bench-kuda-playback
+test-kuda-studio: build-kuda
+	@set -eu; log=$$(mktemp); pid=; \
+	$(studio_functions); \
+	trap 'stop_studio; rm -f "$$log"' EXIT; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"
+
+SCORE ?= examples/first-song/main.cicada
+bench-kuda-playback: kuda-dsp
+	"$(KUDA)" run cmd/cicada-kuda/tests/playback -- "$(SCORE)"
+
 test-kuda: build-kuda
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
@@ -301,6 +339,8 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/bank -- --pulse "$$tmp/manifest.json" "$$tmp/pulse.wav.gz"
 	"$(KUDA)" run cmd/cicada-kuda/tests/clip
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
+	"$(KUDA)" run cmd/cicada-kuda/tests/editor
+	"$(KUDA)" run cmd/cicada-kuda/tests/playback
 	"$(KUDA)" run cmd/cicada-kuda/tests/score
 	"$(KUDA)" run cmd/cicada-kuda/tests/schedule
 	"$(KUDA)" run cmd/cicada-kuda/tests/drums

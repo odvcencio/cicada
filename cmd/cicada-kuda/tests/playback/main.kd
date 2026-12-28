@@ -12,16 +12,22 @@ import (
 )
 
 const Score: u32 = 0
+
 const Silent: u32 = 1
+
 const Tone: u32 = 2
 
 func self_contained() -> bool {
     for track in 0..schedule.Tracks() {
         let kind = schedule.Kind(track)
-        if kind == 42 || kind == schedule.AudioTrack { return false }
+        if kind == 42 || kind == schedule.AudioTrack {
+            return false
+        }
         if kind == 1 {
             for lane in 0..11 {
-                if schedule.KitPack(track, lane).Path.len != 0 { return false }
+                if schedule.KitPack(track, lane).Path.len != 0 {
+                    return false
+                }
             }
         }
     }
@@ -68,7 +74,9 @@ func main() -> i32 uses /fs:ro, /clock:ro, /io/stdout:wo, /io/stderr:wo {
     if os.argc() == 1 {
         let silent = b"tempo 120 track lead poly_keys {} scene a { lead = stop } song { a*2 }"
         let status = run(silent, "silence", Silent)
-        if status != 0 { return status }
+        if status != 0 {
+            return status
+        }
         // Reuse the engine test's single 440 Hz signal. Identical layout
         // with different PCM also checks range invalidation on score change.
         let signal = b"tempo 120\ninstrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } }\ntrack lead tone {}\npattern hold { a4 - - - - - - - - - - - - - - - }\nscene a { lead = hold }\nsong { a*2 }"

@@ -31,13 +31,17 @@ func responseHead(mut dst: []mut u8, code: usize) -> usize {
 // Pages and styles share the same origin policy as the audio routes.
 // Use Shimu's chunk writer only after sending these local headers.
 func SendChunkedHead(fd: i32, mime: []u8) -> bool uses /net:rw {
+    return chunkedStatus(fd, mime, 200)
+}
+
+func chunkedStatus(fd: i32, mime: []u8, status: usize) -> bool uses /net:rw {
     var head: [768]u8
-    let n = responseHead(head[..], 200)
+    let n = responseHead(head[..], status)
     let end = web.Body(head[..], n, mime, 0, true, false)
     return end <= 768 && Send(fd, head[0..end])
 }
 
-func problem(fd: i32, code: usize, details: []u8) -> bool uses /net:rw {
+func Problem(fd: i32, code: usize, details: []u8) -> bool uses /net:rw {
     var head: [768]u8
     var pos = responseHead(head[..], code)
     if code == 405 {
@@ -186,12 +190,12 @@ func ByteRange(value: []u8, size: usize) -> ByteSpan {
     return ByteSpan.{ first: span.first, end: span.end }
 }
 
-func waveReply(fd: i32, wav: []u8, download: bool, range: []u8, score: bool) -> bool uses /net:rw {
+func waveHeader(fd: i32, size: usize, download: bool, range: []u8, score: bool) -> ByteSpan uses /net:rw {
     var head: [768]u8
-    var span = ByteSpan.{ first: 0, end: wav.len }
+    var span = ByteSpan.{ first: 0, end: size }
     var status: usize = 200
     if !download && range.len != 0 {
-        span = ByteRange(range, wav.len)
+        span = ByteRange(range, size)
         status = 206
         if span.end == 0 {
             status = 416
@@ -215,13 +219,18 @@ func waveReply(fd: i32, wav: []u8, download: bool, range: []u8, score: bool) -> 
             pos = web.Format(head[..], pos, span.end - 1, 10)
         }
         pos = text.Byte(head[..], pos, 47)
-        pos = web.Format(head[..], pos, wav.len, 10)
+        pos = web.Format(head[..], pos, size, 10)
         pos = text.Put(head[..], pos, b"\r\n")
     }
     let end = web.Body(head[..], pos, b"audio/wav", span.end - span.first, false, false)
     if end > 768 || !Send(fd, head[0..end]) {
-        return false
+        return ByteSpan.{  }
     }
+    return span
+}
+
+func waveReply(fd: i32, wav: []u8, download: bool, range: []u8) -> bool uses /net:rw {
+    let span = waveHeader(fd, wav.len, download, range, false)
     return Send(fd, wav[span.first..span.end])
 }
 
@@ -293,13 +302,13 @@ func respond(
     let route = ParseRoute(req, msg, origin, wave, initial)
     if route.Status != 200 {
         if route.InvalidEdit {
-            return problem(
+            return Problem(
                 fd,
                 400,
                 b"Start must precede end. Fades must fit the selection. Gain must be 0 to 200%. Use the Back button to adjust.\n",
             )
         }
-        return problem(fd, route.Status, b"")
+        return Problem(fd, route.Status, b"")
     }
     if route.Sheet {
         return Styles(fd)
@@ -309,10 +318,10 @@ func respond(
     }
     let size = clip.Render(src, wave, &route.Edit, dst)
     if size == 0 || size > dst.len {
-        return problem(fd, 500, b"")
+        return Problem(fd, 500, b"")
     }
     let requested = web.Header(req, msg.headers, b"Range")
-    return waveReply(fd, dst[0..size], route.Download, requested, false)
+    return waveReply(fd, dst[0..size], route.Download, requested)
 }
 
 // The request and render buffers are reused after each connection closes.
@@ -327,62 +336,67 @@ func Serve(
     if !audio.Valid(src, wave) || !clip.Valid(wave, initial) {
         return 22
     }
-    let file = StudioFile.{ Wave: *wave, Initial: *initial }
-    return serveFile(src, &file, dst, name, port)
-}
-
-// A nonzero tree root selects the read-only score routes.
-struct StudioFile {
-    Wave: audio.Wave,
-    Initial: clip.Edit,
-    Root: u32,
-    Blob: []u8,
-    Count: usize,
-    Preview: []u8,
-    Reason: str,
-}
-
-func serveFile(src: []u8, file: &StudioFile, dst: []mut u8, name: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo {
-    if port < 1024 {
-        return 22
+    var listener: Listener
+    let err = Listen(port, &mut listener)
+    if err != 0 {
+        return err
     }
-    var address: [32]u8
-    let prefix = text.Put(address[..], 0, b"http://127.0.0.1:")
-    let end = web.Format(address[..], prefix, port as usize, 10)
-    if end > 32 {
-        return 22
-    }
-    let listener = net.listen(address[7..end].as_str())
-    if listener.err != 0 {
-        if listener.err == 95 {
-            eprintln("cicada: this Kuda runtime does not support Studio sockets")
-        } else {
-            eprintln("cicada: cannot listen on 127.0.0.1:{} (error {})", port, listener.err)
-        }
-        return listener.err
-    }
-    defer net.close(listener.val)
-    eprintln("Cicada Studio  http://127.0.0.1:{}/", port)
+    defer net.close(listener.Fd)
     var req: [16384]u8
     while true {
-        let client = net.accept(listener.val)
+        let client = net.accept(listener.Fd)
         if client.err != 0 {
             return client.err
         }
         let fd = client.val
         let msg = http.ReadReq(fd, req[..], 1000)
-        if msg.state == 1 && msg.used <= 16384 {
-            let request = req[0..msg.used]
-            let origin = address[0..end]
-            if file.Root != 0 {
-                score_response(fd, request, &msg, origin, src, file, name)
-            } else {
-                respond(fd, request, &msg, origin, src, &file.Wave, &file.Initial, dst, name)
-            }
+        if msg.state == 1 && msg.used <= req.len {
+            respond(
+                fd,
+                req[..msg.used],
+                &msg,
+                listener.Address[..listener.Size],
+                src,
+                wave,
+                initial,
+                dst,
+                name,
+            )
         } else {
-            problem(fd, 400, b"")
+            Problem(fd, 400, b"")
         }
         net.close(fd)
     }
+    return 0
+}
+
+struct Listener {
+    Fd: i32,
+    Address: [32]u8,
+    Size: usize,
+}
+
+func Listen(port: u16, listener: &mut Listener) -> i32 uses /net:rw, /io/stderr:wo {
+    if port < 1024 {
+        return 22
+    }
+    let address = listener.Address[..]
+    let prefix = text.Put(address[..], 0, b"http://127.0.0.1:")
+    let end = web.Format(address[..], prefix, port as usize, 10)
+    if end > 32 {
+        return 22
+    }
+    let socket = net.listen(address[7..end].as_str())
+    if socket.err != 0 {
+        if socket.err == 95 {
+            eprintln("cicada: this Kuda runtime does not support Studio sockets")
+        } else {
+            eprintln("cicada: cannot listen on 127.0.0.1:{} (error {})", port, socket.err)
+        }
+        return socket.err
+    }
+    listener.Fd = socket.val
+    listener.Size = end
+    eprintln("Cicada Studio  http://127.0.0.1:{}/", port)
     return 0
 }

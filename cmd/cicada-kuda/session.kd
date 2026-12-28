@@ -1,0 +1,180 @@
+// One listener owns the compiler, score history and playback cursor.
+// Client requests run serially, so an edit cannot split a WAV response.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.studio
+    kudac
+    request
+    std.text
+)
+
+// Keep the editable text separate from the linker scratch. Rebuild the
+// source index after parsing imports, which use the same parser arena.
+func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro {
+    engine.ResetRange()
+    assembled_len = 0
+    let blob = kudac.GrammarTables()
+    let opts = engine.Defaults()
+    var reason = "invalid or unavailable library import"
+    var size = 0usize
+    var root = 0u32
+    let linked_ok = append_source(src) && link_score(path)
+    if linked_ok {
+        let linked = assembled[..assembled_len]
+        root = kudac.GtsParse(blob, linked)
+        reason = compile_score(linked, blob, root, opts.Rate)
+        if reason == "" {
+            size = engine.Layout(&opts)
+            if size == 0 {
+                reason = "render exceeds WAV limits or has no frames"
+            } else if probe {
+                var first: [50]u8
+                if engine.ReadRange(&opts, 0, first[..]) != first.len {
+                    reason = "could not render the first audio block"
+                    size = 0
+                }
+            }
+        }
+    }
+    if !linked_ok || assembled_len != src.len || src.as_str().contains("import") {
+        root = kudac.GtsParse(blob, src)
+        if !linked_ok && root == 0 {
+            reason = "invalid score syntax or parser limit reached"
+        }
+    }
+    return studio.Describe(src, blob, root, size, reason)
+}
+
+func prepare_edit(action: &studio.Action, draft: []u8) -> bool {
+    if action.Op == 1 {
+        return editor.Replace(action.Revision, draft)
+    }
+    if action.Op == 2 {
+        return editor.Undo(action.Revision)
+    }
+    return editor.Redo(action.Revision)
+}
+
+struct Session {
+    Path: str,
+    File: studio.ScoreFile,
+}
+
+func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
+    var status = 200usize
+    var reason = ""
+    var saved: [512]u8
+    if !prepare_edit(action, draft) {
+        reason = editor.Error()
+        status = 422
+        if action.Revision != editor.Revision() || action.Op != 1 {
+            status = 409
+        }
+        if reason == "score exceeds 1 MiB" {
+            status = 413
+        }
+    } else {
+        if editor.Changed() {
+            let candidate = activate(editor.Candidate(), session.Path, true)
+            // Undo may restore an initially broken score after a repair.
+            // Only a newly submitted draft has to pass playback checks.
+            if candidate.Size == 0 && action.Op == 1 {
+                // Compilation replaces shared state, including diagnostics.
+                // Preserve the rejection before restoring the playing score.
+                let n = text.Put(saved[..], 0, candidate.Reason.bytes())
+                reason = "unable to compile score"
+                if n <= saved.len {
+                    reason = saved[..n].as_str()
+                }
+                status = 422
+                editor.Cancel()
+                session.File = activate(editor.Source(), session.Path, false)
+            } else {
+                session.File = candidate
+            }
+        }
+        if status == 200 && !editor.Commit() {
+            return studio.Problem(fd, 500, b"")
+        }
+    }
+    if action.JSON {
+        return studio.ScoreState(fd, &session.File, status, reason)
+    }
+    if status == 200 {
+        return studio.Redirect(fd)
+    }
+    if action.Op != 1 {
+        return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason)
+    }
+    return studio.EditorPage(fd, basename(session.Path), draft, status, reason)
+}
+
+func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /fs:ro {
+    // The original is in editor history. Reuse the CLI's idle clip buffers
+    // for a worst-case escaped CRLF form and its decoded text.
+    let decoded = 2 * editor.MaxBytes
+    let capacity = request.MaxHead + 3 * decoded + 128
+    let msg = request.Read(fd, source[..capacity], 2000)
+    if msg.state != 1 {
+        if msg.state == -413 || msg.state == -431 {
+            studio.Problem(fd, (0 - msg.state) as usize, b"Request too large\n")
+        } else {
+            studio.Problem(fd, 400, b"Invalid request\n")
+        }
+        return
+    }
+    let req = source[..msg.used]
+    if msg.method == 2 {
+        let action = studio.ParseAction(req, &msg, origin, result[..decoded])
+        if action.Status != 200 {
+            if action.JSON {
+                studio.ScoreState(fd, &session.File, action.Status, "invalid edit request")
+            } else {
+                studio.Problem(fd, action.Status, b"Invalid edit request\n")
+            }
+            return
+        }
+        change_score(fd, &action, result[..action.Size], session)
+        return
+    }
+    let span = studio.GetScore(fd, req, &msg, origin, &session.File, basename(session.Path))
+    let opts = engine.Defaults()
+    var at = span.first
+    while at < span.end {
+        var count = span.end - at
+        if count > 65536 {
+            count = 65536
+        }
+        let n = engine.ReadRange(&opts, at, result[..count])
+        if n == 0 || !studio.Send(fd, result[..n]) {
+            return
+        }
+        at += n
+    }
+}
+
+func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo, /fs:ro {
+    if !editor.Begin(data) {
+        eprintln("cicada: {}", editor.Error())
+        return 1
+    }
+    var session = Session.{ Path: path, File: activate(editor.Source(), path, false) }
+    var listener: studio.Listener
+    let err = studio.Listen(port, &mut listener)
+    if err != 0 {
+        return err
+    }
+    defer net.close(listener.Fd)
+    while true {
+        let client = net.accept(listener.Fd)
+        if client.err != 0 {
+            return client.err
+        }
+        score_request(client.val, listener.Address[..listener.Size], &mut session)
+        net.close(client.val)
+    }
+    return 0
+}

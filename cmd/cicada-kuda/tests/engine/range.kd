@@ -1,8 +1,6 @@
 pkg enginetest
 
-import (
-    cicada.engine
-)
+import cicada.engine
 
 // Compare every byte, including partial PCM frames. The two guard bytes
 // and the unfilled suffix detect writes outside the returned range.

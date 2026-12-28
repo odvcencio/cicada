@@ -1,11 +1,10 @@
-// CLI and Studio share the immutable score, compiled schedule and renderer.
+// CLI and Studio share the score compiler, sample banks and renderer.
 pkg cicada
 
 import (
     cicada.engine
     cicada.sampler
     cicada.schedule
-    cicada.studio
     kudac
     lib.math
     std.text
@@ -24,13 +23,19 @@ func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs
         if schedule.Kind(i) == 42 {
             let pack = schedule.Sampler(i)
             let err = bind_pack(dir, pack, i, 0)
-            if err.len != 0 { return err }
+            if err.len != 0 {
+                return err
+            }
         } else if schedule.Kind(i) == 1 {
             for lane in 0..11 {
                 let pack = schedule.KitPack(i, lane)
-                if pack.Path.len == 0 { continue }
+                if pack.Path.len == 0 {
+                    continue
+                }
                 let err = bind_pack(dir, pack, i, lane)
-                if err.len != 0 { return err }
+                if err.len != 0 {
+                    return err
+                }
             }
         }
     }
@@ -40,11 +45,17 @@ func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs
 func bind_pack(dir: str, pack: schedule.SamplerSpec, track: usize, lane: usize) -> str uses /fs:ro {
     var file: [4096]u8
     let n = file_name(dir, pack.Path, file[..])
-    if n == 0 || !safe_member(pack.Path) { return "invalid sampler manifest path" }
+    if n == 0 || !safe_member(pack.Path) {
+        return "invalid sampler manifest path"
+    }
     let name = file[..n].as_str()
-    if !fs.exists(name) { return "sampler pack manifest is missing" }
+    if !fs.exists(name) {
+        return "sampler pack manifest is missing"
+    }
     let index = sampler.Load(name, pack.Hash) ?? sampler.BankLimit
-    if index >= sampler.BankLimit { return "sampler manifest, asset or bank limits failed validation" }
+    if index >= sampler.BankLimit {
+        return "sampler manifest, asset or bank limits failed validation"
+    }
     if schedule.Kind(track) == 1 {
         sampler.BindKitBank(track, lane, index)
     } else {
@@ -212,23 +223,4 @@ func score_command(data: []u8, check: bool) -> i32 uses /io/stdout:wo, /io/stder
         )
     }
     return 0
-}
-
-func open_score(data: []u8, path: str, port: u16) -> i32 uses /net:rw, /io/stderr:wo, /fs:ro {
-    let blob = kudac.GrammarTables()
-    let root = kudac.GtsParse(blob, data)
-    if root == 0 {
-        eprintln("cicada: invalid score syntax or parser limit reached in {}", path)
-        return 1
-    }
-    let opts = engine.Defaults()
-    var problem = compile_score(data, blob, root, opts.Rate)
-    var size = 0usize
-    if problem == "" {
-        size = engine.Render(result[..], &opts)
-        if size == 0 {
-            problem = "Render failed or exceeded the frame limit"
-        }
-    }
-    return studio.ScoreStudio(data, blob, root, basename(path), port, result[..size], problem)
 }
