@@ -80,8 +80,8 @@ var mod_specs: [32]ModSourceSpec
 var mod_points: [2048]ModPoint
 var mod_routes: [64]ModRoute
 var mod_route_count: usize
-var mod_targets: [16]u32
-var mod_watched: [16]bool
+var mod_targets: [32]u32
+var mod_watched: [32]bool
 
 func mod_fraction(token: str) -> f64 {
     let split = text.SplitNextEnd(token.bytes(), 0, 47)

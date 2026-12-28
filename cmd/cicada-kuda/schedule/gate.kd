@@ -72,7 +72,7 @@ func chain_latencies() -> bool {
         master_chain.Latencies[i] = d
         master += d
     }
-    var total: [16]usize
+    var total: [32]usize
     for i in 0..track_count {
         let t = order[i]
         for j in 0..chains[t].Count {

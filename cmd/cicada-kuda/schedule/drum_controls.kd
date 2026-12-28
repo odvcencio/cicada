@@ -2,7 +2,7 @@ pkg cicada.schedule
 
 import cicada.drums
 
-var drum_settings: [16]drums.Controls
+var drum_settings: [32]drums.Controls
 
 func reset_drum_controls(track: usize) {
     drum_settings[track] = drums.Controls.{  }

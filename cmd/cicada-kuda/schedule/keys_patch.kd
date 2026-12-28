@@ -11,7 +11,7 @@ struct registration {
     Seen: [13]bool,
 }
 
-var registrations: [16]registration
+var registrations: [32]registration
 
 func extra_patch(kind: u32) -> bool {
     return (kind >= 7 && kind <= 12) || kind == 23 || kind == 34 || kind == 35 || kind == 36
@@ -216,7 +216,7 @@ struct GuitarSettings {
     Seen: [6]bool,
 }
 
-var guitars: [16]GuitarSettings
+var guitars: [32]GuitarSettings
 
 func guitar_index(field: str) -> usize {
     let names: [6]str = ["bend", "vibrato", "brightness", "damping", "pickup", "drive"]

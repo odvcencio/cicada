@@ -6,7 +6,7 @@ import (
     lib.math
 )
 
-var base_cutoff: [16]f32
+var base_cutoff: [32]f32
 
 func modulated_track(track: usize, rate: u32, snap: bool, f: &mut Fader) {
     let targets = schedule.ModTargets(track)

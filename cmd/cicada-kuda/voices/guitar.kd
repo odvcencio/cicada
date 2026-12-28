@@ -49,7 +49,7 @@ struct StringVoice {
 
 var guitar: StringVoice
 
-var guitar_saved: [16]StringVoice
+var guitar_saved: [32]StringVoice
 
 var guitar_taps: [43]f64
 

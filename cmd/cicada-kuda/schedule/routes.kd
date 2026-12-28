@@ -32,11 +32,11 @@ struct Bus {
 
 var master_chain: Chain
 
-var order: [16]usize
+var order: [32]usize
 
 var has_keys: bool
 
-var routes: [16]TrackRoute
+var routes: [32]TrackRoute
 
 var buses: [11]Bus
 
@@ -377,7 +377,7 @@ func bind_bus_chain(chain: &mut Chain, value: usize, master: bool) -> bool {
 // Finish key sources before receivers. The final summation still follows
 // declaration order so resolving a forward reference cannot change its bits.
 func order_keys() -> bool {
-    var done: [16]bool
+    var done: [32]bool
     var out: usize = 0
     while out < track_count {
         let before = out

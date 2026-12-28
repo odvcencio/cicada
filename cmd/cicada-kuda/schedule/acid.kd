@@ -5,9 +5,9 @@ import (
     lib.text
 )
 
-var patches: [16]acid.Params
+var patches: [32]acid.Params
 
-var patch_mask: [16]u32
+var patch_mask: [32]u32
 
 func reset_acid(track: usize) {
     patches[track] = acid.Defaults()

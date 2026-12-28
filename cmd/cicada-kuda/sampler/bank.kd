@@ -2,6 +2,8 @@
 // playback state and round-robin counters. PCM is planar and shared.
 pkg cicada.sampler
 
+import cicada.limits
+
 struct Config {
     Voices: usize,
     Attack: f64,
@@ -16,6 +18,23 @@ struct Config {
     Seed: u64,
 }
 
+// Recorded techniques use separate round-robin groups. Legato and
+// staccato change the envelopes of the default recording.
+const Pizzicato: u8 = 1
+const Spiccato: u8 = 2
+const Tremolo: u8 = 3
+const Legato: u8 = 4
+const Staccato: u8 = 5
+
+func Technique(name: str) -> u8 {
+    if name == "pizzicato" { return Pizzicato }
+    if name == "spiccato" { return Spiccato }
+    if name == "tremolo" { return Tremolo }
+    if name == "legato" { return Legato }
+    if name == "staccato" { return Staccato }
+    return 0
+}
+
 struct Zone {
     Asset: usize,
     Start: usize,
@@ -27,6 +46,7 @@ struct Zone {
     TuneCents: f64,
     Rate: u32,
     Root: u8,
+    Articulation: u8,
     KeyLow: u8,
     KeyHigh: u8,
     VelocityLow: u8,
@@ -55,7 +75,9 @@ struct asset {
     Rate: u32,
 }
 
-var banks: [16]bank
+const BankLimit: usize = limits.Banks
+
+var banks: [32]bank
 var bank_count: usize
 var asset_count: usize
 var zone_count: usize
@@ -65,7 +87,7 @@ var zones: [8192]Zone
 var samples: [134217728]f32
 var used: usize
 
-var bindings: [16]usize
+var bindings: [32]usize
 
 func BindBank(track: usize, index: usize) {
     if track < bindings.len && index < bank_count { bindings[track] = index + 1 }

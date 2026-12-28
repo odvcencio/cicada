@@ -28,9 +28,9 @@ struct strip_controls {
     Dual: bool,
 }
 
-var strip_settings: [16]strip_controls
+var strip_settings: [32]strip_controls
 
-var strips: [16]ChannelStrip
+var strips: [32]ChannelStrip
 
 func Strip(track: usize) -> ChannelStrip {
     if track >= Tracks() {

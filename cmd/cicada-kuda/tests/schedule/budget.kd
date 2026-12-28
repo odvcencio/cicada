@@ -1,0 +1,70 @@
+pkg scheduletest
+
+import kudac
+
+// Seven independent 32-voice pools leave exactly 32 slots for the case.
+// Adding a muted mono track must exceed the limit even in an empty scene.
+func boundary(tables: []u8, tracks: []u8) -> bool {
+    let prefix = b"cicada 2 sampler bank { pack = \"packs/kit/manifest.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = c4 voices = 32 } track a bank {} track b bank {} track c bank {} track d bank {} track e bank {} track f bank {} track g bank {} "
+    let extra = b"track extra acid { mute = on } "
+    var score: [1024]u8
+    if prefix.len + tracks.len + extra.len > score.len {
+        return false
+    }
+    for i in 0..prefix.len {
+        score[i] = prefix[i]
+    }
+    for i in 0..tracks.len {
+        score[prefix.len + i] = tracks[i]
+    }
+    let n = prefix.len + tracks.len
+    if !four_four(score[..n], tables, false) {
+        return false
+    }
+    for i in 0..extra.len {
+        score[n + i] = extra[i]
+    }
+    return rejects(score[..n + extra.len], tables, "project exceeds 256 allocated voices")
+}
+
+func budget() -> bool {
+    let tables = kudac.GrammarTables()
+    // Two lanes share one pool on the same kit track.
+    if !boundary(tables, b"kit duo { bd = bank.c2 sd = bank.d2 } track h duo {} scene s {} song { s }") {
+        return false
+    }
+    // Each kit track reserves 15 sampled voices and one modeled
+    // lane.
+    if !boundary(
+        tables,
+        b"sampler shell { pack = \"shell.json\" sha256 = \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\" root = c4 voices = 15 } kit mix { bd = shell.c2 sd = shell.d2 ch = model.hat_closed } track left mix {} track right mix {} scene s {} song { s }",
+    ) {
+        return false
+    }
+    // Both pad tracks reserve four slots. Lead reserves eight, piano eight,
+    // FM four and marimba four.
+    if !boundary(
+        tables,
+        b"instrument pad { voice poly { out = sine(pitch) } } instrument lead { voice poly { out = sine(pitch) } } track one pad {} track two pad {} track three lead {} track four piano {} track five fm_ep { voices = 4 } track six model_marimba {} pattern chord notes steps=1 { [c4 e4] } scene s { one = chord } song { s }",
+    ) {
+        return false
+    }
+    // Each built-in drum track uses six lanes plus one. A rest adds nothing.
+    // A parameter, an unused scene and a chain each bind a lane. Keys and a
+    // mono graph add 8 + 2 + 1.
+    if !boundary(
+        tables,
+        b"track x drums { mt_decay = 300ms } track y drums {} track z drums { chain = hats } track keys fm_ep {} track bass fm_bass { voices = 2 } instrument osc { voice mono { out = sine(pitch) } } track one osc {} pattern hats drums steps=1 { cb: x; ht: .; } scene s {} scene unused { y = hats } song { s }",
+    ) {
+        return false
+    }
+    // A placed hit adds a seventh lane. The other tracks take 12, 6 and
+    // 7.
+    if !boundary(
+        tables,
+        b"track x drums {} track w wavetable {} track g2 granular {} track keys poly_keys { voices = 7 } pattern hit drums steps=1 { cy: x; } arrange { place test x hit { at = @1.1.1 length = 1bar } }",
+    ) {
+        return false
+    }
+    return true
+}

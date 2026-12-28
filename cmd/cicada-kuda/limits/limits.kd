@@ -1,0 +1,5 @@
+// Track state is indexed by the same schedule slot in every player.
+pkg cicada.limits
+
+const Tracks: usize = 32
+const Banks: usize = 32;

@@ -14,7 +14,7 @@ struct piano_track {
 
 var grand: piano_track
 
-var piano_saved: [16]piano_track
+var piano_saved: [32]piano_track
 
 var piano_keys: [88]pianodsp.PianoKey
 

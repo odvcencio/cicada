@@ -3,7 +3,7 @@ pkg cicada.schedule
 import std.text
 
 var arrangement: usize
-var chain_nodes: [16]usize
+var chain_nodes: [32]usize
 
 func reset_notation() {
     arrangement = 0
@@ -34,7 +34,7 @@ struct ChainRun {
     Durations: [32]usize,
 }
 
-var runs: [16]ChainRun
+var runs: [32]ChainRun
 
 func bind_chain(track: usize) -> bool {
     let node = chain_nodes[track]

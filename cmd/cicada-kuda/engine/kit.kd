@@ -18,9 +18,9 @@ struct GraphLane {
     Active: bool,
 }
 
-var kit_graphs: [16][11]GraphLane
+var kit_graphs: [32][11]GraphLane
 
-var kit_count: [16]usize
+var kit_count: [32]usize
 
 var kit_rows: [11]drums.GraphSpan
 

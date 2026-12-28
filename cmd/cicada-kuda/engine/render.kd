@@ -29,8 +29,8 @@ func Defaults() -> Options {
 
 const PageFrames: usize = 65536
 
-var cursor: [16]usize
-var control_cursor: [16]usize
+var cursor: [32]usize
+var control_cursor: [32]usize
 
 struct Fader {
     Left: f32,
@@ -42,7 +42,7 @@ struct Fader {
     Alpha: f32,
 }
 
-var faders: [16]Fader
+var faders: [32]Fader
 
 const BlockSize: usize = 4096
 
@@ -63,7 +63,20 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
     if kind == 41 {
         if !prepare_graph(track, rate, base == 0) { return false }
     } else if kind == 42 {
-        if base == 0 && !sampler.Begin(track, sampler.BankFor(track), rate, schedule.Sampler(track).Voices) { return false }
+        if base == 0 {
+            let pack = schedule.Sampler(track)
+            var seed = schedule.Seed()
+            if pack.Players > 1 {
+                let name = schedule.Name(track)
+                for i in 0..name.len { seed = (seed ^ (name[i] as u64)) * 1099511628211u64 }
+            }
+            if !sampler.BeginSection(track, sampler.BankFor(track), rate, pack.Voices, pack.Players, pack.Attack, pack.Release, seed) {
+                return false
+            }
+        }
+    } else if kind == schedule.AudioTrack {
+        // Unrecorded take lanes still feed their inserts, sends and sidechains.
+        if schedule.Count(track) != 0 { return false }
     } else if base != 0 {
         if kind == 1 {
             drums.Load(track)
@@ -192,7 +205,9 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 graph_event(track, event)
             } else if kind == 42 {
                 if event.On {
-                    if !sampler.NoteOn(track, event.Note, event.Velocity) { return false }
+                    if !sampler.Perform(track, event.Note, event.Velocity, event.Articulation, event.HasExpression) { return false }
+                } else if event.Expression {
+                    if !sampler.Pressure(track, event.Note, event.Pressure) { return false }
                 } else {
                     sampler.NoteOff(track, event.Note)
                 }
@@ -222,6 +237,11 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 graph_block(track, base + at, left, right)
             } else if kind == 42 {
                 if !sampler.Block(track, left, right) { return false }
+            } else if kind == schedule.AudioTrack {
+                for j in 0..left.len {
+                    left[j] = 0.0
+                    right[j] = 0.0
+                }
             } else if kind == 34 || kind == 35 {
                 if !voices.TextureBlock(left, right) { return false }
             } else {
@@ -256,7 +276,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
         } else if kind == 6 {
             acid.Save(track)
         } else {
-            if kind != 41 && kind != 42 { voices.Save(track) }
+            if kind != 41 && kind != 42 && kind != schedule.AudioTrack { voices.Save(track) }
         }
     }
     return true

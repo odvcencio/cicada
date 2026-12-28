@@ -10,7 +10,7 @@ struct Snapshot {
     ladder: [5]f64,
 }
 
-var saved: [16]Snapshot
+var saved: [32]Snapshot
 
 func Save(slot: usize) {
     saved[slot].patch = patch

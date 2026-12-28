@@ -40,7 +40,7 @@ struct ep_track {
 
 var ep: ep_track
 
-var ep_saved: [16]ep_track
+var ep_saved: [32]ep_track
 
 func is_ep(kind: u32) -> bool {
     return kind >= 7 && kind <= 12

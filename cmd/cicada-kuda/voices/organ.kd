@@ -26,7 +26,7 @@ var organ_keys: [88]voicesdsp.OrganKey
 
 var organ: organ_track
 
-var organ_saved: [16]organ_track
+var organ_saved: [32]organ_track
 
 func is_organ(kind: u32) -> bool {
     return kind >= 16 && kind <= 19

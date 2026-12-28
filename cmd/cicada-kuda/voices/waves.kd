@@ -16,7 +16,7 @@ struct wave_track {
 
 var wave: wave_track
 
-var wave_saved: [16]wave_track
+var wave_saved: [32]wave_track
 
 var wave_frames: [96]wavesdsp.WaveFrame
 

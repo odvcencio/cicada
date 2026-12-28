@@ -19,7 +19,7 @@ struct kit_pools {
     Pools: [11]player,
 }
 
-var kits: [16]kit_pools
+var kits: [32]kit_pools
 
 func BindKitBank(track: usize, lane: usize, index: usize) {
     if track < kits.len && lane < 11 && index < bank_count {
@@ -63,7 +63,7 @@ func PrepareLane(
     var high: u8 = 0
     for i in 0..regions.len {
         let z = &regions[i]
-        if z.Release || note < z.KeyLow || note > z.KeyHigh {
+        if z.Articulation != 0 || z.Release || note < z.KeyLow || note > z.KeyHigh {
             continue
         }
         if z.VelocityLow == 0 || z.VelocityHigh > 127 || z.VelocityLow > z.VelocityHigh {
@@ -132,7 +132,7 @@ func KitHit(track: usize, lane: usize, velocity: u8, accent: bool) {
     if vel < b.Low {
         vel = b.Low
     }
-    strike(&mut kits[track].Pools[b.Pool], b.Note, vel, b.L, b.R)
+    strike(&mut kits[track].Pools[b.Pool], b.Note, vel, b.L, b.R, 0, false)
 }
 
 func KitOff(track: usize, lane: usize) {

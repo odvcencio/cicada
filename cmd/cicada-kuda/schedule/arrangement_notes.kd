@@ -11,6 +11,7 @@ struct TimedNote {
     After: usize,
     Group: u16,
     Note: u8,
+    Articulation: u8,
     Velocity: u8,
 }
 
@@ -135,7 +136,8 @@ func performance_events(track: usize, start: usize, end: usize, next: usize, res
             let accent = tracks[track].Kind == 6 && note.Velocity >= 96
             let on = Event.{
                 Frame: frame_at(onset), Note: note.Note, Velocity: note.Velocity, On: true, Accent: accent,
-                Group: note.Group, Timbre: 0.5,
+                Group: note.Group, Timbre: 0.5, Articulation: note.Articulation,
+                HasExpression: tracks[track].Kind == 42 && note.After > note.First,
             }
             var off = Event.{ Frame: frame_at(release), Note: note.Note, Group: note.Group }
             if !insert_transition(track, first, on) { return false }

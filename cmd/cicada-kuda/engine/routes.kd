@@ -23,7 +23,7 @@ var latency_max: usize
 
 var master_latency: usize
 
-var aligned: [16]Alignment
+var aligned: [32]Alignment
 
 var send_a_l: [66496]f32
 

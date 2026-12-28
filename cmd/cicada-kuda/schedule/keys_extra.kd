@@ -96,9 +96,9 @@ func extra_kind(name: str) -> u32 {
     return 0
 }
 
-var piano_pedals: [16]f32
+var piano_pedals: [32]f32
 
-var piano_seen: [16]bool
+var piano_seen: [32]bool
 
 func reset_piano(track: usize) {
     piano_pedals[track] = 0.0

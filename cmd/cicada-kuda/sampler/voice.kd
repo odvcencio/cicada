@@ -11,9 +11,15 @@ struct slot {
     Delay: usize,
     Cents: f64,
     Id: u64,
+    Gate: u64,
     Age: usize,
     Stage: usize,
     ReleaseAge: usize,
+    JoinAttack: usize,
+    ReleaseFrames: usize,
+    Pressure: f64,
+    Target: f64,
+    Alpha: f64,
     Level: f64,
     Initial: f64,
     Tail: usize,
@@ -30,6 +36,7 @@ struct slot {
     Deferred: bool,
     Choked: bool,
     Layered: bool,
+    Expressive: bool,
 }
 
 struct shape {
@@ -46,6 +53,7 @@ struct player {
     Serial: u64,
     Random: u64,
     Options: Config,
+    Section: section,
     Bank: usize,
     Shape: shape,
     Rate: u32,
@@ -53,7 +61,7 @@ struct player {
     Down: bool,
 }
 
-var players: [16]player
+var players: [32]player
 
 func clear_players() {
     for i in 0..players.len {
@@ -83,13 +91,16 @@ func Begin(track: usize, index: usize, rate: u32, count: usize) -> bool {
 }
 
 func configure_player(p: &mut player, index: usize, rate: u32, count: usize) -> bool {
+    var config = Settings(index)
+    if count > 0 { config.Voices = count }
+    return configure_bank(p, index, rate, config)
+}
+
+func configure_bank(p: &mut player, index: usize, rate: u32, config: Config) -> bool {
     p.Rate = 0
+    p.Section.Count = 0
     if index >= bank_count || (rate != 44100 && rate != 48000 && rate != 96000) {
         return false
-    }
-    var config = Settings(index)
-    if count > 0 {
-        config.Voices = count
     }
     let regions = Zones(index)
     if !valid_options(&config) || regions.len == 0 || regions.len > 4096 {
@@ -172,6 +183,7 @@ func select_pair(
     velocity: u8,
     release: bool,
     cycle: u64,
+    articulation: u8,
     attack_layered: bool,
     cents: f64,
 ) -> pair {
@@ -182,7 +194,7 @@ func select_pair(
     var loudest: u8 = 0
     for i in b.Start..b.Stop {
         let z = &zones[i]
-        if z.Release != release || note < z.KeyLow || note > z.KeyHigh || z.Position != ((cycle % (z.Count as u64)) as u8) {
+        if z.Articulation != articulation || z.Release != release || note < z.KeyLow || note > z.KeyHigh || z.Position != ((cycle % (z.Count as u64)) as u8) {
             continue
         }
         if !p.Recorded && (velocity < z.VelocityLow || velocity > z.VelocityHigh) {
@@ -270,39 +282,93 @@ func choke_group(p: &mut player, group: u8) {
 }
 
 func NoteOn(track: usize, note: u8, velocity: u8) -> bool {
+    return Perform(track, note, velocity, 0, false)
+}
+
+func Perform(track: usize, note: u8, velocity: u8, articulation: u8, expressive: bool) -> bool {
+    if articulation > Staccato { return false }
     if !ready(track) || note > 127 || velocity > 127 {
         return false
     }
     if velocity == 0 {
         return true
     }
-    return strike(&mut players[track], note, velocity, 1.0, 1.0)
+    if players[track].Section.Count > 1 {
+        return play_section(&mut players[track], note, velocity, articulation, expressive)
+    }
+    return strike(&mut players[track], note, velocity, 1.0, 1.0, articulation, expressive)
 }
 
 // SplitMix64 advances once per velocity, pitch and delay, in that order.
 // Unmapped hits must leave both the counter and the random stream alone.
 func jitter(p: &mut player) -> f64 {
     p.Random += 0x9e3779b97f4a7c15u64
-    var x = p.Random
+    return unit_draw(p.Random)
+}
+
+func unit_draw(value: u64) -> f64 {
+    var x = value
     x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebu64
     x = x ^ (x >> 31)
     return ((x >> 11) as f64) / 9007199254740992.0 * 2.0 - 1.0
 }
 
-func attack_group(p: &player, note: u8, velocity: u8) -> usize {
+func attack_group(p: &player, note: u8, velocity: u8, articulation: u8) -> usize {
     let b = &banks[p.Bank]
     for i in b.Start..b.Stop {
         let z = &zones[i]
-        if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
+        if z.Articulation == articulation && !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
             return z.Group as usize
         }
     }
     return p.Cycles.len
 }
 
-func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> bool {
-    let group = attack_group(p, note, velocity)
+// Crossfade two sustained notes over 36 ms. Do not join an unrelated
+// voice after a rest or retrigger the release zone of the preceding note.
+func join_voice(p: &mut player, index: usize, next: &mut slot, prior: u64) {
+    if !zones[next.Attack[0].Region].Loop || prior == 0 { return }
+    for i in 0..p.Options.Voices {
+        let v = &mut p.Slots[i]
+        if i == index || !v.Active || v.Id != prior || v.Delay != 0 || v.Choked { continue }
+        let region = &zones[v.Attack[0].Region]
+        var grace = (p.Rate / 50) as usize
+        if p.Section.Count > 1 { grace = duration(36.0, p.Rate) }
+        if !region.Loop || region.Articulation != 0 || (v.Off && v.Age > grace) { return }
+        let frames = duration(36.0, p.Rate)
+        v.Off = true
+        v.Deferred = false
+        v.Initial = v.Level
+        v.Age = 0
+        v.Stage = 3
+        v.ReleaseFrames = frames
+        v.Release[0].Active = false
+        v.Release[1].Active = false
+        next.JoinAttack = frames
+        next.Delay = 0
+        return
+    }
+}
+
+func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64, articulation: u8, expressive: bool) -> bool {
+    return strike_seat(p, note, velocity, mix_l, mix_r, articulation, expressive, p.Serial, 0)
+}
+
+func strike_seat(
+    p: &mut player,
+    note: u8,
+    velocity: u8,
+    mix_l: f64,
+    mix_r: f64,
+    articulation: u8,
+    expressive: bool,
+    prior: u64,
+    gate: u64,
+) -> bool {
+    var technique = articulation
+    if technique == Legato || technique == Staccato { technique = 0 }
+    let group = attack_group(p, note, velocity, technique)
     if group == p.Cycles.len || p.Serial == 18446744073709551615u64 {
         return false
     }
@@ -312,18 +378,17 @@ func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> b
     let timing_draw = jitter(p)
     var vel = math.ClampF64(math.RoundF64((velocity as f64) + velocity_draw * p.Options.Velocity), 1.0, 127.0) as u8
     if vel != velocity {
-        let adjusted = attack_group(p, note, vel)
+        let adjusted = attack_group(p, note, vel, technique)
         if adjusted == p.Cycles.len || (!p.Recorded && adjusted != group) {
             vel = velocity
         }
     }
     let cents = tuning_draw * p.Options.Cents
     let delay = ((timing_draw + 1.0) * 0.5 * p.Options.DelayMS * (p.Rate as f64) / 1000.0) as usize
-    let attack = select_pair(p, note, vel, false, cycle, false, cents)
+    let attack = select_pair(p, note, vel, false, cycle, technique, false, cents)
     if !attack.Low.Active {
         return false
     }
-    p.Cycles[group] = cycle + 1
     let first = &zones[attack.Low.Region]
     if first.ChokeGroup != 0 && !first.ChokeSustain {
         choke_group(p, first.ChokeGroup)
@@ -342,8 +407,7 @@ func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> b
             index = i
         }
     }
-    p.Serial = p.Serial + 1
-    let v = &mut p.Slots[index]
+    let v = &p.Slots[index]
     var fresh = slot.{
         Note: note,
         Velocity: vel,
@@ -351,7 +415,8 @@ func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> b
         Cents: cents,
         Active: true,
         Cycle: cycle,
-        Id: p.Serial,
+        Id: p.Serial + 1,
+        Gate: gate,
         Layered: attack.Layered,
         MixL: mix_l,
         MixR: mix_r,
@@ -363,6 +428,16 @@ func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> b
     }
     fresh.Attack[0] = attack.Low
     fresh.Attack[1] = attack.High
+    if expressive && !prepare_pressure(p, &mut fresh) { return false }
+    if articulation == Legato {
+        join_voice(p, index, &mut fresh, prior)
+        if fresh.JoinAttack != 0 && gate != 0 { sustain_phase(&mut fresh, p.Random, velocity) }
+    }
+    if articulation == Staccato {
+        fresh.ReleaseFrames = duration(math.max(1.0, math.min(42.0, p.Options.Release)), p.Rate)
+    }
+    p.Cycles[group] = cycle + 1
+    p.Serial = fresh.Id
     p.Slots[index] = fresh
     return true
 }
@@ -381,7 +456,7 @@ func release_key(p: &mut player, index: usize) {
     v.Initial = v.Level
     v.Stage = 3
     v.Age = 0
-    let release = select_pair(p, v.Note, v.Velocity, true, v.Cycle, v.Layered, v.Cents)
+    let release = select_pair(p, v.Note, v.Velocity, true, v.Cycle, zones[v.Attack[0].Region].Articulation, v.Layered, v.Cents)
     v.Release[0] = release.Low
     v.Release[1] = release.High
 }
@@ -391,6 +466,10 @@ func NoteOff(track: usize, note: u8) {
         return
     }
     let p = &mut players[track]
+    if p.Section.Count > 1 {
+        lift_section(p, note)
+        return
+    }
     var index = p.Options.Voices
     for i in 0..p.Options.Voices {
         let v = &p.Slots[i]
@@ -428,6 +507,10 @@ func ReleaseAll(track: usize) {
         return
     }
     let p = &mut players[track]
+    if p.Section.Count > 1 {
+        for i in 0..128 { p.Section.Ended[i] = p.Section.Started[i] }
+        for i in 0..p.Section.Count { p.Section.Seats[i].Last = 0 }
+    }
     for i in 0..p.Options.Voices {
         release_key(p, i)
     }

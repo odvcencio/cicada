@@ -10,9 +10,9 @@ func pulse(path: str, file: str) -> !i32 uses /fs:rw {
     let manifest = b"{\"format\":\"cicada.instrument-pack/1\",\"config\":{\"Voices\":2,\"Amp\":{\"Attack\":0,\"Decay\":0,\"Sustain\":1,\"Release\":20},\"Gain\":1,\"TuneCents\":0,\"Humanize\":{\"DelayMS\":0,\"Velocity\":0,\"Cents\":0},\"Cutoff\":0,\"FilterDepth\":0},\"assets\":[{\"id\":\"pulse\",\"path\":\"pulse.wav.gz\",\"sha256\":\"dc3c1d6e8104bde7bf938e8873c6de42ace1fe5a0727146e4d9c5e518b71179e\",\"bytes\":75,\"wav_sha256\":\"22caedde0035b7fc2be0680e42239b6982778951ed43c69804f8c241b1e1c667\",\"wav_bytes\":52,\"frames\":4,\"rate\":48000,\"channels\":1}],\"zones\":[{\"asset\":\"pulse\",\"Root\":69,\"Start\":0,\"End\":4,\"KeyLow\":21,\"KeyHigh\":108,\"VelocityLow\":1,\"VelocityHigh\":127,\"Layer\":64,\"Group\":0,\"Position\":0,\"Count\":1,\"ChokeGroup\":0,\"Release\":false,\"OneShot\":false,\"Gain\":1,\"TuneCents\":0,\"Loop\":false}]}"
     let expected = "99e3765a401a78f9b37f31efbb4d997c364cb2857d2545ae817ef38dd20382be"
     if fs.write_file(path, manifest)? != manifest.len { return 7 }
-    if (sampler.Load(path, expected) ?? 16usize) != 16 { return 8 }
+    if (sampler.Load(path, expected) ?? sampler.BankLimit) != sampler.BankLimit { return 8 }
     if fs.write_file(file, bytes)? != bytes.len { return 9 }
-    if (sampler.Load(path, "0000000000000000000000000000000000000000000000000000000000000000") ?? 16usize) != 16 { return 10 }
+    if (sampler.Load(path, "0000000000000000000000000000000000000000000000000000000000000000") ?? sampler.BankLimit) != sampler.BankLimit { return 10 }
     let index = sampler.Load(path, expected)?
     if index != 0 || sampler.Zones(index).len != 1 || sampler.Settings(index).Voices != 2 { return 11 }
     let zone = sampler.Zones(index)[0]
@@ -27,7 +27,7 @@ func pulse(path: str, file: str) -> !i32 uses /fs:rw {
     for i in 0..bytes.len { damaged[i] = bytes[i] }
     damaged[20] = damaged[20] ^ 1
     if fs.write_file(file, damaged[..])? != bytes.len { return 15 }
-    if (sampler.Load(path, expected) ?? 16usize) != 16 { return 16 }
+    if (sampler.Load(path, expected) ?? sampler.BankLimit) != sampler.BankLimit { return 16 }
     return 0
 }
 

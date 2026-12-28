@@ -111,6 +111,10 @@ func lookup_asset(first: usize, id: str) -> usize {
 
 func read_zone(src: []u8, first: usize) -> !Zone {
     var z: Zone
+    if field(src, "articulation").len != 0 {
+        z.Articulation = Technique(string_field(src, "articulation"))
+        if z.Articulation == 0 || z.Articulation > Tremolo { fail 1 }
+    }
     z.Asset = lookup_asset(first, string_field(src, "asset"))
     if z.Asset == asset_count { fail 1 }
     let a = assets[z.Asset]

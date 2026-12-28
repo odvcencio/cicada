@@ -10,7 +10,7 @@ func valid_options(c: &Config) -> bool {
 }
 
 func valid_region(z: &Zone, frames: usize) -> bool {
-    if z.Root > 127 || z.Rate < 8000 || z.Rate > 192000 || z.Start >= z.End || z.End > frames {
+    if z.Articulation > Tremolo || z.Root > 127 || z.Rate < 8000 || z.Rate > 192000 || z.Start >= z.End || z.End > frames {
         return false
     }
     if z.Loop {
@@ -34,6 +34,10 @@ func valid_cycles(regions: []Zone) -> bool {
         var seen: u64 = 0
         for j in 0..regions.len {
             let other = &regions[j]
+            if z.Articulation != other.Articulation {
+                if z.Group == other.Group { return false }
+                continue
+            }
             if z.Release != other.Release {
                 continue
             }
@@ -58,7 +62,7 @@ func valid_cycles(regions: []Zone) -> bool {
 
 // Register one caller-owned planar asset. Empty right duplicates the left.
 // Copy only after validation so failed registrations consume no storage.
-// The returned index is 16 on failure, outside the range of bank slots.
+// The returned index is BankLimit on failure, outside the range of bank slots.
 func AddPCM(config: &Config, regions: []Zone, left: []f32, right: []f32) -> usize {
     if bank_count >= banks.len || asset_count >= assets.len || !valid_options(config) || regions.len == 0 || regions.len > 4096 || regions.len > zones.len - zone_count || left.len == 0 || (right.len != 0 && right.len != left.len) || left.len > samples.len - used || right.len > samples.len - used - left.len {
         return banks.len

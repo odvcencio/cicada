@@ -3,6 +3,8 @@ pkg cicada.schedule
 
 import kudac
 
+const AudioTrack: u32 = 43
+
 struct Event {
     Frame: usize,
     Bend: f32,
@@ -15,6 +17,7 @@ struct Event {
     HasExpression: bool,
     GroupExpression: bool,
     Note: u8,
+    Articulation: u8,
     Velocity: u8,
     On: bool,
     Accent: bool,
@@ -35,8 +38,9 @@ struct Track {
 }
 
 const EVENTS_PER_TRACK: usize = 8192
-var events: [131072]Event
-var tracks: [16]Track
+// One consecutive range of 8192 events for each of the 32 tracks.
+var events: [262144]Event
+var tracks: [32]Track
 var track_count: usize
 var total_frames: usize
 var bars: u32

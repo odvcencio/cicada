@@ -89,7 +89,7 @@ var effects: [128]Effect
 
 var effect_count: usize
 
-var chains: [16]Chain
+var chains: [32]Chain
 
 func InsertCount(track: usize) -> usize {
     if track >= Tracks() {

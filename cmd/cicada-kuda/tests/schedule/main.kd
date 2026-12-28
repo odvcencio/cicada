@@ -598,6 +598,13 @@ func sampled_keys(tables: []u8) -> i32 uses /fs:ro {
     let root = b"cicada 2 sampler a { root = cb0 }"
     if !rejects(root, tables, "sampler root must be an absolute pitch from c0 to b6") { return 233 }
     if schedule.Sampler(0).Voices != 0 { return 234 }
+    let section = b"cicada 2 sampler bow { pack = \"strings.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = g4 voices = 32 players = 16 attack = 19ms release = 0.146s } track desk bow {} scene a {} song { a }"
+    if !four_four(section, tables, false) { return 250 }
+    let spec = schedule.Sampler(0)
+    if spec.Players != 16 || spec.Attack != 19.0 || spec.Release != 146.0 { return 251 }
+    let too_many = b"cicada 2 sampler bow { pack = \"strings.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = g4 voices = 7 players = 8 }"
+    if !rejects(too_many, tables, "sampler requires at least one voice per player") { return 252 }
+    if !rejects(b"cicada 2 sampler x { release = 0ms }", tables, "sampler release must be 1ms to 10s") { return 253 }
     return 0
 }
 
@@ -682,6 +689,7 @@ func modulation(tables: []u8) -> i32 uses /fs:ro {
 }
 
 func main() -> i32 uses /fs:ro {
+    if !budget() { return 249 }
     let tables = kudac.GrammarTables()
     let mod_check = modulation(tables)
     if mod_check != 0 { return mod_check }

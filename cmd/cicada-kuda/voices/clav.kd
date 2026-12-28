@@ -21,7 +21,7 @@ var clav_banks: [3]clav_bank
 
 var clav: clav_track
 
-var clav_saved: [16]clav_track
+var clav_saved: [32]clav_track
 
 func is_clav(kind: u32) -> bool {
     return kind >= 13 && kind <= 15

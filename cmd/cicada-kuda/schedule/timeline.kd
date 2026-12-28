@@ -113,10 +113,10 @@ func strummed_step(track: usize, tick: usize, step: usize, end: usize, next: usi
 
 // Playback slots are per track, in pattern declaration order, with
 // explicit slot assignments reserved before all automatic ones.
-var track_slots: [64]usize
+var track_slots: [128]usize
 
 func assign_slots(track: usize) -> bool {
-    var used: [64]bool
+    var used: [128]bool
     for s in 0..scene_count {
         let slot = scenes[s].Bindings[track]
         if slot >= 2 { used[slot - 2] = true }

@@ -16,7 +16,7 @@ struct cloud_track {
 
 var cloud: cloud_track
 
-var cloud_saved: [16]cloud_track
+var cloud_saved: [32]cloud_track
 
 func grain_filter(rate: f64, frequency: f64, band: bool) -> grainsdsp.GrainFilter {
     let pair = math.SinCosF64(6.283185307179586 * frequency / rate)

@@ -1,0 +1,61 @@
+// A held two-layer recording advances both readers, including a silent
+// one. A pressure change can then reveal it without restarting the take.
+pkg cicada.sampler
+
+import lib.math
+
+func prepare_pressure(p: &player, v: &mut slot) -> bool {
+    let b = &banks[p.Bank]
+    let first = &zones[v.Attack[0].Region]
+    var low = b.Stop
+    var high = b.Stop
+    for i in b.Start..b.Stop {
+        let z = &zones[i]
+        if z.Articulation != first.Articulation || v.Note < z.KeyLow || v.Note > z.KeyHigh { continue }
+        if z.Release || z.OneShot { return false }
+        if z.Position != ((v.Cycle % (z.Count as u64)) as u8) { continue }
+        if low == b.Stop {
+            low = i
+        } else if high != b.Stop || z.Layer == zones[low].Layer {
+            return false
+        } else if z.Layer < zones[low].Layer {
+            high = low
+            low = i
+        } else {
+            high = i
+        }
+    }
+    if low == b.Stop { return false }
+    // With one recorded layer there is no second take to blend in.
+    // Keep the velocity-scaled attack for every pressure value.
+    v.Expressive = true
+    if high == b.Stop { return true }
+    let soft = &zones[low]
+    let hard = &zones[high]
+    let range = (hard.Layer - soft.Layer) as f64
+    v.Pressure = math.ClampF64(((v.Velocity as f64) - (soft.Layer as f64)) / range, 0.0, 1.0)
+    v.Target = v.Pressure
+    v.Alpha = 1.0 - math.ExpF64(-1.0 / (0.03 * (p.Rate as f64)))
+    var gain = p.Options.Gain
+    if !p.Recorded { gain *= (v.Velocity as f64) / 127.0 }
+    else if v.Velocity < soft.Layer { gain *= (v.Velocity as f64) / (soft.Layer as f64) }
+    v.Attack[0] = start_stream(low, v.Note, p.Rate, p.Options.TuneCents, v.Cents, gain * soft.Gain)
+    v.Attack[1] = start_stream(high, v.Note, p.Rate, p.Options.TuneCents, v.Cents, gain * hard.Gain)
+    return true
+}
+
+func Pressure(track: usize, note: u8, amount: f32) -> bool {
+    if !ready(track) || !(amount >= 0.0 && amount <= 1.0) { return false }
+    let p = &mut players[track]
+    var found = false
+    for i in 0..p.Options.Voices {
+        let v = &mut p.Slots[i]
+        if v.Active && !v.Off && v.Note == note && v.Expressive {
+            if p.Section.Count > 1 && v.Gate != p.Section.Started[note as usize] { continue }
+            v.Target = amount as f64
+            if p.Section.Count <= 1 { return true }
+            found = true
+        }
+    }
+    return found
+}

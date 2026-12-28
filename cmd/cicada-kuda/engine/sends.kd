@@ -17,7 +17,7 @@ struct SendState {
     Second: u32,
 }
 
-var send_states: [16]SendState
+var send_states: [32]SendState
 
 func reset_sends(track: usize, route: &schedule.TrackRoute) {
     var s: SendState

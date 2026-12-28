@@ -62,7 +62,7 @@ struct modal_track {
 
 var modal: modal_track
 
-var modal_saved: [16]modal_track
+var modal_saved: [32]modal_track
 
 func is_modal(kind: u32) -> bool {
     return kind >= 25 && kind <= 33

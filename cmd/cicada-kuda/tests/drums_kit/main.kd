@@ -237,10 +237,10 @@ func graphs() -> bool {
     ) {
         return false
     }
-    // Six eleven-lane kits would require 132 live and fading voices.
+    // Twelve eleven-lane kits would require 264 live and fading voices.
     if compile(
-        b"instrument tone { voice mono { out = sine(pitch) } } kit k { bd = tone sd = tone ch = tone oh = tone cp = tone rs = tone mt = tone ht = tone lt = tone cb = tone cy = tone } track t1 k {} track t2 k {} track t3 k {} track t4 k {} track t5 k {} track t6 k {} scene s { t1 = off } song { s }",
-    ) || schedule.Error() != "graph voices and kit retriggers exceed 128 slots" {
+        b"instrument tone { voice mono { out = sine(pitch) } } kit k { bd = tone sd = tone ch = tone oh = tone cp = tone rs = tone mt = tone ht = tone lt = tone cb = tone cy = tone } track t1 k {} track t2 k {} track t3 k {} track t4 k {} track t5 k {} track t6 k {} track t7 k {} track t8 k {} track t9 k {} track t10 k {} track t11 k {} track t12 k {} scene s { t1 = off } song { s }",
+    ) || schedule.Error() != "graph voices and kit retriggers exceed 256 slots" {
         return false
     }
     if !compile(
@@ -248,7 +248,7 @@ func graphs() -> bool {
     ) {
         return false
     }
-    if schedule.KitSlot(0, 0) != 128 || schedule.KitSlot(1, 0) != 2 || schedule.KitSlot(2, 0) != 4 {
+    if schedule.KitSlot(0, 0) != 256 || schedule.KitSlot(1, 0) != 2 || schedule.KitSlot(2, 0) != 4 {
         return false
     }
     let g = schedule.KitGraph(1, 0)

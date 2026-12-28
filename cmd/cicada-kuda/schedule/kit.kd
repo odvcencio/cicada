@@ -13,16 +13,16 @@ var kits: [32]KitDecl
 
 var kit_count: usize
 
-var kit_bound: [16]bool
+var kit_bound: [32]bool
 
-var kit_controls: [16]drums.Kit
+var kit_controls: [32]drums.Kit
 
 struct LaneControls {
     Values: [128]f32,
     Set: [128]bool,
 }
 
-var lane_overrides: [16][11]LaneControls
+var lane_overrides: [32][11]LaneControls
 
 func reset_kits() {
     kit_count = 0
@@ -50,7 +50,7 @@ func sampled_lane(kit: &mut drums.Kit, lane: str, target: str) -> bool {
         return false
     }
     let id = find_sampler(str.slice(target, 0, dot - 1))
-    if id == pack_count {
+    if id == pack_count || packs[id].Players != 1 || packs[id].Attack >= 0.0 || packs[id].Release >= 0.0 {
         return false
     }
     let key = str.slice(target, dot, target.len)
@@ -235,15 +235,15 @@ func KitChokesOpen(track: usize) -> bool {
     return kind == 1 || kind == 3
 }
 
-// The engine shares 128 slots across ordinary graph tracks and kit
+// The engine shares 256 slots across ordinary graph tracks and kit
 // strikes. A mono track uses its first slot, a chord pool four, and
 // a poly synth eight. Claim complete pairs for live and fading hits
 // before rendering, independent of which tracks happen to be muted.
-var kit_slots: [16][11]usize
+var kit_slots: [32][11]usize
 
 func graph_pair(start: usize) -> usize {
     var id = start
-    while id < 128 {
+    while id < 256 {
         let track = id / 8
         if track >= track_count || tracks[track].Kind != 41 {
             return id
@@ -257,7 +257,7 @@ func graph_pair(start: usize) -> usize {
         }
         id += 2
     }
-    return 128
+    return 256
 }
 
 func plan_kit_slots() -> bool {
@@ -269,8 +269,8 @@ func plan_kit_slots() -> bool {
         for i in 0..11 {
             if kit_controls[track].Bindings[i].Kind == 3 {
                 let id = graph_pair(next)
-                if id == 128 {
-                    return reject("graph voices and kit retriggers exceed 128 slots")
+                if id == 256 {
+                    return reject("graph voices and kit retriggers exceed 256 slots")
                 }
                 kit_slots[track][i] = id
                 next = id + 2
@@ -282,7 +282,7 @@ func plan_kit_slots() -> bool {
 
 func KitSlot(track: usize, lane: usize) -> usize {
     if Kind(track) != 1 || !kit_bound[track] || lane >= 11 || kit_controls[track].Bindings[lane].Kind != 3 {
-        return 128
+        return 256
     }
     return kit_slots[track][lane]
 }

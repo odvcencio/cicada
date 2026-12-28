@@ -23,7 +23,7 @@ struct string_track {
 
 var divider: string_track
 
-var strings_saved: [16]string_track
+var strings_saved: [32]string_track
 
 var string_steps: [12]u64
 

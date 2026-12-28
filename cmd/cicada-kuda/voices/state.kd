@@ -23,7 +23,7 @@ struct keyboard_page {
     Delay: [8192]f32,
 }
 
-var pages: [16]keyboard_page
+var pages: [32]keyboard_page
 
 @assert_fact(allocates == none)
 func Save(slot: usize) {

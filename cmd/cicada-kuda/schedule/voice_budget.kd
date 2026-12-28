@@ -1,0 +1,118 @@
+// The native limit applies to reservations across the whole score, even
+// when a track is muted or two tracks never sound in the same scene.
+pkg cicada.schedule
+
+// A sampled kit shares each sampler pool among its lanes. Another track
+// using the same kit still gets its own pools and independent note state.
+func kit_reservation(track: usize) -> usize {
+    var counted: [32]bool
+    var voices = 0usize
+    for lane in 0..kit_controls[track].Bindings.len {
+        let binding = &kit_controls[track].Bindings[lane]
+        if binding.Kind == 4 {
+            if !counted[binding.Profile] {
+                counted[binding.Profile] = true
+                voices += binding.Voices
+            }
+        } else if binding.Kind != 0 {
+            voices += 1
+        }
+    }
+    return voices
+}
+
+func track_reservation(track: usize, hits: []u32) -> usize {
+    let kind = tracks[track].Kind
+    if kind == 1 {
+        if kit_bound[track] {
+            return kit_reservation(track)
+        }
+        // Six legacy drum lanes are always present. Added lanes need
+        // either an authored control or a hit in any bound pattern.
+        var used = 0u32
+        for scene in 0..scene_count {
+            let slot = scenes[scene].Bindings[track]
+            if slot >= 2 {
+                used = used | hits[slot - 2]
+            }
+        }
+        if chain_nodes[track] != 0 {
+            for i in 0..runs[track].Count {
+                used = used | hits[runs[track].Slots[i] - 2]
+            }
+        }
+        for i in 0..placement_count {
+            if placements[i].Track == track {
+                used = used | hits[placements[i].Slot - 2]
+            }
+        }
+        var voices = 6usize
+        for lane in 6..11 {
+            if drum_settings[track].lanes[lane].mask != 0 || (used & (1u32 << (lane as u32))) != 0 {
+                voices += 1
+            }
+        }
+        return voices
+    }
+    // All tracks of one authored instrument share its choice of pool
+    // size. Each track owns the selected one, four or eight voices.
+    if kind == 41 {
+        let spec = &instruments[instrument_tracks[track]].Spec
+        if !spec.Poly {
+            return 1
+        }
+        if spec.Chords {
+            return 4
+        }
+        return 8
+    }
+    if kind == 42 {
+        return tracks[track].Voices
+    }
+    // Wavetable, granular and modal instruments have fixed capacities.
+    if kind == 34 {
+        return 12
+    }
+    if kind == 35 {
+        return 6
+    }
+    // Keyboard tracks default to eight slots, including piano.
+    if kind >= 25 && kind <= 33 {
+        return 4
+    }
+    if kind >= 2 && kind <= 24 && kind != 6 {
+        if tracks[track].Voices != 0 {
+            return tracks[track].Voices
+        }
+        return 8
+    }
+    // Acid, guitar and audio tracks each reserve a single voice.
+    return 1
+}
+
+func validate_voice_budget() -> bool {
+    var hits: [128]u32
+    for p in 0..pattern_count {
+        if !patterns[p].Drums || !patterns[p].Used {
+            continue
+        }
+        if !load_pattern(p) {
+            return false
+        }
+        for i in 0..length {
+            for lane in 6..11 {
+                if cells[i].Velocity[lane] != 0 {
+                    hits[p] = hits[p] | (1u32 << (lane as u32))
+                }
+            }
+        }
+    }
+    var total = 0usize
+    for track in 0..track_count {
+        total += track_reservation(track, hits[..])
+        if total > 256 {
+            return reject("project exceeds 256 allocated voices")
+        }
+    }
+    return true
+}

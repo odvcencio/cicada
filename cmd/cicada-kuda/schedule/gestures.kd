@@ -1,6 +1,9 @@
 pkg cicada.schedule
 
-import std.text
+import (
+    cicada.sampler
+    std.text
+)
 
 // One complete expression snapshot per cell. A dot repeats the previous
 // value of its row. Bend and vibrato use cents, pressure and timbre 0..1.
@@ -192,18 +195,29 @@ func note_gestures(node: usize, kind: u32, note: &mut TimedNote) -> bool {
     let i0 = child(node, 4)
     if i0 == 0 { return true }
     var i = i0
-    if tree[i].Kind == N_IDENTIFIER {
+    if kind == 42 && tree[i].Kind == N_IDENTIFIER && gesture_argument(child(node, 3), i) == "articulation" {
+        note.Articulation = sampler.Technique(source_text(i))
+        if note.Articulation == 0 { return reject("unsupported sampler articulation") }
+        i = tree[i].After
+    } else if tree[i].Kind == N_IDENTIFIER {
         if gesture_argument(child(node, 3), i) != "group" { return reject("unsupported performed articulation") }
         let group = find_gesture_group(source_text(i))
         if group == gesture_group_count { return reject("unknown gesture group") }
         note.Group = (group + 1) as u16
         i = tree[i].After
     }
-    if kind != 6 && kind != 41 { return reject("gestures require acid or an authored synth") }
+    if kind == 42 && note.Group != 0 { return reject("sampler gestures must address an individual note") }
+    if kind != 6 && kind != 41 && kind != 42 { return reject("gestures require acid, a sampler or an authored synth") }
     note.First = expression_count
     while i < tree[node].After {
         if tree[i].Kind != N_PERFORMED_EXPRESSION { return reject("unsupported performed articulation") }
         if !read_gesture(i, note.First, note.End - note.Start, false) { return false }
+        if kind == 42 {
+            let e = expression_points[expression_count - 1].Value
+            if e.Bend != 0.0 || e.Timbre != 0.5 || e.Vibrato != 0.0 {
+                return reject("sampler gestures support pressure only")
+            }
+        }
         i = tree[i].After
     }
     note.After = expression_count

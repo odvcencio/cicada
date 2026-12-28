@@ -4,6 +4,7 @@ pkg cicada.engine
 
 import (
     cicada.acid
+    cicada.neural
     cicada.schedule
     graphdsp
     kudadsp
@@ -50,9 +51,11 @@ struct slot {
 // A span ends at the next 256-sample denormal sweep.
 var program: [128]schedule.GraphNode
 var spec: schedule.GraphSpec
-var slots: [128]slot
-var states: [128][128]node_state
-var rings: [128][16384]f32
+var slots: [256]slot
+var states: [256][128]node_state
+var rings: [256][16384]f32
+var amps: [256][32]neural.Amp
+var reeds: [256][32]neural.Reed
 struct signal {
     Samples: [256]f32,
 }
@@ -60,14 +63,14 @@ struct signal {
 var columns: [128]signal
 var graph_sum: [256]f64
 var taps: [43]f64
-var serial: [16]usize
+var serial: [32]usize
 var voice_count: usize
 var spread: bool
 var glide_alpha: f64
 var graph_rate: u32
-var stolen: [16][128]usize
-var pool_tail: [16]f32
-var pool_fade: [16]usize
+var stolen: [32][128]usize
+var pool_tail: [32]f32
+var pool_fade: [32]usize
 var fade_frames: usize
 var release_frames: usize
 var tail_frames: usize
@@ -80,6 +83,9 @@ func clear_slot(id: usize, keep_noise: bool) {
         var seed = ((((i + 1) as u64) * 0x9e3779b9u64) as u32) ^ 0xa5a5a5a5u32
         if keep_noise { seed = states[id][i].Noise }
         states[id][i] = node_state.{ Noise: seed }
+        let node = program[i]
+        if node.Op == .NeuralAmp { amps[id][node.Ring] = neural.Amp.{} }
+        if node.Op == .Ddsp { neural.Reset(&mut reeds[id][node.Ring], graph_rate) }
     }
     for i in 0..spec.Rings * 4096 { rings[id][i] = 0.0 }
 }
@@ -91,12 +97,12 @@ struct graph_motion {
     Target: f32,
 }
 
-var motions: [16][8]graph_motion
-var motion_count: [16]usize
+var motions: [32][8]graph_motion
+var motion_count: [32]usize
 var motion_alpha: f32
 var graph_lines: [8]signal
 var graph_columns: [128]usize
-var graph_values: [16][128]f32
+var graph_values: [32][128]f32
 
 func graph_change(track: usize, lane: u32, value: f32) -> bool {
     let i = lane as usize
@@ -295,6 +301,9 @@ func graph_trigger(track: usize, first: usize, event: schedule.Event) {
             phase_seed = (((phase_seed as u64) * 1664525u64) + 1013904223u64) as u32
             states[id][i].Position = (phase_seed as f64) / 4294967296.0
         }
+        // A note retriggers the reed. Keep a mono amplifier's recent
+        // samples until they naturally leave its causal history.
+        if op == .Ddsp && !spec.Poly { neural.Reset(&mut reeds[id][program[i].Ring], graph_rate) }
         if program[i].Op == .Env { states[id][i].Curve.Level = 1.0 }
         if program[i].Op == .Adsr { states[id][i].Envelope = graphdsp.AdsrState.{} }
     }
@@ -326,6 +335,10 @@ func process_node(id: usize, i: usize, count: usize, rate: f32, s: &mut node_sta
         kudadsp.Blend(a, b, c, dst)
     } else if op == .Clamp {
         graphdsp.Clamp(a, b, c, dst)
+    } else if op == .NeuralAmp {
+        neural.Amplify(&mut amps[id][n.Ring], a, b, dst)
+    } else if op == .Ddsp {
+        neural.Synthesize(&mut reeds[id][n.Ring], a, b, dst, spec.Quality)
     } else if op == .Tanh {
         synthdsp.Tanh(a, dst)
     } else if op == .Exp2 {

@@ -42,7 +42,7 @@ var automation_nodes: [32]usize
 var automation_lanes: [48]AutomationLane
 var automation_prepared: usize
 var automation_count: usize
-var automation_values: [8192]AutomationValue
+var automation_values: [131072]AutomationValue
 var automation_used: usize
 var automation_grid_steps: usize
 
@@ -190,7 +190,7 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
         }
     } else if fx != effect_count {
         let kind = effects[fx].Params.Kind
-        lane.Target = 16 + fx
+        lane.Target = FX_TARGET + fx
         if (kind == Delay || kind == Tape) && field == "highpass" {
             lane.Kind = HighpassChange
             lane.Low = 20.0
@@ -253,8 +253,8 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
         let n = text.ParseF64(value.bytes()[..value.len - 2])
         if !n.ok || n.consumed + 2 != value.len { return reject("invalid automation level") }
         point.Value = n.val
-    } else if lane.Mapping == 0 && lane.Target >= 16 {
-        var patch = Insert.{ Kind: effects[lane.Target - 16].Params.Kind }
+    } else if lane.Mapping == 0 && lane.Target >= FX_TARGET {
+        var patch = Insert.{ Kind: effects[lane.Target - FX_TARGET].Params.Kind }
         var key = "mix"
         if lane.Kind == DecayChange { key = "decay" }
         if lane.Kind == WowChange { key = "wow" }
@@ -336,7 +336,7 @@ func emit_automation(lane: &AutomationLane, tick: usize, value: f64, endpoint: b
         }
         if previous.Value == exact { return true }
     }
-    if automation_used == automation_values.len { return reject("more than 8192 prepared controls") }
+    if automation_used == automation_values.len { return reject("more than 131072 prepared controls") }
     let measure = control_measure(lane, exact)
     automation_values[automation_used] = AutomationValue.{ Tick: tick, Value: exact, Measure: measure }
     automation_used += 1

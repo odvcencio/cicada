@@ -12,7 +12,7 @@ struct fm_settings {
     Seen: [111]bool,
 }
 
-var fm_tracks: [16]fm_settings
+var fm_tracks: [32]fm_settings
 
 func fm_kind(kind: u32) -> bool {
     return voices.IsFm(kind)

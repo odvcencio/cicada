@@ -121,7 +121,7 @@ func live_lookup(node: usize, kind: u32, key: str) -> bool {
 }
 
 func live_layers(node: usize, rules: []mut bool) -> bool {
-    var seen: [16]bool
+    var seen: [32]bool
     var thresholds: [3]f64
     var n = 0usize
     var i = tree[child(node, 0)].After
@@ -160,7 +160,7 @@ func validate_live(node: usize) -> bool {
     var states = 0usize
     var stingers = 0usize
     var transitions = 0usize
-    var layers: [16]bool
+    var layers: [32]bool
     var phrase = false
     var i = node + 1
     while i < tree[node].After {

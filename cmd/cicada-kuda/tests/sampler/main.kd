@@ -35,35 +35,35 @@ func admission() -> bool {
     z[0] = region(0, 64)
     z[0].Count = 2
     z[1] = z[0]
-    if sampler.AddPCM(&c, z[..1], pcm[..], pcm[..0]) != 16 {
+    if sampler.AddPCM(&c, z[..1], pcm[..], pcm[..0]) != sampler.BankLimit {
         return false
     }
-    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != sampler.BankLimit {
         return false
     }
     z[1].Position = 1
-    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..4]) != 16 {
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..4]) != sampler.BankLimit {
         return false
     }
     z[1].End = 65
-    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != sampler.BankLimit {
         return false
     }
     z[1].End = 64
     z[1].Loop = true
     z[1].LoopEnd = 64
     z[1].Crossfade = 33
-    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != sampler.BankLimit {
         return false
     }
     z[1].Crossfade = 0
     pcm[0] = math.f32_from_bits(0x7f800000u32)
-    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != 16 {
+    if sampler.AddPCM(&c, z[..], pcm[..], pcm[..0]) != sampler.BankLimit {
         return false
     }
     pcm[0] = 0.0
     let id = sampler.AddPCM(&c, z[..], pcm[..], pcm[..0])
-    if id != 0 || sampler.Begin(16, id, 48000, 0) || sampler.Begin(0, id, 12000, 0) || sampler.Begin(0, id, 48000, 65) || sampler.Begin(0, 16, 48000, 0) {
+    if id != 0 || sampler.Begin(32, id, 48000, 0) || sampler.Begin(0, id, 12000, 0) || sampler.Begin(0, id, 48000, 65) || sampler.Begin(0, sampler.BankLimit, 48000, 0) {
         return false
     }
     if !sampler.Begin(0, id, 48000, 0) || sampler.NoteOn(0, 61, 80) || sampler.NoteOn(0, 60, 128) || !sampler.NoteOn(0, 60, 0) {
@@ -421,7 +421,65 @@ func sample_kit() -> bool {
     return r[127] == ((48.0 / 127.0) as f32)
 }
 
+// A technique can cover the same key as the default recording. Use
+// opposite signs so a wrong layer, release or onset is easy to detect.
+func techniques() -> bool {
+    sampler.ResetBanks()
+    var pcm: [2048]f32
+    for i in 0..1024 {
+        pcm[i] = 1.0
+        pcm[1024 + i] = -1.0
+    }
+    var z: [2]sampler.Zone
+    z[0] = region(0, 1024)
+    z[1] = region(1024, 2048)
+    z[1].Group = 1
+    z[1].Articulation = sampler.Pizzicato
+    var c = config()
+    c.Release = 200.0
+    let bank = sampler.AddPCM(&c, z[..2], pcm[..], pcm[..0])
+    var l: [512]f32
+    var r: [512]f32
+    if !sampler.Begin(0, bank, 48000, 0) || sampler.Perform(0, 60, 127, sampler.Tremolo, false) { return false }
+    if !sampler.Perform(0, 60, 127, sampler.Pizzicato, false) || !sampler.Block(0, l[..], r[..]) { return false }
+    if l[511] != -1.0 || r[511] != -1.0 { return false }
+    // Two sustained recordings. Both readers run while one is silent.
+    sampler.ResetBanks()
+    for i in 0..2 {
+        z[i].Articulation = sampler.Tremolo
+        z[i].Group = 0
+        z[i].Loop = true
+        z[i].LoopStart = z[i].Start
+        z[i].LoopEnd = z[i].End
+    }
+    z[0].Layer = 32
+    z[1].Layer = 96
+    let held = sampler.AddPCM(&c, z[..2], pcm[..], pcm[..0])
+    if !sampler.Begin(0, held, 48000, 0) || !sampler.Perform(0, 60, 32, sampler.Tremolo, true) { return false }
+    if !sampler.Block(0, l[..], r[..]) || l[511] != 1.0 { return false }
+    if !sampler.Pressure(0, 60, 1.0) || sampler.Pressure(0, 60, 1.1) { return false }
+    for k in 0..3 {
+        if !sampler.Block(0, l[..], r[..]) { return false }
+        if k == 0 && (l[0] < 0.998 || l[0] >= 1.0) { return false }
+    }
+    // 1440 frames at 48 kHz is one 30 ms time constant.
+    if l[415] < -0.265 || l[415] > -0.263 { return false }
+    // A legato join between identical sustained signals is level.
+    sampler.ResetBanks()
+    z[0].Articulation = 0
+    let bowed = sampler.AddPCM(&c, z[..1], pcm[..], pcm[..0])
+    if !sampler.Begin(0, bowed, 48000, 0) || !sampler.NoteOn(0, 60, 127) || !sampler.Block(0, l[..], r[..]) { return false }
+    if !sampler.Perform(0, 60, 127, sampler.Legato, false) { return false }
+    for k in 0..4 {
+        if !sampler.Block(0, l[..], r[..]) { return false }
+        for i in 0..l.len { if l[i] < 0.99999 || l[i] > 1.00001 { return false } }
+    }
+    return true
+}
+
 func main() -> i32 {
+    if !techniques() { return 8 }
+    if !section_checks() { return 9 }
     if !admission() {
         return 1
     }

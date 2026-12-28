@@ -49,7 +49,7 @@ func hit_modifiers(token: str, cell: &mut Cell, lane: usize) -> bool {
 
 var pattern_seed: u64
 var humanize: u64
-var requested_slots: [64]usize
+var requested_slots: [128]usize
 
 func melodic_step(node: usize, octave: i32) -> bool {
     let token = source_text(node)
@@ -237,7 +237,7 @@ struct Timing {
     Performance: bool,
 }
 
-var timings: [64]Timing
+var timings: [128]Timing
 var shift: i32
 var note_delay: usize
 var even_delay: [11]usize

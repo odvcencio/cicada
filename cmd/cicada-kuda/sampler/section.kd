@@ -1,0 +1,127 @@
+// Seats share one bounded voice reserve. Their prior note IDs survive
+// slot reuse, so a legato transition cannot join a stolen voice.
+pkg cicada.sampler
+
+import lib.math
+
+struct seat {
+    Last: u64,
+    Left: f64,
+    Right: f64,
+}
+
+struct section {
+    Seats: [16]seat,
+    Started: [128]u64,
+    Ended: [128]u64,
+    Count: usize,
+}
+
+// Attack and release are milliseconds. Pass -1 to retain each manifest
+// setting. For multiple seats the caller folds the track name into seed.
+func BeginSection(
+    track: usize,
+    index: usize,
+    rate: u32,
+    count: usize,
+    seats: usize,
+    attack: f64,
+    release: f64,
+    seed: u64,
+) -> bool {
+    if track >= players.len { return false }
+    let p = &mut players[track]
+    p.Rate = 0
+    var config = Settings(index)
+    if count != 0 { config.Voices = count }
+    if config.Voices > 32 || seats == 0 || seats > 16 || seats > config.Voices { return false }
+    if attack != -1.0 {
+        if !(attack >= 0.0 && attack <= 5000.0) { return false }
+        config.Attack = attack
+    }
+    if release != -1.0 {
+        if !(release >= 1.0 && release <= 10000.0) { return false }
+        config.Release = release
+    }
+    config.Seed = seed
+    if seats > 1 {
+        config.Cents = math.max(config.Cents, 5.5)
+        config.DelayMS = math.max(config.DelayMS, 18.0)
+        config.Velocity = math.max(config.Velocity, 3.0)
+    }
+    // Prepare resampling bands after widening the tuning range.
+    if !configure_bank(p, index, rate, config) { return false }
+    if seats > 1 {
+        p.Section.Count = seats
+        let gain = 4.0 / ((seats + 3) as f64)
+        for i in 0..seats {
+            let pan = 0.42 * (((2 * i) as f64) / ((seats - 1) as f64) - 1.0)
+            p.Section.Seats[i] = seat.{
+                Left: gain * (1.0 - math.max(0.0, pan)),
+                Right: gain * (1.0 + math.min(0.0, pan)),
+            }
+        }
+        for i in 0..128 {
+            p.Section.Started[i] = 0
+            p.Section.Ended[i] = 0
+        }
+    }
+    return true
+}
+
+// Three draws per seat advance the track-local humanization stream.
+// A joined note enters a seeded part of its sustain without taking a
+// fourth draw. Both pressure layers start at the same relative phase.
+func sustain_phase(v: &mut slot, seed: u64, velocity: u8) {
+    let a = ((v.Note as u64) + 1) * 0x9e3779b97f4a7c15u64
+    let b = ((velocity as u64) + 1) * 0xbf58476d1ce4e5b9u64
+    let c = 0x94d049bb133111ebu64 * 3u64
+    let phase = 0.5 + 0.5 * unit_draw(seed ^ a ^ b ^ c)
+    for i in 0..2 {
+        let reader = &mut v.Attack[i]
+        if !reader.Active { continue }
+        let z = &zones[reader.Region]
+        if !z.Loop { continue }
+        let length = z.LoopEnd - z.LoopStart - z.Crossfade
+        reader.Phase = z.LoopStart as f64
+        if length > 1 {
+            let offset = phase * ((length - 1) as f64)
+            reader.Phase = ((z.LoopStart + z.Crossfade) as f64) + offset
+        }
+        reader.Wrapped = z.Crossfade == 0
+    }
+}
+
+func play_section(p: &mut player, note: u8, velocity: u8, articulation: u8, expressive: bool) -> bool {
+    let key = note as usize
+    if p.Serial > 18446744073709551615u64 - (p.Section.Count as u64) { return false }
+    let gate = p.Section.Started[key] + 1
+    for i in 0..p.Section.Count {
+        let chair = p.Section.Seats[i]
+        let before = p.Serial
+        if !strike_seat(p, note, velocity, chair.Left, chair.Right, articulation, expressive, chair.Last, gate) {
+            for j in 0..p.Options.Voices {
+                if p.Slots[j].Note == note && p.Slots[j].Gate == gate { release_key(p, j) }
+            }
+            return false
+        }
+        if p.Serial != before { p.Section.Seats[i].Last = p.Serial }
+    }
+    p.Section.Started[key] = gate
+    return true
+}
+
+// Even a fully stolen gate consumes its own key-up. Never release its
+// replacement, including a second attack of the same pitch.
+func lift_section(p: &mut player, note: u8) {
+    let key = note as usize
+    if key >= 128 || p.Section.Ended[key] == p.Section.Started[key] { return }
+    p.Section.Ended[key] += 1
+    let gate = p.Section.Ended[key]
+    for i in 0..p.Options.Voices {
+        let v = &mut p.Slots[i]
+        if !v.Active || v.Off || v.Note != note || v.Gate != gate || zones[v.Attack[0].Region].OneShot { continue }
+        if p.Down { v.Deferred = true }
+        else { release_key(p, i) }
+    }
+}

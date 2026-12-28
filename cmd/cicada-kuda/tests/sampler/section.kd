@@ -1,0 +1,175 @@
+pkg samplertest
+
+import (
+    cicada.sampler
+    lib.math
+)
+
+func seat_near(actual: f32, expected: f64) -> bool {
+    return math.abs((actual as f64) - expected) < 0.00001
+}
+
+func section_limits(bank: usize) -> bool {
+    if !sampler.BeginSection(31, bank, 48000, 32, 16, 5000.0, 10000.0, 1) { return false }
+    if sampler.BeginSection(32, bank, 48000, 32, 16, -1.0, -1.0, 0) { return false }
+    if sampler.BeginSection(31, bank, 48000, 32, 17, -1.0, -1.0, 0) { return false }
+    if sampler.NoteOn(31, 60, 100) { return false }
+    if sampler.BeginSection(0, bank, 48000, 32, 0, -1.0, -1.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 33, 1, -1.0, -1.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 15, 16, -1.0, -1.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 4, 1, -0.5, 1.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 4, 1, 5000.1, 1.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 4, 1, 0.0, 0.0, 0) { return false }
+    if sampler.BeginSection(0, bank, 48000, 4, 1, 0.0, 10000.1, 0) { return false }
+    if !sampler.BeginSection(0, bank, 48000, 0, 1, 0.0, 1.0, 0) { return false }
+    let original = sampler.Settings(bank)
+    return original.Attack == 0.0 && original.Release == 2.0 && original.DelayMS == 0.0
+}
+
+// A constant loop removes pitch from the measurement. With seed zero,
+// two chairs draw velocities 102 and 103 and delays 22 and 282 frames.
+// Each carries 4/5 direct gain and 58 percent in the opposite channel.
+func section_timing(bank: usize) -> bool {
+    if !sampler.BeginSection(0, bank, 48000, 4, 2, 4.0, 3.0, 0) { return false }
+    if !sampler.Perform(0, 60, 100, 0, true) { return false }
+    if !sampler.Pressure(0, 60, 1.0) { return false }
+    var l: [512]f32
+    var r: [512]f32
+    if !sampler.Block(0, l[..], r[..]) { return false }
+    for i in 0..22 { if l[i] != 0.0 || r[i] != 0.0 { return false } }
+    let a = 0.8 * 102.0 / 127.0
+    let b = 0.8 * 103.0 / 127.0
+    if !seat_near(l[22], a / 192.0) || !seat_near(r[22], 0.58 * a / 192.0) { return false }
+    if !seat_near(l[117], 0.5 * a) || !seat_near(l[213], a) { return false }
+    if !seat_near(r[281], 0.58 * a) || !seat_near(r[282], 0.58 * a + b / 192.0) { return false }
+    let left = a + b * 0.58
+    let right = a * 0.58 + b
+    if !seat_near(l[511], left) || !seat_near(r[511], right) { return false }
+    sampler.Pedal(0, true)
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) || !seat_near(l[511], left) { return false }
+    sampler.Pedal(0, false)
+    if !sampler.Block(0, l[..], r[..]) { return false }
+    if !seat_near(l[71], left * 0.5) || !seat_near(r[71], right * 0.5) { return false }
+    return l[142] > 0.0 && r[142] > 0.0 && l[143] == 0.0 && r[143] == 0.0
+}
+
+func section_gates(bank: usize) -> bool {
+    var l: [1728]f32
+    var r: [1728]f32
+    if !sampler.BeginSection(0, bank, 48000, 4, 2, -1.0, -1.0, 0) { return false }
+    if !sampler.NoteOn(0, 60, 100) || !sampler.Block(0, l[..], r[..]) { return false }
+    if !sampler.Perform(0, 60, 100, sampler.Legato, false) { return false }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) { return false }
+    // Halfway through the 36 ms join, the left chair has blended
+    // velocity 102 into 98. The right chair stayed at 103.
+    let gain = 0.8 / 127.0
+    if !seat_near(l[863], gain * (100.0 + 0.58 * 103.0)) { return false }
+    if !seat_near(r[863], gain * (0.58 * 100.0 + 103.0)) { return false }
+    if !seat_near(l[1727], gain * (98.0 + 0.58 * 103.0)) { return false }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) || l[95] != 0.0 || r[95] != 0.0 { return false }
+    // With no spare slots, gate two steals both voices. The first
+    // key-up must leave the replacement pair ringing.
+    if !sampler.BeginSection(0, bank, 48000, 2, 2, -1.0, -1.0, 0) { return false }
+    if !sampler.NoteOn(0, 60, 100) || !sampler.Block(0, l[..], r[..]) { return false }
+    if !sampler.NoteOn(0, 60, 100) { return false }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) || !seat_near(l[1727], gain * (98.0 + 0.58 * 103.0)) { return false }
+    sampler.NoteOff(0, 60)
+    return sampler.Block(0, l[..], r[..]) && l[95] == 0.0 && r[95] == 0.0
+}
+
+// Mark two small windows of the sustain with opposite signs. The
+// second note's chairs enter at phase 418.814 and 2502.991. After
+// 1727 advances their centres are 2148.8 and 4228.9, respectively.
+func section_phases() -> bool {
+    var pcm: [8192]f32
+    for i in 0..256 {
+        pcm[2048 + i] = 1.0
+        pcm[4096 + i] = -1.0
+    }
+    var z: [1]sampler.Zone
+    z[0] = region(0, pcm.len)
+    z[0].Loop = true
+    z[0].LoopStart = 256
+    z[0].LoopEnd = pcm.len
+    z[0].Crossfade = 32
+    let c = config()
+    let bank = sampler.AddPCM(&c, z[..], pcm[..], pcm[..0])
+    var l: [1728]f32
+    var r: [1728]f32
+    for i in 0..2 {
+        if !sampler.BeginSection(0, bank, 48000, 4, 2, 4.0, 3.0, 0) { return false }
+        if sampler.NoteOn(0, 61, 100) { return false }
+        if !sampler.NoteOn(0, 60, 100) || !sampler.Block(0, l[..], r[..]) { return false }
+        sampler.NoteOff(0, 60)
+        if !sampler.Perform(0, 60, 100, sampler.Legato, false) { return false }
+        if !sampler.Block(0, l[..], r[..]) { return false }
+        let gain = 0.8 / 127.0
+        if !seat_near(l[1727], gain * (98.0 - 0.58 * 103.0)) { return false }
+        if !seat_near(r[1727], gain * (0.58 * 98.0 - 103.0)) { return false }
+    }
+    return true
+}
+
+func section_layers(bank: usize) -> bool {
+    var l: [4096]f32
+    var r: [4096]f32
+    var a: [4096]f32
+    var b: [4096]f32
+    // At frame 22 the first chair has taken just one smoothing step.
+    // The 22 silent frames must not move its two-layer crossfade.
+    if !sampler.BeginSection(0, bank, 48000, 4, 2, -1.0, -1.0, 0) { return false }
+    if !sampler.Perform(0, 60, 100, 0, true) || !sampler.Pressure(0, 60, 0.0) { return false }
+    if !sampler.Block(0, l[..23], r[..23]) { return false }
+    let first = (1.0 - 2.0 * math.ExpF64(-1.0 / 1440.0)) * 0.8 / 96.0
+    if !seat_near(l[22], first) || !seat_near(r[22], first * 0.58) { return false }
+    for track in 0..2 {
+        let id = track * 31
+        if !sampler.BeginSection(id, bank, 48000, 32, 16, 19.0, 146.0, 527) { return false }
+        if !sampler.Perform(id, 60, 32, 0, true) { return false }
+    }
+    if !sampler.Block(0, l[..], r[..]) { return false }
+    var offset = 0usize
+    while offset < a.len {
+        var stop = offset + 47
+        if stop > a.len { stop = a.len }
+        if !sampler.Block(31, a[offset..stop], b[offset..stop]) { return false }
+        offset = stop
+    }
+    var stereo = false
+    for i in 0..a.len {
+        if a[i] != l[i] || b[i] != r[i] { return false }
+        if a[i] != b[i] { stereo = true }
+    }
+    if !stereo || a[4095] <= 0.0 || b[4095] <= 0.0 { return false }
+    if !sampler.Pressure(31, 60, 1.0) || !sampler.Block(31, a[..], b[..]) { return false }
+    if a[4095] >= 0.0 || b[4095] >= 0.0 { return false }
+    if !sampler.Block(0, l[..], r[..]) { return false }
+    return l[4095] > 0.0 && r[4095] > 0.0
+}
+
+func section_checks() -> bool {
+    sampler.ResetBanks()
+    var pcm: [2048]f32
+    var z: [2]sampler.Zone
+    let c = config()
+    for i in 0..1024 {
+        pcm[i] = 1.0
+        pcm[1024 + i] = -1.0
+    }
+    for i in 0..2 {
+        z[i] = region(1024 * i, 1024 * (i + 1))
+        z[i].Loop = true
+        z[i].LoopStart = z[i].Start
+        z[i].LoopEnd = z[i].End
+    }
+    let mono = sampler.AddPCM(&c, z[..1], pcm[..], pcm[..0])
+    if !section_limits(mono) || !section_timing(mono) || !section_gates(mono) { return false }
+    z[0].Layer = 32
+    z[1].Layer = 96
+    let layers = sampler.AddPCM(&c, z[..], pcm[..], pcm[..0])
+    return section_layers(layers) && section_phases()
+}

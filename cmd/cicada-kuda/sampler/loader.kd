@@ -15,7 +15,7 @@ struct identity {
     Size: usize,
 }
 
-var loaded: [16]identity
+var loaded: [32]identity
 var decoded: [16777216]u8
 
 func ResetBanks() {

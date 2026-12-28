@@ -42,6 +42,8 @@ enum GraphOp : u8 {
     Timbre = 31,
     Bend = 32,
     Mod = 33,
+    Ddsp = 34,
+    NeuralAmp = 35,
 }
 
 func graph_op(name: str) -> GraphOp {
@@ -66,6 +68,8 @@ func graph_op(name: str) -> GraphOp {
     if name == "comb" { return GraphOp.Comb }
     if name == "delay" { return GraphOp.Delay }
     if name == "mix" { return GraphOp.Mix }
+    if name == "ddsp" { return GraphOp.Ddsp }
+    if name == "neural_amp" { return GraphOp.NeuralAmp }
     if name == "tanh" { return GraphOp.Tanh }
     if name == "exp2" { return GraphOp.Exp2 }
     if name == "clamp" { return GraphOp.Clamp }
@@ -88,7 +92,7 @@ struct Vibrato {
     Seen: u32,
 }
 
-var track_vibrato: [16]Vibrato
+var track_vibrato: [32]Vibrato
 
 func vibrato_option(v: &mut Vibrato, key: str, value: str) -> bool {
     let parsed = text.ParseF32Prefix(value.bytes())
@@ -134,9 +138,9 @@ struct instrument {
 
 var instruments: [64]instrument
 var instrument_count: usize
-var instrument_tracks: [16]usize
-var controls: [16][128]f32
-var overridden: [16][128]bool
+var instrument_tracks: [32]usize
+var controls: [32][128]f32
+var overridden: [32][128]bool
 var names: [256]usize
 var indices: [256]usize
 var bindings: usize
@@ -250,7 +254,8 @@ func signature(op: str) -> str {
     if op == "pm" { return "hau" }
     if op == "env" { return "gm" }
     if op == "adsr" { return "gmmum" }
-    if op == "pulse" { return "hu" }
+    if op == "pulse" || op == "ddsp" { return "hu" }
+    if op == "neural_amp" { return "au" }
     if op == "svf" || op == "ladder" || op == "diode" { return "ahu" }
     if op == "lowpass" || op == "highpass" { return "ah" }
     if op == "comb" { return "amuu" }
@@ -323,7 +328,10 @@ func expression(node: usize) -> usize {
     if name == "adsr" || name == "pulse" || name == "svf" { instruments[instrument_count].Spec.Quality = true }
     if name == "adsr" || name == "env" { instruments[instrument_count].Spec.Envelope = true }
     if name == "adsr" { instruments[instrument_count].Spec.Release = true }
-    if name == "delay" || name == "comb" {
+    if name == "ddsp" || name == "neural_amp" {
+        // Stateful graph nodes already have a bounded slot in 0..31.
+        n.Ring = instruments[instrument_count].Stateful - 1
+    } else if name == "delay" || name == "comb" {
         n.Ring = instruments[instrument_count].Spec.Rings
         if n.Ring == 4 { return invalid }
         instruments[instrument_count].Spec.Rings += 1

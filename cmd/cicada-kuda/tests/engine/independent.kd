@@ -99,7 +99,49 @@ func probe_rate(rate: usize) -> i32 {
     return 0
 }
 
+// A silent take lane must leave the neighboring synth untouched. Place
+// that synth at slot 31 and select the final pattern in a full table.
+func capacity() -> bool {
+    let prefix = b"tempo 120\ninstrument osc { voice mono { out = sine(pitch) * velocity * 0.2 } }\n"
+    let take = b"track mic00 audio {}\n"
+    let note = b"pattern p000 { a4 - - - - - - - - - - - - - - - }\n"
+    let lead = b"track lead osc {}\nscene listen { lead = p127 }\nsong { listen }\n"
+    var score: [10000]u8
+    var n = prefix.len
+    for j in 0..n { score[j] = prefix[j] }
+    for i in 0..31 {
+        for j in 0..take.len { score[n + j] = take[j] }
+        score[n + 9] = 48 + ((i / 10) as u8)
+        score[n + 10] = 48 + ((i % 10) as u8)
+        n += take.len
+    }
+    for i in 0..128 {
+        for j in 0..note.len { score[n + j] = note[j] }
+        score[n + 9] = 48 + ((i / 100) as u8)
+        score[n + 10] = 48 + (((i / 10) % 10) as u8)
+        score[n + 11] = 48 + ((i % 10) as u8)
+        n += note.len
+    }
+    for j in 0..lead.len { score[n + j] = lead[j] }
+    n += lead.len
+    if !compile_probe(score[..n], 48000) || schedule.Tracks() != 32 || schedule.Count(31) == 0 { return false }
+    var opts = engine.Defaults()
+    opts.Bits = 16
+    opts.Tail = 0
+    opts.Dither = false
+    if engine.Render(buffer[..], &opts) != 384068 || !tone(48000) { return false }
+    let extra = b"track overflow audio {}\n"
+    for j in 0..extra.len { score[n + j] = extra[j] }
+    if compile_probe(score[..n + extra.len], 48000) || schedule.Error() != "more than 32 tracks" { return false }
+    let excess = b"pattern more { . }\n"
+    for j in 0..excess.len { score[n + j] = excess[j] }
+    if compile_probe(score[..n + excess.len], 48000) || schedule.Error() != "more than 128 patterns" { return false }
+    return !compile_probe(b"track t audio {} pattern p { c4 } scene a { t = p } song { a }", 48000) &&
+        !compile_probe(b"track t audio { voices = 2 } scene a { t = off } song { a }", 48000)
+}
+
 func independent() -> i32 {
+    if !capacity() { return 45 }
     var rates: [3]usize = [44100usize, 48000usize, 96000usize]
     for i in 0..rates.len {
         let result = probe_rate(rates[i])

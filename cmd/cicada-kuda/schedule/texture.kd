@@ -10,7 +10,7 @@ struct texture_settings {
     Seen: [26]bool,
 }
 
-var textures: [16]texture_settings
+var textures: [32]texture_settings
 
 func reset_texture(track: usize, kind: u32) {
     textures[track] = texture_settings.{ Patch: voices.TextureDefaults(kind) }

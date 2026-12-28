@@ -16,7 +16,7 @@ struct Pattern {
 struct Scene {
     NameNode: usize,
     Node: usize,
-    Bindings: [16]usize,
+    Bindings: [32]usize,
 }
 
 struct Entry {
@@ -24,7 +24,7 @@ struct Entry {
     Bars: usize,
 }
 
-var patterns: [64]Pattern
+var patterns: [128]Pattern
 var scenes: [64]Scene
 var entries: [256]Entry
 var pattern_count: usize
@@ -111,7 +111,7 @@ func add_track(node: usize) -> bool {
         kind = source_text(child(voice, 1))
         if kind == "acid" || kind == "drums" { return reject("unknown std/keys preset") }
     }
-    if track_count >= tracks.len { return reject("more than 16 tracks") }
+    if track_count >= tracks.len { return reject("more than 32 tracks") }
     if find_track(name) != track_count { return reject("duplicate track name") }
     var t = Track.{ NameNode: child(node, 0), Octave: 2 }
     if kind == "drums" { t.Kind = 1 }
@@ -120,6 +120,7 @@ func add_track(node: usize) -> bool {
     if kind == "fm_ep" { t.Kind = 4 }
     if kind == "bell_keys" { t.Kind = 5 }
     if kind == "acid" { t.Kind = 6 }
+    if kind == "audio" { t.Kind = AudioTrack }
     if t.Kind == 0 { t.Kind = extra_kind(kind) }
     if preset == 0 && tree[voice].Kind == N_QUALIFIED_NAME && t.Kind >= 24 { return reject("unknown std/keys preset") }
     if !builtin && pack != pack_count {
@@ -181,6 +182,9 @@ func add_track(node: usize) -> bool {
         }
         let field = source_text(child(param, 0))
         let value = source_text(child(param, 1))
+        if t.Kind == AudioTrack && (field == "octave" || field == "voices") {
+            return reject("audio tracks accept mixer settings only")
+        }
         if t.Kind == 42 && (field == "octave" || field == "voices") {
             return reject("sampler tracks accept mixer settings only")
         }
@@ -273,6 +277,7 @@ func find_scene(name: str) -> usize {
 
 func bind_pattern(t: usize, p: usize) -> bool {
     if p == pattern_count { return reject("unknown pattern in scene") }
+    if tracks[t].Kind == AudioTrack { return reject("audio tracks cannot play note or drum patterns") }
     if patterns[p].Drums != (tracks[t].Kind == 1) {
         return reject("pattern does not match track kind")
     }
@@ -302,7 +307,7 @@ func bind_pattern(t: usize, p: usize) -> bool {
 // for a slot. An explicit pattern named stop takes priority over that alias.
 func bind_scene(index: usize) -> bool {
     let node = scenes[index].Node
-    var assigned: [16]bool
+    var assigned: [32]bool
     var i = tree[child(node, 0)].After
     while i < tree[node].After {
         let target = child(child(i, 0), 0)
@@ -439,7 +444,7 @@ func declarations() -> bool {
         } else if kind == N_TRACK_DECL {
             if !add_track(i) { return false }
         } else if kind == N_DRUM_PATTERN || kind == N_NOTE_PATTERN || kind == N_ACID_PATTERN || kind == N_PERFORMANCE_PATTERN {
-            if pattern_count >= patterns.len { return reject("more than 64 patterns") }
+            if pattern_count >= patterns.len { return reject("more than 128 patterns") }
             if find_pattern(name) != pattern_count { return reject("duplicate pattern name") }
             patterns[pattern_count] = Pattern.{
                 NameNode: child(i, 0),
@@ -475,6 +480,7 @@ func declarations() -> bool {
         if !bind_scene(s) { return false }
     }
     if !bind_arrangement(song) { return false }
+    if !validate_voice_budget() { return false }
     if !plan_kit_slots() { return false }
     if !validate_live(live) || !validate_midi(midi) { return false }
     for p in 0..pattern_count {

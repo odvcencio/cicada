@@ -43,8 +43,8 @@ func bind_pack(dir: str, pack: schedule.SamplerSpec, track: usize, lane: usize) 
     if n == 0 || !safe_member(pack.Path) { return "invalid sampler manifest path" }
     let name = file[..n].as_str()
     if !fs.exists(name) { return "sampler pack manifest is missing" }
-    let index = sampler.Load(name, pack.Hash) ?? 16usize
-    if index >= 16 { return "sampler manifest, asset or bank limits failed validation" }
+    let index = sampler.Load(name, pack.Hash) ?? sampler.BankLimit
+    if index >= sampler.BankLimit { return "sampler manifest, asset or bank limits failed validation" }
     if schedule.Kind(track) == 1 {
         sampler.BindKitBank(track, lane, index)
     } else {

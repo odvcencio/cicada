@@ -5,7 +5,7 @@ pkg cicada.schedule
 import lib.math
 
 var mod_levels: [32]i64
-var mod_peaks: [16]f32
+var mod_peaks: [32]f32
 var mod_sine: [1025]i64
 var mod_sine_ready: bool
 
