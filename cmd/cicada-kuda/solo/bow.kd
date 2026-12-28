@@ -1,0 +1,64 @@
+pkg cicada.solo
+
+import (
+    lib.math
+    solodsp
+)
+
+var bows: [32][8]solodsp.Bow
+
+var bow_params: [32][8]solodsp.BowParams
+
+func start_bow(
+    track: usize,
+    slot: usize,
+    v: &mut solodsp.Voice,
+    vel: f64,
+    accent: bool,
+    slide: bool,
+    retrigger: bool,
+) {
+    let model = &tracks[track].Bow
+    let c = &controls[track]
+    bow_params[track][slot] = model.Params
+    let p = &mut bow_params[track][slot]
+    p.Velocity = vel
+    p.Accent = accent
+    if !slide && !retrigger {
+        bows[track][slot] = solodsp.Bow.{  }
+    }
+    let b = &mut bows[track][slot]
+    b.LevelTarget = 0.28 + 0.74 * math.PowF64(vel, 1.15)
+    if accent {
+        b.LevelTarget *= 1.14
+    }
+    if slide {
+        b.Bite = math.max(b.Bite, 0.12 * vel)
+        return
+    }
+    if !retrigger {
+        b.Level = b.LevelTarget
+        b.DriftPhase = 0.5 + 0.5 * noise(v)
+        b.DriftTarget = noise(v)
+        b.BiteFilter = formant(model.BiteHz, model.BiteBW, p.Rate)
+        b.RosinFilter = formant(model.RosinHz, model.RosinBW, p.Rate)
+    }
+    b.Bite = 0.32 + 0.68 * vel
+    var scoop = c.Expression * (0.35 + 0.65 * vel)
+    if accent {
+        b.Bite *= 1.40
+        scoop *= 1.25
+    }
+    b.Scoop = model.Scoop * scoop
+    let f = solodsp.Frame.{ Bend: c.Bend, Tone: c.Tone, Pressure: c.Pressure, Expression: c.Expression }
+    var spectrum: solodsp.Spectrum
+    solodsp.BowTick(b, &mut spectrum, p, v.Current, &f)
+    // A new note starts at the target spectrum. Repeated notes retain
+    // the old oscillator phase and interpolate toward their next target.
+    if !retrigger {
+        for k in 1..49 {
+            b.Gain[k] = spectrum.Target[k]
+            b.Step[k] = 0.0
+        }
+    }
+}

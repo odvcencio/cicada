@@ -1,0 +1,360 @@
+pkg cicada.solo
+
+import solodsp
+
+// The resonating body has five modes per channel. Coefficients are
+// computed at the actual output rate when the track begins.
+struct Body {
+    Hz: [5]f64,
+    Q: [5]f64,
+    Gain: [5]f64,
+    Dry: f64,
+    Wet: f64,
+    Highpass: f64,
+    Tilt: f64,
+    Scale: f64,
+    Trim: f64,
+}
+
+func body_profile(model: u32) -> Body {
+    // Violin
+    if model == 0 {
+        return Body.{
+            Hz: [278.0, 465.0, 538.0, 2550.0, 4200.0],
+            Q: [5.2, 5.4, 5.2, 2.8, 2.4],
+            Gain: [0.62, 0.54, 0.56, 0.92, 0.34],
+            Dry: 0.62,
+            Wet: 0.58,
+            Highpass: 115.0,
+            Tilt: 8800.0,
+            Scale: 0.78,
+            Trim: 0.295,
+        }
+    }
+    // Cello
+    if model == 1 {
+        return Body.{
+            Hz: [108.0, 218.0, 475.0, 1420.0, 2750.0],
+            Q: [4.8, 4.6, 3.8, 2.6, 2.2],
+            Gain: [0.88, 0.78, 0.62, 0.44, 0.16],
+            Dry: 0.56,
+            Wet: 0.68,
+            Highpass: 44.0,
+            Tilt: 4900.0,
+            Scale: 0.72,
+            Trim: 0.320,
+        }
+    }
+    // Erhu
+    if model == 2 {
+        return Body.{
+            Hz: [310.0, 430.0, 850.0, 2200.0, 3850.0],
+            Q: [3.2, 4.2, 5.6, 5.2, 3.2],
+            Gain: [0.18, 0.34, 1.48, 1.24, 0.32],
+            Dry: 0.18,
+            Wet: 0.98,
+            Highpass: 165.0,
+            Tilt: 8200.0,
+            Scale: 0.74,
+            Trim: 0.290,
+        }
+    }
+    // Mandolin
+    if model == 3 {
+        return Body.{
+            Hz: [315.0, 560.0, 940.0, 2150.0, 4100.0],
+            Q: [5.2, 5.0, 4.2, 3.2, 2.6],
+            Gain: [0.78, 0.84, 0.58, 0.72, 0.42],
+            Dry: 0.58,
+            Wet: 0.66,
+            Highpass: 135.0,
+            Tilt: 9600.0,
+            Scale: 0.92,
+            Trim: 1.650,
+        }
+    }
+    // Koto
+    if model == 4 {
+        return Body.{
+            Hz: [185.0, 370.0, 740.0, 1850.0, 3700.0],
+            Q: [5.6, 5.8, 4.8, 3.4, 2.8],
+            Gain: [0.82, 0.92, 0.72, 0.56, 0.34],
+            Dry: 0.56,
+            Wet: 0.72,
+            Highpass: 72.0,
+            Tilt: 9200.0,
+            Scale: 0.88,
+            Trim: 0.980,
+        }
+    }
+    // Oud
+    if model == 5 {
+        return Body.{
+            Hz: [118.0, 245.0, 510.0, 1120.0, 2350.0],
+            Q: [5.4, 5.2, 4.4, 3.2, 2.5],
+            Gain: [0.96, 1.02, 0.74, 0.40, 0.16],
+            Dry: 0.46,
+            Wet: 0.82,
+            Highpass: 48.0,
+            Tilt: 4200.0,
+            Scale: 0.80,
+            Trim: 0.740,
+        }
+    }
+    // Sitar
+    return Body.{
+        Hz: [145.0, 310.0, 920.0, 2050.0, 3550.0],
+        Q: [5.2, 4.8, 4.2, 4.6, 3.8],
+        Gain: [0.80, 0.72, 0.64, 0.94, 0.68],
+        Dry: 0.50,
+        Wet: 0.78,
+        Highpass: 62.0,
+        Tilt: 9800.0,
+        Scale: 0.86,
+        Trim: 0.960,
+    }
+}
+
+struct BowProfile {
+    Params: solodsp.BowParams,
+    BiteHz: f64,
+    BiteBW: f64,
+    RosinHz: f64,
+    RosinBW: f64,
+    Scoop: f64,
+}
+
+func bow_profile(model: u32, rate: f64) -> BowProfile {
+    // Violin
+    if model == 0 {
+        return BowProfile.{
+            BiteHz: 2650.0,
+            BiteBW: 1250.0,
+            RosinHz: 3200.0,
+            RosinBW: 1800.0,
+            Scoop: -5.5,
+            Params: solodsp.BowParams.{
+                Rate: rate,
+                Attack: alpha(0.052 * 0.42, rate),
+                Release: alpha(0.145 * 0.36, rate),
+                BiteDecay: decay(0.032, rate),
+                ScoopDecay: decay(0.013, rate),
+                VibRate: 5.75,
+                VibDelay: 0.165,
+                VibRamp: 0.250,
+                VibDepth: 26.0,
+                Tremolo: 0.075,
+                Beta: 0.112,
+                BetaSpan: 0.036,
+                Cutoff: 1.65,
+                CutoffSpan: 9.2,
+                Rolloff: 1.65,
+                Fundamental: 0.96,
+                Second: 0.20,
+                BiteGain: 0.78,
+                RosinGain: 0.0024,
+                Drive: 0.16,
+            },
+        }
+    }
+    // Cello
+    if model == 1 {
+        return BowProfile.{
+            BiteHz: 1450.0,
+            BiteBW: 740.0,
+            RosinHz: 1850.0,
+            RosinBW: 1100.0,
+            Scoop: -4.5,
+            Params: solodsp.BowParams.{
+                Rate: rate,
+                Attack: alpha(0.078 * 0.42, rate),
+                Release: alpha(0.195 * 0.36, rate),
+                BiteDecay: decay(0.042, rate),
+                ScoopDecay: decay(0.016, rate),
+                VibRate: 5.15,
+                VibDelay: 0.185,
+                VibRamp: 0.285,
+                VibDepth: 28.0,
+                Tremolo: 0.068,
+                Beta: 0.136,
+                BetaSpan: 0.034,
+                Cutoff: 1.35,
+                CutoffSpan: 5.8,
+                Rolloff: 1.90,
+                Fundamental: 1.08,
+                Second: 0.24,
+                BiteGain: 0.64,
+                RosinGain: 0.0020,
+                Drive: 0.24,
+            },
+        }
+    }
+    // Erhu
+    return BowProfile.{
+        BiteHz: 2150.0,
+        BiteBW: 1050.0,
+        RosinHz: 2650.0,
+        RosinBW: 1500.0,
+        Scoop: -13.0,
+        Params: solodsp.BowParams.{
+            Rate: rate,
+            Attack: alpha(0.044 * 0.42, rate),
+            Release: alpha(0.125 * 0.36, rate),
+            BiteDecay: decay(0.028, rate),
+            ScoopDecay: decay(0.016, rate),
+            VibRate: 5.95,
+            VibDelay: 0.130,
+            VibRamp: 0.230,
+            VibDepth: 32.0,
+            Tremolo: 0.088,
+            Beta: 0.118,
+            BetaSpan: 0.028,
+            Cutoff: 2.2,
+            CutoffSpan: 7.8,
+            Rolloff: 1.52,
+            Fundamental: 0.72,
+            Second: 0.32,
+            BiteGain: 0.68,
+            RosinGain: 0.0022,
+            Drive: 0.14,
+        },
+    }
+}
+
+struct CourseProfile {
+    Params: solodsp.WorldParams,
+    ContactMs: f64,
+    Noise: f64,
+    Excitation: f64,
+    Click: f64,
+    ClickHz: f64,
+    Thump: f64,
+    ThumpHz: f64,
+    Lift: f64,
+    Dual: bool,
+}
+
+func course_profile(model: u32, rate: f64) -> CourseProfile {
+    // Mandolin
+    if model == 3 {
+        return CourseProfile.{
+            ContactMs: 1.45,
+            Noise: 0.34,
+            Excitation: 4600.0,
+            Lift: 0.16,
+            Click: 0.18,
+            ClickHz: 3450.0,
+            Thump: 0.08,
+            ThumpHz: 260.0,
+            Dual: true,
+            Params: solodsp.WorldParams.{
+                Rate: rate,
+                Detune: 5.5,
+                PairGain: 0.29,
+                PairPan: 0.22,
+                Stiffness: -0.050,
+                Sustain: 1.85,
+                Cutoff: 6400.0,
+                Beta: 0.145,
+                Comb: 0.72,
+                Jawari: 0.0,
+                VibRate: 5.50,
+                VibDelay: 0.140,
+                VibDepth: 12.0,
+                ReleaseMs: 78.0,
+                Reference: 64.0,
+            },
+        }
+    }
+    // Koto
+    if model == 4 {
+        return CourseProfile.{
+            ContactMs: 1.65,
+            Noise: 0.30,
+            Excitation: 4100.0,
+            Lift: 0.14,
+            Click: 0.28,
+            ClickHz: 4100.0,
+            Thump: 0.16,
+            ThumpHz: 185.0,
+            Dual: false,
+            Params: solodsp.WorldParams.{
+                Rate: rate,
+                Detune: 0.0,
+                PairGain: 0.0,
+                PairPan: 0.0,
+                Stiffness: -0.015,
+                Sustain: 2.85,
+                Cutoff: 4900.0,
+                Beta: 0.125,
+                Comb: 0.76,
+                Jawari: 0.0,
+                VibRate: 5.25,
+                VibDelay: 0.130,
+                VibDepth: 18.0,
+                ReleaseMs: 105.0,
+                Reference: 60.0,
+            },
+        }
+    }
+    // Oud
+    if model == 5 {
+        return CourseProfile.{
+            ContactMs: 3.60,
+            Noise: 0.18,
+            Excitation: 1650.0,
+            Lift: 0.16,
+            Click: 0.12,
+            ClickHz: 1550.0,
+            Thump: 0.24,
+            ThumpHz: 135.0,
+            Dual: true,
+            Params: solodsp.WorldParams.{
+                Rate: rate,
+                Detune: 4.0,
+                PairGain: 0.34,
+                PairPan: 0.16,
+                Stiffness: -0.008,
+                Sustain: 2.05,
+                Cutoff: 2450.0,
+                Beta: 0.235,
+                Comb: 0.66,
+                Jawari: 0.0,
+                VibRate: 5.10,
+                VibDelay: 0.145,
+                VibDepth: 16.0,
+                ReleaseMs: 95.0,
+                Reference: 50.0,
+            },
+        }
+    }
+    // Sitar
+    return CourseProfile.{
+        ContactMs: 1.95,
+        Noise: 0.28,
+        Excitation: 3600.0,
+        Lift: 0.15,
+        Click: 0.18,
+        ClickHz: 3100.0,
+        Thump: 0.14,
+        ThumpHz: 150.0,
+        Dual: false,
+        Params: solodsp.WorldParams.{
+            Rate: rate,
+            Detune: 0.0,
+            PairGain: 0.0,
+            PairPan: 0.0,
+            Stiffness: -0.022,
+            Sustain: 3.35,
+            Cutoff: 4700.0,
+            Beta: 0.135,
+            Comb: 0.74,
+            Jawari: 1.0,
+            VibRate: 5.35,
+            VibDelay: 0.140,
+            VibDepth: 22.0,
+            ReleaseMs: 115.0,
+            Reference: 57.0,
+        },
+    }
+}

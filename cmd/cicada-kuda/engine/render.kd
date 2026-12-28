@@ -7,6 +7,7 @@ import (
     cicada.analog
     cicada.perc
     cicada.wind
+    cicada.solo
     cicada.pluck
     cicada.drums
     cicada.sampler
@@ -143,6 +144,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             if base + at < stop && base + end > stop { end = stop - base }
             if base + at == stop {
                 if kind == schedule.Analog { analog.ReleaseAll(track) }
+                else if kind == schedule.Solo { solo.ReleaseAll(track) }
                 else if kind == schedule.Wind || kind == schedule.Choir { wind.ReleaseAll(track) }
                 else if kind == schedule.Hand || kind == schedule.Orch { perc.ReleaseAll(track) }
                 else { pluck.ReleaseAll(track) }
@@ -170,6 +172,8 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                     if !perc.Change(track, field, change.Value) { return false }
                 } else if kind == schedule.Wind || kind == schedule.Choir {
                     if !wind.Change(track, field, change.Value) { return false }
+                } else if kind == schedule.Solo {
+                    if !solo.Change(track, field, change.Value) { return false }
                 } else if kind == schedule.Analog {
                     if !analog.Change(track, field, change.Value) { return false }
                 } else if !pluck.Change(track, field, change.Value) { return false }
@@ -236,6 +240,11 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 if event.On { wind.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
                 if event.On || event.HasExpression { wind.Pressure(track, event.Pressure) }
                 if !event.On && !event.Expression { wind.NoteOff(track, event.Note) }
+            } else if kind == schedule.Solo {
+                if event.On { solo.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+                if event.On || event.HasExpression { solo.Pressure(track, event.Pressure) }
+                if event.On || event.HasExpression { solo.Bend(track, event.Bend) }
+                if !event.On && !event.Expression { solo.NoteOff(track, event.Note) }
             } else if kind == schedule.Analog {
                 if event.On { analog.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
                 if event.On || event.HasExpression { analog.Pressure(track, event.Pressure) }
@@ -283,6 +292,8 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 if !perc.Block(track, left, right) { return false }
             } else if kind == schedule.Wind || kind == schedule.Choir {
                 if !wind.Block(track, left, right) { return false }
+            } else if kind == schedule.Solo {
+                if !solo.Block(track, left, right) { return false }
             } else if kind == schedule.Analog {
                 if !analog.Block(track, left, right) { return false }
             } else if kind == schedule.Pluck || kind == schedule.Bass {

@@ -1,0 +1,54 @@
+pkg scheduletest
+
+import (
+    cicada.schedule
+    kudac
+)
+
+func pressure_score(data: []u8, tables: []u8) -> bool {
+    let root = kudac.GtsParse(tables, data)
+    return root != 0 && schedule.Compile(data, tables, root, 48000)
+}
+
+// Each comparison starts after the same high-pressure attack. At 120 BPM
+// a 4/4 bar lasts 96000 frames. A missing row starts a fresh note at
+// neutral pressure, while zero is an explicit performance instruction.
+func wind_pressure(tables: []u8) -> bool {
+    let score = b"tempo 120 track t wind {} pattern high { step = 1/1 a4 pressure: 0.875 } pattern plain { step = 1/1 a4 } pattern neutral { step = 1/1 a4 pressure: 0.5 } pattern zero { step = 1/1 a4 pressure: 0 } scene a { t = high } scene b { t = plain } scene c { t = neutral } scene d { t = zero } song { a b a c a d }"
+    if !pressure_score(score, tables) || schedule.Count(0) != 12 {
+        return false
+    }
+    let expected: [6]f32 = [0.875, 0.5, 0.875, 0.5, 0.875, 0.0]
+    for i in 0..expected.len {
+        let attack = schedule.At(0, 2 * i)
+        if !attack.On || attack.Expression || attack.Frame != i * 96000 || attack.Note != 69 {
+            return false
+        }
+        if attack.Pressure != expected[i] || attack.HasExpression != (i != 1) {
+            return false
+        }
+    }
+    return true
+}
+
+func solo_pressure(tables: []u8) -> bool {
+    let score = b"tempo 120 track t solo {} pattern p { step = 1/2 a4 - bend: 0ct 75ct } scene a { t = p } song { a }"
+    if !pressure_score(score, tables) || schedule.Count(0) != 3 {
+        return false
+    }
+    let attack = schedule.At(0, 0)
+    let tie = schedule.At(0, 1)
+    if !attack.On || !attack.HasExpression || attack.Frame != 0 || attack.Bend != 0.0 || attack.Pressure != 0.5 {
+        return false
+    }
+    return !tie.On && tie.Expression && tie.HasExpression && tie.Frame == 48000 && tie.Note == attack.Note && tie.Bend == 75.0 && tie.Pressure == 0.5
+}
+
+func choir_pressure(tables: []u8) -> bool {
+    let score = b"tempo 120 track t choir {} pattern p { step = 1/1 a4 } scene a { t = p } song { a }"
+    if !pressure_score(score, tables) || schedule.Count(0) != 2 {
+        return false
+    }
+    let attack = schedule.At(0, 0)
+    return attack.On && !attack.HasExpression && attack.Pressure == 0.5
+}

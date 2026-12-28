@@ -1,0 +1,51 @@
+pkg cicada.solo
+
+import solodsp
+
+func render(track: usize, frames: []mut solodsp.Frame, left: []mut f32, right: []mut f32) {
+    let t = &mut tracks[track]
+    t.Smooth.RoomActive = chambers[track].RoomActive
+    solodsp.SoloControls(&mut controls[track], &t.Target, &t.Smooth, frames)
+    for i in 0..8 {
+        let v = &mut voices[track][i]
+        if !v.Active {
+            continue
+        }
+        if t.Mix.Bowed {
+            solodsp.BowBlock(v, &mut bows[track][i], &bow_params[track][i], sine[..], frames)
+        } else {
+            solodsp.WorldBlock(
+                v,
+                &mut worlds[track][i],
+                &t.Course.Params,
+                sine[..],
+                strings_a[track][i][..],
+                strings_b[track][i][..],
+                frames,
+            )
+        }
+    }
+    solodsp.ChamberBlock(&mut chambers[track], &t.Mix, rooms[track][..], frames, left, right)
+    if (chambers[track].Frames & 255) == 0 {
+        sweep(track)
+    }
+}
+
+@assert_fact(allocates == none)
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if !ready(track) || left.len != right.len {
+        return false
+    }
+    var frames: [256]solodsp.Frame
+    var start = 0usize
+    while start < left.len {
+        var count = 256usize - ((chambers[track].Frames & 255) as usize)
+        if count > left.len - start {
+            count = left.len - start
+        }
+        let end = start + count
+        render(track, frames[..count], left[start..end], right[start..end])
+        start = end
+    }
+    return true
+}

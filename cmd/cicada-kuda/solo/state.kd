@@ -1,0 +1,167 @@
+pkg cicada.solo
+
+import (
+    lib.math
+    solodsp
+)
+
+// Each track owns its eight note slots, voice-stealing tails and room.
+// Rate zero distinguishes an unused slot from a silent instrument.
+struct Instrument {
+    Target: solodsp.Controls,
+    Smooth: solodsp.Smoothing,
+    Mix: solodsp.ChamberParams,
+    Bow: BowProfile,
+    Course: CourseProfile,
+    GlideMs: f64,
+    Sequence: u64,
+    Seed: u32,
+}
+
+var tracks: [32]Instrument
+
+var controls: [32]solodsp.Controls
+
+var chambers: [32]solodsp.Chamber
+
+var rooms: [32][128]f64
+
+var voices: [32][8]solodsp.Voice
+
+var orders: [32][8]u64
+
+var sine: [2049]f64
+
+var built: bool
+
+const tau: f64 = 6.283185307179586
+
+func decay(seconds: f64, rate: f64) -> f64 {
+    return math.ExpF64(-1.0 / (seconds * rate))
+}
+
+func alpha(seconds: f64, rate: f64) -> f64 {
+    if seconds <= 0.000001 {
+        return 1.0
+    }
+    return 1.0 - decay(seconds, rate)
+}
+
+func pole(frequency: f64, rate: f64) -> f64 {
+    return 1.0 - math.ExpF64(-tau * math.min(frequency / rate, 0.45))
+}
+
+func highpass(fc: f64, rate: f64) -> solodsp.Biquad {
+    let wave = math.SinCosF64(tau * math.ClampF64(fc, 10.0, 0.44 * rate) / rate)
+    let a = wave.sin / (2.0 * 0.70710678)
+    let norm = 1.0 / (1.0 + a)
+    let b = (1.0 + wave.cos) * 0.5 * norm
+    return solodsp.Biquad.{ B0: b, B1: -2.0 * b, B2: b, A1: -2.0 * wave.cos * norm, A2: (1.0 - a) * norm }
+}
+
+func formant(fc: f64, bw: f64, rate: f64) -> solodsp.Formant {
+    let r = math.ExpF64(-3.141592653589793 * math.ClampF64(bw, 24.0, 0.35 * rate) / rate)
+    let w = math.SinCosF64(tau * math.ClampF64(fc, 55.0, 0.43 * rate) / rate)
+    let d = 1.0 - r
+    let b = d * math.sqrt(d * d + 4.0 * r * (w.sin * w.sin)) / math.max(0.000001, 2.0 * w.sin)
+    return solodsp.Formant.{ B0: b, A1: 2.0 * r * w.cos, A2: -(r * r) }
+}
+
+func mode(hz: f64, q: f64, gain: f64, rate: f64) -> solodsp.ChamberMode {
+    let freq = math.ClampF64(hz, 28.0, 0.43 * rate)
+    let r = math.min(0.999, math.ExpF64(-3.141592653589793 * freq / (q * rate)))
+    let angle = tau * freq / rate
+    let w = math.SinCosF64(angle)
+    let rad = 1.0 + r * r - 2.0 * r * math.CosRadiansF64(2.0 * angle)
+    let den = (1.0 - r) * math.sqrt(math.max(0.000000000001, rad))
+    let scale = gain * den / math.max(0.0001, 2.0 * math.abs(w.sin))
+    return solodsp.ChamberMode.{ B1: 2.0 * r * w.cos, B2: -(r * r), Scale: math.min(12.0, scale) }
+}
+
+func chamber(track: usize, profile: &Body, rate: f64) {
+    let l: [5]f64 = [1.04, 1.03, 0.97, 0.95, 0.93]
+    let r: [5]f64 = [0.96, 0.97, 1.03, 1.05, 1.07]
+    chambers[track] = solodsp.Chamber.{  }
+    let c = &mut chambers[track]
+    for i in 0..5 {
+        c.ModesL[i] = mode(profile.Hz[i], profile.Q[i], profile.Gain[i] * l[i], rate)
+        c.ModesR[i] = mode(profile.Hz[i] * 1.028, profile.Q[i], profile.Gain[i] * r[i], rate)
+    }
+    c.HPL = highpass(profile.Highpass, rate)
+    c.HPR = c.HPL
+    for i in 0..128 {
+        rooms[track][i] = 0.0
+    }
+}
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= tracks.len || rate < 8000 || rate > 192000 || !Valid(p) {
+        return false
+    }
+    if !built {
+        for i in 0..2048 {
+            sine[i] = math.SinRadiansF64(tau * (i as f64) / 2048.0)
+        }
+        sine[2048] = sine[0]
+        built = true
+    }
+    let fs = rate as f64
+    let body = body_profile(p.Model)
+    let t = &mut tracks[track]
+    t.Seed = seed ^ (((track + 1) as u32) * 0x9e3779b9u32)
+    if t.Seed == 0 {
+        t.Seed = 0x85ebca6bu32
+    }
+    t.Sequence = 0
+    t.GlideMs = p.GlideMs
+    t.Target = solodsp.Controls.{
+        Tone: p.Tone,
+        Body: p.Body,
+        Vibrato: p.Vibrato,
+        Expression: p.Expression,
+        Width: p.Width,
+        Pressure: 0.5,
+    }
+    t.Smooth = solodsp.Smoothing.{
+        Param: alpha(0.012, fs),
+        Pressure: alpha(0.014, fs),
+        Bend: alpha(0.006, fs),
+        Offset: p.PitchBend,
+    }
+    controls[track] = t.Target
+    controls[track].Bend = 100.0 * p.PitchBend
+    t.Mix = solodsp.ChamberParams.{
+        Rate: fs,
+        Tilt: body.Tilt,
+        SideAlpha: math.ExpF64(-tau * 280.0 / fs),
+        TailDecay: decay(0.006, fs),
+        Pole: math.ExpF64(-tau * 15.0 / fs),
+        Width: p.Width,
+        Dry: body.Dry,
+        Body: body.Wet,
+        Scale: body.Scale,
+        Trim: body.Trim,
+        RoomDelay: math.ClampF64(0.00085 * fs, 8.0, 126.0) as u32,
+        Bowed: p.Model < 3,
+        Flush: true,
+    }
+    let dc = math.ExpF64(-tau * 25.0 / fs)
+    if t.Mix.Bowed {
+        t.Bow = bow_profile(p.Model, fs)
+        t.Bow.Params.Smooth = t.Smooth.Param
+        t.Bow.Params.DCPole = dc
+    } else {
+        t.Course = course_profile(p.Model, fs)
+        t.Course.Params.Smooth = t.Smooth.Param
+        t.Course.Params.DCPole = dc
+    }
+    chamber(track, &body, fs)
+    for i in 0..8 {
+        voices[track][i] = solodsp.Voice.{  }
+    }
+    return true
+}
+
+func ready(track: usize) -> bool {
+    return track < tracks.len && tracks[track].Mix.Rate > 0.0
+}

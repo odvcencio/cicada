@@ -1,0 +1,225 @@
+pkg cicada.solo
+
+import (
+    lib.math
+    solodsp
+)
+
+func next_rng(state: u32) -> u32 {
+    var x = state
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func noise(v: &mut solodsp.Voice) -> f64 {
+    v.Rng = next_rng(v.Rng)
+    return (v.Rng as i32 as f64) / 2147483648.0
+}
+
+func pan(v: &mut solodsp.Voice, idx: usize, mix: &solodsp.ChamberParams, snap: bool) {
+    let positions: [8]f64 = [0.0, 0.24, -0.24, 0.42, -0.42, 0.56, -0.56, 0.16]
+    let x = positions[idx] * mix.Width * mix.Scale * 0.85
+    if x == 0.0 {
+        v.TargetL = 0.7071067811865476
+        v.TargetR = 0.7071067811865476
+    } else {
+        let sc = math.SinCosF64((x + 1.0) * 0.7853981633974483)
+        v.TargetL = sc.cos
+        v.TargetR = sc.sin
+    }
+    if snap {
+        v.PanL = v.TargetL
+        v.PanR = v.TargetR
+    }
+}
+
+func slide_alpha(t: &Instrument) -> f64 {
+    return alpha(math.max(4.0, t.GlideMs) * 0.001 * 0.28, t.Mix.Rate)
+}
+
+func Change(track: usize, field: str, value: f64) -> bool {
+    let index = parameter(field)
+    if !ready(track) || !allowed(index, value) {
+        return false
+    }
+    let t = &mut tracks[track]
+    let x = (value as f32) as f64
+    let glide = index == 7 && x != t.GlideMs
+    if index == 1 {
+        t.Target.Tone = x
+    }
+    if index == 2 {
+        t.Target.Body = x
+    }
+    if index == 3 {
+        t.Target.Vibrato = x
+    }
+    if index == 4 {
+        t.Target.Expression = x
+    }
+    if index == 5 {
+        t.Target.Width = x
+        t.Mix.Width = x
+    }
+    if index == 6 {
+        t.Smooth.Offset = x
+    }
+    if index == 7 {
+        t.GlideMs = x
+    }
+    for i in 0..8 {
+        let v = &mut voices[track][i]
+        if v.Active {
+            if glide {
+                v.Glide = slide_alpha(t)
+            }
+            if index == 5 {
+                pan(v, i, &t.Mix, false)
+            }
+            v.Tick = 0
+        }
+    }
+    return true
+}
+
+func Pressure(track: usize, value: f32) {
+    if ready(track) && math.IsFiniteF32(value) {
+        tracks[track].Target.Pressure = math.ClampF64(value as f64, 0.0, 1.0)
+    }
+}
+
+func Bend(track: usize, cents: f32) {
+    if ready(track) && math.IsFiniteF32(cents) {
+        tracks[track].Target.Bend = math.ClampF64(cents as f64, -2400.0, 2400.0)
+    }
+}
+
+func pitch(note: u8) -> f64 {
+    return math.ClampF64(note as f64, 16.0, 108.0)
+}
+
+func release(track: usize, key: f64, all: bool) {
+    if !ready(track) {
+        return
+    }
+    for i in 0..8 {
+        let v = &mut voices[track][i]
+        if v.Active && v.Held && (all || v.Target == key) {
+            v.Held = false
+            if !tracks[track].Mix.Bowed {
+                worlds[track][i].ReleaseAge = 0
+                v.Tick = 0
+            }
+        }
+    }
+}
+
+func ReleaseAll(track: usize) {
+    release(track, 0.0, true)
+}
+
+func NoteOff(track: usize, note: u8) {
+    release(track, pitch(note), false)
+}
+
+// Slides prefer the latest held voice and can recover a release tail.
+func legato(track: usize) -> usize {
+    var best = 8usize
+    for i in 0..8 {
+        let v = &voices[track][i]
+        if !v.Active {
+            continue
+        }
+        if best == 8 || (v.Held && !voices[track][best].Held) || (v.Held == voices[track][best].Held && orders[track][i] >= orders[track][best]) {
+            best = i
+        }
+    }
+    return best
+}
+
+// Reuse the same pitch, then the first empty slot. When stealing,
+// take the oldest release before interrupting a held note.
+func allocate(track: usize, key: f64) -> usize {
+    var best = 0usize
+    var free = 8usize
+    for i in 0..8 {
+        let v = &voices[track][i]
+        if v.Active && v.Target == key {
+            return i
+        }
+        if !v.Active && free == 8 {
+            free = i
+        }
+        let old = &voices[track][best]
+        if (!v.Held && old.Held) || (v.Held == old.Held && v.Age > old.Age) {
+            best = i
+        }
+    }
+    if free < 8 {
+        return free
+    }
+    return best
+}
+
+func NoteOn(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    if !ready(track) {
+        return
+    }
+    if velocity == 0 {
+        NoteOff(track, note)
+        return
+    }
+    let t = &mut tracks[track]
+    let key = pitch(note)
+    let vel = math.min(127.0, velocity as f64) / 127.0
+    t.Sequence += 1
+    var idx = 8usize
+    if slide {
+        idx = legato(track)
+    }
+    let slur = idx < 8
+    if !slur {
+        idx = allocate(track, key)
+    }
+    let reuse = voices[track][idx].Active && t.Mix.Bowed && voices[track][idx].Target == key
+    if !slur && !reuse {
+        if voices[track][idx].Active {
+            chambers[track].TailL += voices[track][idx].LastL
+            chambers[track].TailR += voices[track][idx].LastR
+        }
+        let slot = (idx + 1) as u32
+        var seed = t.Seed ^ ((key as u32) * 1315423911u32) ^ (slot * 2654435761u32) ^ ((t.Sequence as u32) * 2246822519u32)
+        if seed == 0 {
+            seed = 0x27d4eb2du32 ^ slot
+        }
+        t.Seed = next_rng(t.Seed)
+        voices[track][idx] = solodsp.Voice.{ Current: key, Rng: seed }
+        let phase = 0.5 + 0.5 * noise(&mut voices[track][idx])
+        voices[track][idx].VibPhase = phase
+    }
+    orders[track][idx] = t.Sequence
+    let v = &mut voices[track][idx]
+    v.Active = true
+    v.Held = true
+    v.Target = key
+    v.Tick = 0
+    if slur {
+        v.Glide = slide_alpha(t)
+    } else {
+        v.Age = 0
+        v.Glide = 1.0
+        if t.GlideMs > 0.1 {
+            v.Glide = alpha(t.GlideMs * 0.001 * 0.25, t.Mix.Rate)
+        }
+        pan(v, idx, &t.Mix, !reuse)
+    }
+    if t.Mix.Bowed {
+        start_bow(track, idx, v, vel, accent, slur, reuse)
+    } else {
+        start_course(track, idx, v, vel, accent, slur)
+    }
+}

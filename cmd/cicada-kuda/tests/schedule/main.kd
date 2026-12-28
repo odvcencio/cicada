@@ -691,6 +691,9 @@ func modulation(tables: []u8) -> i32 uses /fs:ro {
 func main() -> i32 uses /fs:ro {
     if !budget() { return 249 }
     let tables = kudac.GrammarTables()
+    if !wind_pressure(tables) { return 36 }
+    if !solo_pressure(tables) { return 37 }
+    if !choir_pressure(tables) { return 38 }
     let mod_check = modulation(tables)
     if mod_check != 0 { return mod_check }
     let units = automation_units(tables)

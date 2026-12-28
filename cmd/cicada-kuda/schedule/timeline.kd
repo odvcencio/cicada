@@ -26,7 +26,14 @@ func frame_at(tick: usize) -> usize {
 func append_event(track: usize, event: Event) -> bool {
     let index = tracks[track].Count
     if index >= EVENTS_PER_TRACK { return reject("more than 8192 events on one track") }
-    events[track * EVENTS_PER_TRACK + index] = event
+    var value = event
+    // Shared patterns can play instruments with different neutral pressures.
+    // An explicit zero and a bend-only row must remain distinguishable.
+    if (event.On || event.Expression) && !event.HasPressure {
+        let kind = tracks[track].Kind
+        if kind == Wind || kind == Choir || kind == Solo { value.Pressure = 0.5 }
+    }
+    events[track * EVENTS_PER_TRACK + index] = value
     tracks[track].Count += 1
     return true
 }
@@ -102,7 +109,11 @@ func strummed_step(track: usize, tick: usize, step: usize, end: usize, next: usi
         notes[j] = note
     }
     for i in 0..count {
-        let on = Event.{ Frame: frame_at(start + delays[i]), Note: notes[i], Velocity: cells[step].Velocity[0], On: true }
+        var on = expression_cells[step]
+        on.Frame = frame_at(start + delays[i])
+        on.Note = notes[i]
+        on.Velocity = cells[step].Velocity[0]
+        on.On = true
         if !append_event(track, on) { return false }
     }
     for i in 0..count {

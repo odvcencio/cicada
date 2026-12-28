@@ -46,7 +46,7 @@ func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
     else if field == "pressure" { bit = 4 }
     else if field == "timbre" { bit = 8 }
     let pressure_only = kind == Analog || kind == Wind || kind == Choir
-    if bit == 0 || (kind != 6 && kind != 41 && !pressure_only) { return reject("unsupported expression row") }
+    if bit == 0 || (kind != 6 && kind != 41 && kind != Solo && !pressure_only) { return reject("unsupported expression row") }
     if (*seen & bit) != 0 { return reject("duplicate expression row") }
     *seen = *seen | bit
     var value = 0.0f32
@@ -60,6 +60,9 @@ func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
         if kind == 6 && ((bit == 4 && value != 0.0) || (bit == 8 && value != 0.5)) {
             return reject("acid supports only pitch and vibrato rows")
         }
+        if kind == Solo && ((bit == 2 && value != 0.0) || (bit == 8 && value != 0.5)) {
+            return reject("solo supports only bend and pressure rows")
+        }
         if pressure_only && bit != 4 && ((bit == 8 && value != 0.5) || (bit != 8 && value != 0.0)) {
             return reject("instrument supports only pressure rows")
         }
@@ -67,7 +70,10 @@ func expression_row(node: usize, kind: u32, seen: &mut u32) -> bool {
         e.HasExpression = true
         if bit == 1 { e.Bend = value }
         if bit == 2 { e.Vibrato = value }
-        if bit == 4 { e.Pressure = value }
+        if bit == 4 {
+            e.HasPressure = true
+            e.Pressure = value
+        }
         if bit == 8 { e.Timbre = value }
         i = tree[i].After
         step += 1
@@ -101,7 +107,7 @@ func read_gesture(node: usize, first: usize, duration: usize, group: bool) -> bo
         (expression_count > first && tick <= expression_points[expression_count - 1].Tick) {
         return reject("gesture positions must increase within their gate or loop")
     }
-    var e = Event.{ Expression: true, HasExpression: true, GroupExpression: group }
+    var e = Event.{ Expression: true, HasExpression: true, HasPressure: true, GroupExpression: group }
     if !expression_number(source_text(child(node, 1)), "bend", &mut e.Bend) { return false }
     if !expression_number(source_text(child(node, 2)), "pressure", &mut e.Pressure) { return false }
     if !expression_number(source_text(child(node, 3)), "timbre", &mut e.Timbre) { return false }

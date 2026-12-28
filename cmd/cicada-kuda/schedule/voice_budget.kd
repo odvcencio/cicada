@@ -70,6 +70,7 @@ func track_reservation(track: usize, hits: []u32) -> usize {
     if kind == Hand || kind == Orch { return 4 }
     if kind == Wind { return 2 }
     if kind == Choir { return wind_params[track].Choir.Desks as usize }
+    if kind == Solo { return 4 }
     if kind == Bass { return 4 }
     if kind == 42 {
         return tracks[track].Voices

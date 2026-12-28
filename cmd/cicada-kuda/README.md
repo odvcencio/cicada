@@ -67,6 +67,13 @@ repeats. In `examples/grid-expression-chain.cicada`, the bends occur at
 frames 14000, 68000, 122000 and 176000. Earlier renders can omit the
 later bends because they use a sixteenth-note cutoff.
 
+Studio scores can combine analog, bass, pluck, solo, wind, choir,
+orchestral and hand percussion tracks with up to eight effect returns.
+Try `./build/cicada-kuda studio examples/songs/silk-and-cedar.cicada`
+to hear a solo bend, hand percussion and an automated granular texture.
+An omitted pressure row gives wind, choir and solo voices neutral pressure
+(0.5). A written zero stays zero.
+
 A schedule holds up to 32 tracks, 128 patterns, 64 scenes, 256 song
 entries, 8192 events per track and 131072 prepared controls. Tracks
 share a budget of 256 voices, including muted tracks. The compiler
@@ -153,6 +160,20 @@ mixer, clip edits and HTTP routes. The renderer tests use a 440 Hz tone,
 silence, impulse responses, known frame counts and independently decoded
 RIFF fields. They compare a seek with continuous playback at 44100, 48000
 and 96000 Hz.
+
+On Linux, `make test-kuda-scores` builds the CLI with FTLC and Clang. It
+renders every tracked song at 48000 Hz as stereo float with a three-second
+tail and dither off. It compares every byte, checks RIFF fields and scans
+every sample for non-finite values, clipping and unexpected silence.
+Both builds must reject negative fixtures and inputs that cannot play
+standalone. Agreement establishes reproducibility. The timing and signal
+tests above check what the renderer should do.
+
+Have the pinned packs available next to the scores. You can also place
+copies of `examples/keys/sampled/` in `build/keys-pinned/` and the sampler
+tree in `build/verified-samples/assets/sampler/` with their matching packs.
+The test compares local score copies to the tracked files before rendering.
+Missing samples fail the test.
 
 Run `make test-kuda-compat` separately to compare selected WAVs and kernels against
 hashes from the earlier renderer. A changed hash identifies a difference

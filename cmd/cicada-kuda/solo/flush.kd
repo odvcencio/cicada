@@ -1,0 +1,119 @@
+pkg cicada.solo
+
+import (
+    lib.math
+    solodsp
+)
+
+// Sweep feedback state at a fixed sample cadence, independent of the
+// caller's block size. Only the last 256 delay cells can have changed.
+func flush_filter(b: &mut solodsp.Biquad) {
+    b.Z1 = math.FlushSubnormalF64(b.Z1)
+    b.Z2 = math.FlushSubnormalF64(b.Z2)
+}
+
+func flush_band(b: &mut solodsp.Formant) {
+    b.X1 = math.FlushSubnormalF64(b.X1)
+    b.X2 = math.FlushSubnormalF64(b.X2)
+    b.Y1 = math.FlushSubnormalF64(b.Y1)
+    b.Y2 = math.FlushSubnormalF64(b.Y2)
+}
+
+func flush_chamber(c: &mut solodsp.Chamber) {
+    for i in 0..5 {
+        c.ModesL[i].Y1 = math.FlushSubnormalF64(c.ModesL[i].Y1)
+        c.ModesL[i].Y2 = math.FlushSubnormalF64(c.ModesL[i].Y2)
+        c.ModesR[i].Y1 = math.FlushSubnormalF64(c.ModesR[i].Y1)
+        c.ModesR[i].Y2 = math.FlushSubnormalF64(c.ModesR[i].Y2)
+    }
+    flush_filter(&mut c.HPL)
+    flush_filter(&mut c.HPR)
+    c.Prev1L = math.FlushSubnormalF64(c.Prev1L)
+    c.Prev1R = math.FlushSubnormalF64(c.Prev1R)
+    c.Prev2L = math.FlushSubnormalF64(c.Prev2L)
+    c.Prev2R = math.FlushSubnormalF64(c.Prev2R)
+    c.LPL = math.FlushSubnormalF64(c.LPL)
+    c.LPR = math.FlushSubnormalF64(c.LPR)
+    c.SidePrev = math.FlushSubnormalF64(c.SidePrev)
+    c.SideOut = math.FlushSubnormalF64(c.SideOut)
+    c.TailL = math.FlushSubnormalF64(c.TailL)
+    c.TailR = math.FlushSubnormalF64(c.TailR)
+    c.DCInL = math.FlushSubnormalF64(c.DCInL)
+    c.DCInR = math.FlushSubnormalF64(c.DCInR)
+    c.DCOutL = math.FlushSubnormalF64(c.DCOutL)
+    c.DCOutR = math.FlushSubnormalF64(c.DCOutR)
+}
+
+func flush_bow(b: &mut solodsp.Bow) {
+    b.Envelope = math.FlushSubnormalF64(b.Envelope)
+    b.Bite = math.FlushSubnormalF64(b.Bite)
+    b.Scoop = math.FlushSubnormalF64(b.Scoop)
+    b.Drift = math.FlushSubnormalF64(b.Drift)
+    b.Level = math.FlushSubnormalF64(b.Level)
+    b.DCIn = math.FlushSubnormalF64(b.DCIn)
+    b.DCOut = math.FlushSubnormalF64(b.DCOut)
+    flush_band(&mut b.BiteFilter)
+    flush_band(&mut b.RosinFilter)
+}
+
+func flush_course(w: &mut solodsp.World, a: []mut f32, b: []mut f32) {
+    w.A.LP = math.FlushSubnormalF64(w.A.LP)
+    w.A.APX = math.FlushSubnormalF64(w.A.APX)
+    w.A.APY = math.FlushSubnormalF64(w.A.APY)
+    w.B.LP = math.FlushSubnormalF64(w.B.LP)
+    w.B.APX = math.FlushSubnormalF64(w.B.APX)
+    w.B.APY = math.FlushSubnormalF64(w.B.APY)
+    w.LP1 = math.FlushSubnormalF64(w.LP1)
+    w.LP2 = math.FlushSubnormalF64(w.LP2)
+    w.Previous = math.FlushSubnormalF64(w.Previous)
+    w.Click = math.FlushSubnormalF64(w.Click)
+    w.ClickHP = math.FlushSubnormalF64(w.ClickHP)
+    w.ClickLP = math.FlushSubnormalF64(w.ClickLP)
+    w.ThumpQ = math.FlushSubnormalF64(w.ThumpQ)
+    w.ThumpP = math.FlushSubnormalF64(w.ThumpP)
+    w.JawIn = math.FlushSubnormalF64(w.JawIn)
+    w.JawOut = math.FlushSubnormalF64(w.JawOut)
+    w.JawEnv = math.FlushSubnormalF64(w.JawEnv)
+    w.Peak = math.FlushSubnormalF64(w.Peak)
+    flush_filter(&mut w.Low1)
+    flush_filter(&mut w.Low2)
+    flush_band(&mut w.Band1)
+    flush_band(&mut w.Band2)
+    for i in 0..256 {
+        let pos = ((w.Pos as usize) + 4095 - i) & 4095
+        a[pos] = math.FlushSubnormalF32(a[pos])
+        if w.Dual {
+            b[pos] = math.FlushSubnormalF32(b[pos])
+        }
+    }
+}
+
+func sweep(track: usize) {
+    let c = &mut controls[track]
+    c.Tone = math.FlushSubnormalF64(c.Tone)
+    c.Body = math.FlushSubnormalF64(c.Body)
+    c.Vibrato = math.FlushSubnormalF64(c.Vibrato)
+    c.Expression = math.FlushSubnormalF64(c.Expression)
+    c.Width = math.FlushSubnormalF64(c.Width)
+    c.Pressure = math.FlushSubnormalF64(c.Pressure)
+    c.Bend = math.FlushSubnormalF64(c.Bend)
+    flush_chamber(&mut chambers[track])
+    for i in 0..128 {
+        rooms[track][i] = math.FlushSubnormalF64(rooms[track][i])
+    }
+    for i in 0..8 {
+        let v = &mut voices[track][i]
+        if !v.Active {
+            continue
+        }
+        v.PanL = math.FlushSubnormalF64(v.PanL)
+        v.PanR = math.FlushSubnormalF64(v.PanR)
+        v.LastL = math.FlushSubnormalF64(v.LastL)
+        v.LastR = math.FlushSubnormalF64(v.LastR)
+        if tracks[track].Mix.Bowed {
+            flush_bow(&mut bows[track][i])
+        } else {
+            flush_course(&mut worlds[track][i], strings_a[track][i][..], strings_b[track][i][..])
+        }
+    }
+}

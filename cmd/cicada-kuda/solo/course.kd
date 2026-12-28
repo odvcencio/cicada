@@ -1,0 +1,129 @@
+pkg cicada.solo
+
+import (
+    lib.math
+    solodsp
+)
+
+var worlds: [32][8]solodsp.World
+
+var strings_a: [32][8][4096]f32
+
+var strings_b: [32][8][4096]f32
+
+// Set the compensated delay before excitation. Each side of a double
+// course has its own pitch and fractional delay.
+func tune(w: &mut solodsp.World, p: &solodsp.WorldParams, c: &solodsp.Controls, key: f64) {
+    var t = solodsp.Tuning.{ Pitch: key + c.Bend * 0.01, Tone: c.Tone, Pressure: c.Pressure, RatioA: 1.0, RatioB: 1.0 }
+    if w.Dual && p.Detune > 0.0 {
+        let r = p.PairGain
+        let product = p.Detune * r
+        let offset = 0.5 * (product / (1.0 - r) - product / (1.0 + r))
+        t.RatioA = math.Exp2F64(offset / 1200.0)
+        t.RatioB = math.Exp2F64((offset + p.Detune) / 1200.0)
+    }
+    solodsp.WorldTune(w, p, &mut t, true)
+    w.A.Delay = t.TargetA
+    if w.Dual {
+        w.B.Delay = t.TargetB
+    }
+}
+
+func excite(
+    w: &mut solodsp.World,
+    m: &CourseProfile,
+    c: &solodsp.Controls,
+    key: f64,
+    vel: f64,
+    accent: bool,
+    scale: f64,
+) {
+    let fs = m.Params.Rate
+    var amp = vel
+    var ms = m.ContactMs * (1.18 - 0.36 * vel) * (1.12 - 0.28 * c.Expression)
+    var bright = 0.48 + 1.30 * math.PowF64(vel, 1.35)
+    if accent {
+        amp = math.min(1.20, vel * 1.18)
+        ms *= 0.86
+        bright *= 1.20
+    }
+    w.PluckFrames = math.max(8.0, math.min(ms * 0.001 * fs, w.Period * 0.72)) as u32
+    w.PluckPos = 0
+    let compensation = math.min(9.0, math.PowF64(w.Period / (w.PluckFrames as f64), 0.72))
+    let gain = (0.20 + 0.80 * math.PowF64(amp, 1.35)) * scale
+    let reg = math.ClampF64((key - (m.Params.Reference - 16.0)) / 32.0, 0.0, 1.0)
+    let lift = (1.0 - 0.5 * m.Lift) + m.Lift * reg
+    var pair = 1.0
+    if m.Dual {
+        pair = 1.0 / (1.0 + 0.65 * m.Params.PairGain)
+    }
+    w.Pluck = 1.05 * gain * compensation * lift * pair
+    let tone = math.Exp2F64((c.Tone - 0.55) * 2.2)
+    let cutoff = m.Excitation * tone * bright * (0.78 + 0.48 * c.Expression)
+    w.Alpha = pole(math.min(0.38 * fs, math.max(cutoff, w.Frequency * 2.4)), fs)
+    w.Texture = math.ClampF64(m.Noise * (0.45 + 0.80 * vel) * (0.65 + 0.70 * c.Tone), 0.0, 1.0)
+    w.LP1 = 0.0
+    w.LP2 = 0.0
+    w.Previous = 0.0
+}
+
+func attack_cues(
+    w: &mut solodsp.World,
+    m: &CourseProfile,
+    c: &solodsp.Controls,
+    key: f64,
+    vel: f64,
+    accent: bool,
+) {
+    let fs = m.Params.Rate
+    var click = m.Click * c.Expression * (0.25 + 0.95 * math.PowF64(vel, 1.25))
+    if accent {
+        click *= 1.32
+    }
+    if click > 0.00001 {
+        w.Click = click * 0.44
+        w.ClickDecay = decay(0.0042, fs)
+        w.HPAlpha = pole(math.ClampF64(m.ClickHz * 0.65, 200.0, 0.38 * fs), fs)
+        w.LPAlpha = pole(math.ClampF64(m.ClickHz * 1.45, 400.0, 0.42 * fs), fs)
+    }
+    let thump = m.Thump * (0.35 + 0.65 * c.Body) * (0.30 + 0.70 * vel)
+    if thump > 0.00001 {
+        let hz = m.ThumpHz * (0.92 + 0.16 * math.ClampF64((key - 36.0) / 40.0, 0.0, 1.0))
+        let sc = math.SinCosF64(tau * hz / fs)
+        w.ThumpC = sc.cos
+        w.ThumpS = sc.sin
+        w.ThumpR = decay(0.012, fs)
+        w.ThumpP = thump * 0.11
+    }
+}
+
+func start_course(track: usize, slot: usize, v: &solodsp.Voice, vel: f64, accent: bool, slide: bool) {
+    let m = &tracks[track].Course
+    let c = &controls[track]
+    if slide {
+        worlds[track][slot].ReleaseAge = 0
+        if worlds[track][slot].Peak < 0.16 * vel {
+            excite(&mut worlds[track][slot], m, c, v.Target, vel, accent, 0.34)
+        }
+        return
+    }
+    for i in 0..4096 {
+        strings_a[track][slot][i] = 0.0
+        if m.Dual {
+            strings_b[track][slot][i] = 0.0
+        }
+    }
+    var cue = v.Rng ^ 0xa5a5a5a5u32
+    if cue == 0 {
+        cue = 0x87654321u32
+    }
+    worlds[track][slot] = solodsp.World.{ Dual: m.Dual, CueRng: cue }
+    let w = &mut worlds[track][slot]
+    if m.Params.Jawari > 0.0 {
+        w.Band1 = formant(1950.0, 440.0, m.Params.Rate)
+        w.Band2 = formant(3450.0, 760.0, m.Params.Rate)
+    }
+    tune(w, &m.Params, c, v.Current)
+    excite(w, m, c, v.Target, vel, accent, 1.0)
+    attack_cues(w, m, c, v.Target, vel, accent)
+}

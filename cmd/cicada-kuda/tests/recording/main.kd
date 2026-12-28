@@ -1,0 +1,88 @@
+// Check a complete float export independently of the renderer, the Shimu
+// decoder and the old engine. Compare compiler outputs separately with cmp.
+pkg recordingtest
+
+func little(src: []u8, pos: usize, width: usize) -> usize {
+    var n = 0usize
+    var i = width
+    while i > 0 {
+        i -= 1
+        n = 256 * n + (src[pos + i] as usize)
+    }
+    return n
+}
+
+func verify(src: []u8, silent: bool) -> bool {
+    if src.len < 68 || src[..4].as_str() != "RIFF" || little(src, 4, 4) != src.len - 8 ||
+        src[8..16].as_str() != "WAVEfmt " || little(src, 16, 4) != 16 ||
+        little(src, 20, 2) != 3 || little(src, 22, 2) != 2 ||
+        little(src, 24, 4) != 48000 || little(src, 28, 4) != 384000 ||
+        little(src, 32, 2) != 8 || little(src, 34, 2) != 32 ||
+        src[36..40].as_str() != "data" { return false }
+    let bytes = little(src, 40, 4)
+    if bytes % 8 != 0 || bytes / 8 <= 144000 || bytes > src.len - 68 { return false }
+    let end = 44 + bytes
+    let version = little(src, end + 8, 4)
+    if src[end..end + 4].as_str() != "cica" || little(src, end + 4, 4) != src.len - end - 8 ||
+        version < 1 || version > 3 || little(src, end + 12, 4) == 0 ||
+        little(src, end + 16, 4) == 0 || little(src, end + 20, 4) != 144000 { return false }
+    var heard = false
+    var i = 44usize
+    while i < end {
+        let sample = math.f32_from_bits(little(src, i, 4) as u32)
+        // This form also rejects NaN.
+        if !(sample >= -1.0 && sample <= 1.0) { return false }
+        if sample != 0.0 { heard = true }
+        i += 4
+    }
+    return heard != silent
+}
+
+// A project library, an incomplete style example or a parser-only
+// fixture can be valid source without being a playable song.
+func expected(path: str) -> str {
+    if path.starts_with("testdata/invalid/") || path.starts_with("project/std/") { return "fixture" }
+    if path == "cmd/cicada/testdata/mixer-parity/fader-off.cicada" ||
+        path == "migration/testdata/named-mixer-legacy.cicada" { return "silent" }
+    let fragments: [21]str = [
+        "language/testdata/audio-assets.cicada",
+        "language/testdata/clean.cicada",
+        "language/testdata/edition1/ahead.cicada",
+        "language/testdata/libraries.cicada",
+        "language/testdata/sampler-kit.cicada",
+        "language/testdata/shared-gestures.cicada",
+        "cmd/cicada/testdata/intent-catalog/arrange-audio.cicada",
+        "cmd/cicada/testdata/intent-catalog/deliberate.cicada",
+        "cmd/cicada/testdata/intent-catalog/song.cicada",
+        "internal/styles/cards/techniques/bus-glue/snippet.cicada",
+        "internal/styles/cards/techniques/kick-bass-duck/with-library.cicada",
+        "internal/styles/cards/techniques/loudness-lane/minus-two.cicada",
+        "internal/styles/cards/techniques/loudness-lane/snippet.cicada",
+        "internal/styles/cards/techniques/mastering-chain/snippet.cicada",
+        "internal/styles/cards/techniques/parallel-compression/snippet.cicada",
+        "internal/styles/cards/techniques/riser-and-impact/snippet.cicada",
+        "internal/styles/cards/techniques/sampler-crunch/with-library.cicada",
+        "internal/styles/cards/techniques/section-cue/snippet.cicada",
+        "internal/styles/cards/techniques/sidechain-pump/with-library.cicada",
+        "internal/styles/cards/techniques/soft-clip-before-limiter/snippet.cicada",
+        "internal/styles/cards/techniques/top-down-mix/snippet.cicada",
+    ]
+    for i in 0..fragments.len {
+        if path == fragments[i] { return "fixture" }
+    }
+    return "audible"
+}
+
+func main() -> !i32 uses /fs:ro, /io/stdout:wo {
+    if os.argc() != 3 { return 2 }
+    if os.argv(1) == "--expect" {
+        println(expected(os.argv(2)))
+        return 0
+    }
+    let mode = os.argv(2)
+    if mode != "audible" && mode != "silent" { return 2 }
+    let src: []u8 = fs.mmap_ro(os.argv(1))?
+    defer fs.munmap(src)
+    if !verify(src, mode == "silent") { return 1 }
+    return 0
+}

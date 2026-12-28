@@ -199,6 +199,7 @@ func automation_target(path: str, lane: &mut AutomationLane) -> bool {
             if id == 0 { return reject("unknown Studio automation parameter") }
             lane.Kind = StudioChange
             lane.Node = id
+            lane.Low = studio_low(id)
             lane.High = studio_limit(id)
         } else if tracks[track].Kind == 41 {
             if !graph_lane(track, field, lane) { return false }
@@ -294,6 +295,8 @@ func control_value(lane: &AutomationLane, value_node: usize, point: &mut Automat
         if lane.Kind == FeedbackChange { point.Value = patch.Feedback }
         if lane.Kind == FrequencyChange { point.Value = patch.Bands[0].Frequency }
         if lane.Kind == ThresholdChange { point.Value = patch.Threshold }
+    } else if lane.Kind == StudioChange && lane.Node == 19 {
+        point.Value = live_time(value)
     } else if lane.Kind == CutoffChange {
         point.Value = cutoff_value(value)
     } else {

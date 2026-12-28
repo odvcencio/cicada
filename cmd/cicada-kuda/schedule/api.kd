@@ -15,6 +15,7 @@ struct Event {
     Group: u16,
     Expression: bool,
     HasExpression: bool,
+    HasPressure: bool,
     GroupExpression: bool,
     Note: u8,
     Articulation: u8,

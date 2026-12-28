@@ -238,6 +238,43 @@ kuda-dsp: kuda-grammar
 build-kuda: kuda-dsp
 	"$(KUDA)" build --target=bin -o build/cicada-kuda cmd/cicada-kuda
 
+# Rebuild both executables from the same Kuda source. Use the tracked
+# notes in every case, including projects with local sample packs.
+.PHONY: test-kuda-scores
+test-kuda-scores: kuda-dsp
+	"$(KUDA)" build --no-cache --target=bin --cc=ftlc -o build/cicada-ftlc cmd/cicada-kuda
+	"$(KUDA)" build --no-cache --target=bin --cc=clang -o build/cicada-clang cmd/cicada-kuda
+	"$(KUDA)" build --target=bin -o build/check-recording cmd/cicada-kuda/tests/recording
+	@set -eu; tmp=$$(mktemp -d); \
+	trap 'rm -f "$$tmp/ftlc.wav" "$$tmp/clang.wav" "$$tmp/scores"; rmdir "$$tmp"' EXIT; \
+	git ls-files -- '*.cicada' > "$$tmp/scores"; \
+	count=0; fixtures=0; \
+	while IFS= read -r path; do \
+		score="$$path"; mode=$$(./build/check-recording --expect "$$path"); \
+		case "$$path" in \
+			examples/keys/sampled/*) score="build/keys-pinned/$${path##*/}" ;; \
+			assets/sampler/*) score="build/verified-samples/$$path" ;; \
+		esac; \
+		if [ "$$score" != "$$path" ]; then \
+			if [ -f "$$score" ]; then cmp "$$path" "$$score"; else score="$$path"; fi; \
+		fi; \
+		echo "$$path"; \
+		if [ "$$mode" = fixture ]; then \
+			for cc in ftlc clang; do \
+				code=0; "./build/cicada-$$cc" check "$$score" --json >/dev/null || code=$$?; test "$$code" = 1; \
+			done; \
+			fixtures=$$((fixtures + 1)); continue; \
+		fi; \
+		for cc in ftlc clang; do \
+			"./build/cicada-$$cc" render "$$score" --bits 32 --dither=false -o "$$tmp/$$cc.wav" >/dev/null; \
+		done; \
+		cmp "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
+		./build/check-recording "$$tmp/ftlc.wav" "$$mode"; \
+		rm -f "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
+		count=$$((count + 1)); \
+	done < "$$tmp/scores"; \
+	echo "$$count matching renders, $$fixtures negative or non-standalone inputs"; test "$$count" -gt 0
+
 # Whole-file hashes measure compatibility with the previous renderer.
 # Keep them separate from the notation, signal and file format tests.
 .PHONY: test-kuda-compat
@@ -276,6 +313,7 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/neural
 	"$(KUDA)" run cmd/cicada-kuda/tests/analog
 	"$(KUDA)" run cmd/cicada-kuda/tests/pluck
+	"$(KUDA)" run cmd/cicada-kuda/tests/solo
 	"$(KUDA)" run cmd/cicada-kuda/tests/wind
 	"$(KUDA)" run cmd/cicada-kuda/tests/perc
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid

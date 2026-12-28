@@ -1,0 +1,224 @@
+pkg solotest
+
+import (
+    cicada.solo
+    lib.math
+)
+
+var l: [4096]f32
+
+var r: [4096]f32
+
+var ll: [4096]f32
+
+var rr: [4096]f32
+
+func audible() -> bool {
+    var total = 0.0
+    for j in 0..l.len {
+        if !math.IsFiniteF32(l[j]) || !math.IsFiniteF32(r[j]) || math.abs(l[j]) > 0.941 || math.abs(r[j]) > 0.941 {
+            return false
+        }
+        total += math.abs(l[j] as f64) + math.abs(r[j] as f64)
+    }
+    return total > 0.1
+}
+
+// A restart must reproduce every bit while crossing block, sweep and
+// delay-line boundaries at unrelated offsets.
+func split(p: &solo.Params, note: u8, rate: u32) -> bool {
+    if !solo.Begin(3, rate, 89, p) {
+        return false
+    }
+    solo.NoteOn(3, note, 96, false, true)
+    if !solo.Block(3, l[..], r[..]) || !audible() {
+        return false
+    }
+    if !solo.Begin(3, rate, 89, p) {
+        return false
+    }
+    solo.NoteOn(3, note, 96, false, true)
+    var at = 0usize
+    while at < ll.len {
+        var end = at + 127
+        if end > ll.len {
+            end = ll.len
+        }
+        if !solo.Block(3, ll[at..end], rr[at..end]) {
+            return false
+        }
+        at = end
+    }
+    for i in 0..l.len {
+        if math.f32_bits(l[i]) != math.f32_bits(ll[i]) || math.f32_bits(r[i]) != math.f32_bits(rr[i]) {
+            return false
+        }
+    }
+    // Retune in place, then retrigger, slide and release the new pitch.
+    solo.Pressure(3, 0.82)
+    solo.Bend(3, 75.0)
+    if !solo.Change(3, "tone", 0.87) || !solo.Change(3, "glide", 15.0) {
+        return false
+    }
+    solo.NoteOn(3, note, 115, false, false)
+    if !solo.Block(3, l[..], r[..]) || !audible() {
+        return false
+    }
+    solo.NoteOn(3, note + 2, 96, true, true)
+    if !solo.Block(3, l[..], r[..]) || !audible() {
+        return false
+    }
+    solo.NoteOff(3, note + 2)
+    for j in 0..32 {
+        if !solo.Block(3, l[..], r[..]) {
+            return false
+        }
+    }
+    return silent()
+}
+
+func silent() -> bool {
+    for j in 0..l.len {
+        if !math.IsFiniteF32(l[j]) || !math.IsFiniteF32(r[j]) || math.abs(l[j]) > 0.0001 || math.abs(r[j]) > 0.0001 {
+            return false
+        }
+    }
+    return true
+}
+
+func settings() -> bool {
+    var p = solo.Defaults()
+    if !solo.Valid(&p) || p.Width != 0.35 || p.GlideMs != 35.0 || p.Model != 0 {
+        return false
+    }
+    if solo.Set(&mut p, "model", "unknown") || solo.Set(&mut p, "tone", "0.1s") || solo.Set(&mut p, "body", "101%") || solo.Set(&mut p, "pitch_bend", "-24.1") || solo.Set(&mut p, "glide", "401ms") || solo.Set(&mut p, "glide", "30") || solo.Set(&mut p, "expression", "-0.01") || solo.Set(&mut p, "release", "210ms") {
+        return false
+    }
+    if !solo.Set(&mut p, "model", "cello") || solo.Set(&mut p, "model", "violin") || !solo.Set(&mut p, "vibrato", "15%") || solo.Set(&mut p, "vibrato", "99%") || !solo.Set(&mut p, "pitch_bend", "-24") || !solo.Set(&mut p, "glide", "0.4s") || p.GlideMs != 400.0 || p.PitchBend != -24.0 || p.Vibrato != 0.15 || p.Model != 1 {
+        return false
+    }
+    if solo.Begin(32, 48000, 0, &p) || solo.Begin(31, 7999, 0, &p) || solo.Begin(31, 192001, 0, &p) || solo.Block(31, l[..], r[..]) || solo.Change(31, "tone", 0.5) {
+        return false
+    }
+    if !solo.Begin(31, 48000, 13, &p) || solo.Change(31, "model", 3.0) || solo.Change(31, "width", 1.01) || solo.Block(31, l[..4], r[..2]) {
+        return false
+    }
+    return solo.Block(31, l[..], r[..]) && silent()
+}
+
+// Correlate a held note with a known sinusoid. A bend of 1200 cents
+// doubles the pitch, and reducing pressure lowers the steady level.
+func magnitude(hz: f64) -> f64 {
+    var x = 0.0
+    var y = 0.0
+    for i in 0..l.len {
+        let wave = math.SinCosF64(6.283185307179586 * hz * (i as f64) / 48000.0)
+        x += (l[i] as f64) * wave.cos
+        y += (l[i] as f64) * wave.sin
+    }
+    return math.sqrt(x * x + y * y) / (l.len as f64)
+}
+
+func sustain() -> bool {
+    for i in 0..4 {
+        if !solo.Block(0, l[..], r[..]) || !audible() {
+            return false
+        }
+        for j in 0..l.len {
+            if l[j] != r[j] {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func bow() -> bool {
+    var p = solo.Defaults()
+    p.Width = 0.0
+    p.Vibrato = 0.0
+    p.Expression = 0.0
+    if !solo.Begin(0, 48000, 1, &p) {
+        return false
+    }
+    solo.NoteOn(0, 69, 100, false, false)
+    solo.Pressure(0, 1.0)
+    if !sustain() {
+        return false
+    }
+    let loud = magnitude(440.0)
+    if loud < 0.01 || loud <= magnitude(880.0) {
+        return false
+    }
+    solo.Pressure(0, 0.0)
+    if !sustain() || magnitude(440.0) >= loud * 0.75 {
+        return false
+    }
+    solo.Bend(0, 1200.0)
+    if !sustain() || magnitude(880.0) < 5.0 * magnitude(440.0) {
+        return false
+    }
+    // Track 31 was initialized but never triggered. The active track's
+    // oscillator, chamber and delayed samples must all remain isolated.
+    if !solo.Block(31, l[..], r[..]) || !silent() {
+        return false
+    }
+    solo.NoteOn(0, 69, 0, false, false)
+    for i in 0..16 {
+        if !solo.Block(0, l[..], r[..]) {
+            return false
+        }
+    }
+    return silent()
+}
+
+// The ninth key displaces a voice. ReleaseAll must drain both live
+// notes and the short tail that masks the handoff.
+func stealing(model: str) -> bool {
+    var p = solo.Defaults()
+    if !solo.Set(&mut p, "model", model) || !solo.Begin(1, 48000, 0, &p) {
+        return false
+    }
+    for i in 0..9 {
+        solo.NoteOn(1, (60 + i) as u8, 104, false, false)
+        if !solo.Block(1, l[..256], r[..256]) {
+            return false
+        }
+    }
+    if !solo.Block(1, l[..], r[..]) || !audible() {
+        return false
+    }
+    solo.ReleaseAll(1)
+    for i in 0..16 {
+        if !solo.Block(1, l[..], r[..]) {
+            return false
+        }
+    }
+    return silent()
+}
+
+func main() -> i32 {
+    if !settings() {
+        return 1
+    }
+    if !bow() {
+        return 2
+    }
+    if !stealing("violin") || !stealing("mandolin") {
+        return 4
+    }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    let models: [7]str = ["violin", "cello", "erhu", "mandolin", "koto", "oud", "sitar"]
+    for i in 0..7 {
+        var p = solo.Defaults()
+        if !solo.Set(&mut p, "model", models[i]) {
+            return 3
+        }
+        for j in 0..3 {
+            if !split(&p, 69, rates[j]) {
+                return (10 + i * 3 + j) as i32
+            }
+        }
+    }
+    return 0
+}

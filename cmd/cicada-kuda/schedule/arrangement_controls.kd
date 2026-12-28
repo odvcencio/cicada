@@ -209,8 +209,15 @@ func scene_setting(scene: usize, path: str, node: usize) -> bool {
     }
     if StudioVoice(kind) {
         let id = studio_lane(kind, field)
-        let amount = live_number(value)
-        if id == 0 || !(amount >= 0.0 && amount <= studio_limit(id)) { return reject("invalid Studio scene setting") }
+        var amount = 0.0
+        if id == 19 {
+            amount = live_time(value)
+        } else {
+            let n = text.ParseF64(value.bytes())
+            if !n.ok || n.consumed != value.len { return reject("expected a numeric Studio setting") }
+            amount = n.val
+        }
+        if id == 0 || !(amount >= studio_low(id) && amount <= studio_limit(id)) { return reject("invalid Studio scene setting") }
         return add_setting(scene, track, Control.{ Kind: StudioChange, Lane: id, Value: amount })
     }
     if kind == 6 && field == "cutoff" {
