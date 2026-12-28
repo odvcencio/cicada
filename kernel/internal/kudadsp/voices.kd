@@ -1,0 +1,2204 @@
+// Fixed-rate PCM spans from an immutable caller-owned region. Go splits at
+// loop and release boundaries. A crossfade is rounded to f32 before gain.
+pkg voicesdsp
+
+import std.math
+import std.sci
+
+@assert_fact(allocates == none)
+@export("sample_pcm")
+func SamplePcm(src_l: []f32, src_r: []f32,
+                    head_l: []f32, head_r: []f32, offset: usize, overlap: usize,
+                    left: []mut f32, right: []mut f32,
+                    initial: f64, target: f64, alpha: f64,
+                    remaining: usize, release: usize) -> f64 {
+    var gain = initial
+    for i in 0..left.len {
+        var l = src_l[i]
+        var r = src_r[i]
+        if overlap > 0 {
+            let blend = ((offset + i) as f64) / (overlap as f64)
+            l = ((l as f64) * (1.0 - blend) + (head_l[i] as f64) * blend) as f32
+            r = ((r as f64) * (1.0 - blend) + (head_r[i] as f64) * blend) as f32
+        }
+        if alpha != 0.0 {
+            gain = gain + (target - gain) * alpha
+        }
+        var level = gain
+        if remaining > 0 {
+            level = level * (((remaining - i) as f64) / (release as f64))
+        }
+        if level != 1.0 {
+            l = ((l as f64) * level) as f32
+            r = ((r as f64) * level) as f32
+        }
+        left[i] = l
+        right[i] = r
+    }
+    return gain
+}
+
+// The last captured source sample already includes gain and release.
+// Gain smoothing still advances while the held output fades to silence.
+@assert_fact(allocates == none)
+@export("sample_hold")
+func SampleHold(left: []mut f32, right: []mut f32,
+                     held_l: f32, held_r: f32, remaining: usize, total: usize,
+                     initial: f64, target: f64, alpha: f64) -> f64 {
+    var gain = initial
+    for i in 0..left.len {
+        if alpha != 0.0 {
+            gain = gain + (target - gain) * alpha
+        }
+        let fade = ((remaining - i) as f64) / (total as f64)
+        left[i] = ((held_l as f64) * fade) as f32
+        right[i] = ((held_r as f64) * fade) as f32
+    }
+    return gain
+}
+
+// Add a stolen note's declick ramp after capturing the new note's output.
+@assert_fact(allocates == none)
+@export("sample_tail")
+func SampleTail(left: []mut f32, right: []mut f32,
+                     old_l: f32, old_r: f32, remaining: usize, total: usize) {
+    for i in 0..left.len {
+        let fade = ((remaining - i) as f64) / (total as f64)
+        left[i] = ((left[i] as f64) + (old_l as f64) * fade) as f32
+        right[i] = ((right[i] as f64) + (old_r as f64) * fade) as f32
+    }
+}
+
+// The pool visits slots in increasing order, then rounds the final stereo sum.
+@assert_fact(allocates == none)
+@export("sample_add")
+func SampleAdd(left: []f32, right: []f32, sum_l: []mut f64, sum_r: []mut f64) {
+    for i in 0..left.len {
+        sum_l[i] = sum_l[i] + (left[i] as f64)
+        sum_r[i] = sum_r[i] + (right[i] as f64)
+    }
+}
+
+// Mix both velocity layers in slot order. The envelope is evaluated before
+// the filter. Only the final per-slot output is rounded to binary32.
+@assert_fact(allocates == none)
+@export("sample_layers")
+func SampleLayers(l0: []f32, r0: []f32, l1: []f32, r1: []f32,
+                       amp: []f64, alpha: []f64, state: []mut f64,
+                       gain0: f64, gain1: f64, pan_l: f64, pan_r: f64,
+                       sum_l: []mut f64, sum_r: []mut f64) {
+    var z_l = state[0]
+    var z_r = state[1]
+    var last_l: f64 = 0.0
+    var last_r: f64 = 0.0
+    for i in 0..l0.len {
+        var l = 0.0 + (l0[i] as f64) * gain0 * amp[i]
+        var r = 0.0 + (r0[i] as f64) * gain0 * amp[i]
+        if l1.len > 0 {
+            l = l + (l1[i] as f64) * gain1 * amp[i]
+            r = r + (r1[i] as f64) * gain1 * amp[i]
+        }
+        if alpha.len > 0 {
+            z_l = z_l + (l - z_l) * alpha[i]
+            z_r = z_r + (r - z_r) * alpha[i]
+            l = z_l
+            r = z_r
+        }
+        last_l = ((l * pan_l) as f32) as f64
+        last_r = ((r * pan_r) as f32) as f64
+        sum_l[i] = sum_l[i] + last_l
+        sum_r[i] = sum_r[i] + last_r
+    }
+    state[0] = z_l
+    state[1] = z_r
+    state[2] = last_l
+    state[3] = last_r
+}
+
+// Expand a bounded run of overlapping FIR windows once. Before the first
+// wrap, keep the original attack. Every later pass skips the loop head
+// already heard in the tail crossfade. Non-looping edges are zero padded.
+@assert_fact(allocates == none)
+@export("sample_window")
+func SampleWindow(src_l: []f32, src_r: []f32, left: []mut f32, right: []mut f32,
+                       first: i64, start: i64, end: i64, loop_start: i64,
+                       loop_end: i64, overlap: i64, wrapped: bool) {
+    let head = loop_start + overlap
+    let length = loop_end - head
+    let fade = loop_end - overlap
+    for i in 0..left.len {
+        var pos = first + (i as i64)
+        if loop_end > 0 && (pos >= loop_end || (wrapped && pos < head)) {
+            pos = (pos-head) % length
+            if pos < 0 { pos = pos + length }
+            pos = pos + head
+        }
+        var l: f32 = 0.0
+        var r: f32 = 0.0
+        if pos >= start && pos < end {
+            l = src_l[pos as usize]
+            if src_r.len > 0 { r = src_r[pos as usize] }
+            if overlap > 0 && pos >= fade && pos < loop_end {
+                let index = (loop_start + (pos-fade)) as usize
+                let blend = ((pos-fade) as f64) / (overlap as f64)
+                l = ((l as f64) * (1.0-blend) + (src_l[index] as f64) * blend) as f32
+                if src_r.len > 0 {
+                    r = ((r as f64) * (1.0-blend) + (src_r[index] as f64) * blend) as f32
+                }
+            }
+        }
+        left[i] = l
+        if right.len > 0 { right[i] = r }
+    }
+}
+
+// Convolve in ascending source order. The phase is absolute, so each
+// addition rounds exactly as it does across individual callbacks.
+@assert_fact(allocates == none)
+@export("sample_sinc")
+func SampleSinc(src_l: []f32, src_r: []f32, coeff: []f32, taps: usize,
+                     initial: f64, ratio: f64, gain: f64,
+                     left: []mut f32, right: []mut f32) -> f64 {
+    let base = initial as usize
+    var phase = initial
+    for i in 0..left.len {
+        let frame = phase as usize
+        let offset = frame - base
+        let position = (phase - (frame as f64)) * 1024.0
+        let index = position as usize
+        let f = position - (index as f64)
+        let k = index * taps
+        let row = coeff[k..k+taps]
+        let next = coeff[k+taps..k+taps+taps]
+        let l = src_l[offset..offset+taps]
+        var sum_l: f64 = 0.0
+        var sum_r: f64 = 0.0
+        if f == 0.0 {
+            if src_r.len == 0 {
+                for j in 0..taps {
+                    sum_l = sum_l + (l[j] as f64) * (row[j] as f64)
+                }
+                sum_r = sum_l
+            } else {
+                let r = src_r[offset..offset+taps]
+                for j in 0..taps {
+                    let c = row[j] as f64
+                    sum_l = sum_l + (l[j] as f64) * c
+                    sum_r = sum_r + (r[j] as f64) * c
+                }
+            }
+        } else if src_r.len == 0 {
+            for j in 0..taps {
+                let a = row[j] as f64
+                let c = a + ((next[j] as f64)-a) * f
+                sum_l = sum_l + (l[j] as f64) * c
+            }
+            sum_r = sum_l
+        } else {
+            let r = src_r[offset..offset+taps]
+            for j in 0..taps {
+                let a = row[j] as f64
+                let c = a + ((next[j] as f64)-a) * f
+                sum_l = sum_l + (l[j] as f64) * c
+                sum_r = sum_r + (r[j] as f64) * c
+            }
+        }
+        left[i] = (sum_l * gain) as f32
+        right[i] = (sum_r * gain) as f32
+        phase = phase + ratio
+    }
+    return phase
+}
+
+// At integer steps and an integer starting phase every output uses the
+// first coefficient row. Advance four independent sums together while
+// keeping each sum's source order. The final partial group uses one sum.
+@assert_fact(allocates == none)
+@export("sample_stride")
+func SampleStride(src: []f32, row: []f32, step: usize, gain: f64, dst: []mut f32) {
+    let groups = dst.len / 4
+    for group in 0..groups {
+        let i = group * 4
+        let x = i * step
+        let end = x + row.len
+        let a = src[x..end]
+        let b = src[x+step..end+step]
+        let c = src[x+2*step..end+2*step]
+        let d = src[x+3*step..end+3*step]
+        var s0 = 0.0
+        var s1 = 0.0
+        var s2 = 0.0
+        var s3 = 0.0
+        for j in 0..row.len {
+            let h = row[j] as f64
+            s0 = s0 + (a[j] as f64)*h
+            s1 = s1 + (b[j] as f64)*h
+            s2 = s2 + (c[j] as f64)*h
+            s3 = s3 + (d[j] as f64)*h
+        }
+        dst[i] = (s0 * gain) as f32
+        dst[i+1] = (s1 * gain) as f32
+        dst[i+2] = (s2 * gain) as f32
+        dst[i+3] = (s3 * gain) as f32
+    }
+    for i in groups*4..dst.len {
+        let offset = i*step
+        var sum = 0.0
+        for j in 0..row.len {
+            sum = sum + (src[offset+j] as f64)*(row[j] as f64)
+        }
+        dst[i] = (sum * gain) as f32
+    }
+}
+
+// Prepare these coefficients once per key. A strike copies its six
+// rotations into the voice so later blocks can update that voice in place.
+@repr(c)
+struct EpRotation {
+    C: f32
+    S: f32
+    R: f32
+    Weight: f32
+}
+
+@repr(c)
+struct EpKey {
+    Modes: [6]EpRotation
+    Release: f32
+    Derivative: f32
+    VelocityLoss: f32
+    Lifetime: u32
+}
+
+@repr(c)
+struct EpMode {
+    Q: f32
+    P: f32
+    C: f32
+    S: f32
+    R: f32
+    Weight: f32
+}
+
+@repr(c)
+struct EpVoice {
+    Modes: [6]EpMode
+    StrikeDecay: f32
+    Release: f32
+    Derivative: f32
+    LastField: f32
+    Thump: f32
+    ThumpP: f32
+    Click: f32
+    Age: u32
+    Lifetime: u32
+    Rng: u32
+    Velocity: f32
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct EpParams {
+    HammerFelt: f64
+    Rate: u32
+    Oversample: u32
+    Gap: f32
+    Offset: f32
+    ThumpC: f32
+    ThumpS: f32
+    ThumpR: f32
+    ClickR: f32
+    LowAlpha: f32
+    DcPole: f32
+    StealDecay: f32
+    Glide: f32
+    DriveTarget: f32
+    AmpTarget: f32
+    TremTarget: f32
+    PanTarget: f32
+    RateTarget: f32
+    Pedal: bool
+    Reed: bool
+    Measured: bool
+    Flush: bool
+}
+
+@repr(c)
+struct EpState {
+    Low: f32
+    DcIn: f32
+    DcOut: f32
+    Drive: f32
+    Amp: f32
+    Trem: f32
+    Pan: f32
+    Rate: f32
+    LfoC: f32
+    LfoS: f32
+    LfoQ: f32
+    LfoP: f32
+    StealL: f32
+    StealR: f32
+    LastL: f32
+    LastR: f32
+    Frames: u32
+    Serial: u32
+    Gliding: bool
+}
+
+func ep_field(p: &EpParams, q: f32) -> f32 {
+    if p.Reed {
+        var gap = p.Gap - q*0.72
+        if gap < p.Gap*0.2 { gap = p.Gap*0.2 }
+        return p.Gap/gap - 1.0
+    }
+    let z = q + p.Offset
+    let d = p.Gap*p.Gap + z*z
+    return z/(math.sqrt(d as f64) as f32)
+}
+
+// Prefer a free slot, otherwise steal the oldest note. Age ties keep
+// the lowest slot so that a repeated chord always steals in the same order.
+@assert_fact(allocates == none)
+@export("ep_trigger")
+func EpTrigger(voices: []mut EpVoice, s: &mut EpState, p: &EpParams, key: &EpKey,
+               note: u8, velocity: u8) -> usize {
+    guard voices.len != 0 else { return voices.len }
+    var slot: usize = 0
+    for i in 0..voices.len {
+        if !voices[i].Active {
+            slot = i
+            break
+        }
+        if voices[i].Age > voices[slot].Age { slot = i }
+    }
+    if voices[slot].Active {
+        s.StealL = s.StealL+s.LastL*0.125
+        s.StealR = s.StealR+s.LastR*0.125
+    }
+    s.Serial = s.Serial + 1
+    let x = (velocity as f32)/127.0
+    let squared = x*x
+    let strike: f32 = 0.018+0.55*squared
+    voices[slot] = EpVoice.{
+        Note: note, Velocity: x, Held: true, Active: true,
+        Rng: 0x9e3779b9 ^ ((note as u32)*7919) ^ s.Serial,
+        Lifetime: key.Lifetime, Release: key.Release, Derivative: key.Derivative,
+        StrikeDecay: 1.0-squared*key.VelocityLoss,
+        Click: 0.002*x*((1.0-p.HammerFelt) as f32), LastField: ep_field(p, 0.0),
+    }
+    var excitation = 1.85-p.HammerFelt
+    if p.Reed { excitation = 1.5-p.HammerFelt }
+    var upper: f32 = 0.06+squared*(excitation as f32)
+    if p.Measured {
+        // Hard strikes excite the upper modes more strongly in the measured curve.
+        upper = upper*(0.55+1.2*squared)
+    }
+    for m in 0..6 {
+        var brightness: f32 = 1.0
+        if m > 1 || (p.Reed && m > 0) { brightness = upper }
+        voices[slot].Modes[m] = EpMode.{
+            P: strike*brightness, C: key.Modes[m].C, S: key.Modes[m].S,
+            R: key.Modes[m].R, Weight: key.Modes[m].Weight,
+        }
+    }
+    return slot
+}
+
+@assert_fact(allocates == none)
+@export("ep_note_off")
+func EpNoteOff(voices: []mut EpVoice, note: u8, all: bool) {
+    for i in 0..voices.len {
+        if voices[i].Active && voices[i].Held && (all || voices[i].Note == note) {
+            voices[i].Held = false
+            voices[i].ThumpP = 0.025*voices[i].Velocity
+            voices[i].Click = 0.003*voices[i].Velocity
+        }
+    }
+}
+
+func ep_mode(m: &mut EpMode, damping: f32) -> f32 {
+    let q = m.C*m.Q + m.S*m.P
+    let p = m.C*m.P - m.S*m.Q
+    m.Q = q*damping
+    m.P = p*damping
+    return m.Q*m.Weight
+}
+
+func ep_flush_voice(v: &mut EpVoice) {
+    for m in 0..6 {
+        v.Modes[m].Q = math.FlushSubnormalF32(v.Modes[m].Q)
+        v.Modes[m].P = math.FlushSubnormalF32(v.Modes[m].P)
+    }
+    v.Thump = math.FlushSubnormalF32(v.Thump)
+    v.ThumpP = math.FlushSubnormalF32(v.ThumpP)
+    v.Click = math.FlushSubnormalF32(v.Click)
+}
+
+// Events split blocks, so each mode has constant damping across this span.
+func ep_strike(v: &mut EpVoice, dst: []mut f32, p: &EpParams, frames: u32) {
+    let released = !v.Held && !p.Pedal
+    var damp: [6]f32
+    for m in 0..6 {
+        var d = v.Modes[m].R*v.StrikeDecay
+        if released { d = d*v.Release }
+        damp[m] = d
+    }
+    // Preparation admits only 2x and 4x, whose reciprocals are exact.
+    let width = p.Oversample as usize
+    let scale: f32 = 1.0/(p.Oversample as f32)
+    var frame = frames
+    for i in 0..dst.len {
+        var out: f32 = 0.0
+        for sub in 0..width {
+            // Keep the six additions in order, including the initial +0.
+            var q: f32 = 0.0
+            for m in 0..6 {
+                q = q + ep_mode(&mut v.Modes[m], damp[m])
+            }
+
+            // Differentiate the field after applying the reed gap stop
+            // or the saturating dipole pickup of the tine.
+            let field = ep_field(p, q)
+            let y = (field-v.LastField)*v.Derivative
+            v.LastField = field
+
+            let q1 = p.ThumpC*v.Thump + p.ThumpS*v.ThumpP
+            let p1 = p.ThumpC*v.ThumpP - p.ThumpS*v.Thump
+            v.Thump = q1*p.ThumpR
+            v.ThumpP = p1*p.ThumpR
+            var rng = v.Rng
+            rng = rng ^ (rng << 13)
+            rng = rng ^ (rng >> 17)
+            rng = rng ^ (rng << 5)
+            v.Rng = rng
+            let noise = ((rng as i32) as f32)/2147483648.0
+            out = out + (y + v.Thump + noise*v.Click)
+            v.Click = v.Click*p.ClickR
+        }
+        dst[i] = dst[i] + out*scale
+        v.Age = v.Age + 1
+        if v.Age >= v.Lifetime || (released && v.Age > p.Rate/5 &&
+                math.abs(v.Modes[0].Q as f64) + math.abs(v.Modes[0].P as f64) < 1.0e-7) {
+            v.Active = false
+            return
+        }
+        frame = frame + 1
+        if (frame & 255) == 0 && p.Flush { ep_flush_voice(v) }
+    }
+}
+
+func keys_approach(x: f32, target: f32, alpha: f32) -> f32 {
+    let y = x + alpha*(target-x)
+    if y == x || (y-target < 1.0e-6 && target-y < 1.0e-6) { return target }
+    return y
+}
+
+func ep_glide(s: &mut EpState, p: &EpParams) {
+    s.Drive = keys_approach(s.Drive, p.DriveTarget, p.Glide)
+    s.Amp = keys_approach(s.Amp, p.AmpTarget, p.Glide)
+    s.Trem = keys_approach(s.Trem, p.TremTarget, p.Glide)
+    s.Pan = keys_approach(s.Pan, p.PanTarget, p.Glide)
+    if s.Rate != p.RateTarget {
+        s.Rate = keys_approach(s.Rate, p.RateTarget, p.Glide)
+        let angle = 6.28318530717958623*(s.Rate as f64)/(p.Rate as f64)
+        s.LfoC = math.CosRadiansF64(angle) as f32
+        s.LfoS = math.SinRadiansF64(angle) as f32
+    }
+    s.Gliding = s.Drive != p.DriveTarget || s.Amp != p.AmpTarget ||
+                s.Trem != p.TremTarget || s.Pan != p.PanTarget || s.Rate != p.RateTarget
+}
+
+func keys_saturate(x: f32) -> f32 {
+    if x > 3.0 { return 1.0 }
+    if x < -3.0 { return -1.0 }
+    let z = x*x
+    return x*(27.0+z)/(27.0+9.0*z)
+}
+
+// Left holds the mono sum until the stereo stage. Keep original slot
+// order and flush recursive state every 256 output frames.
+@assert_fact(allocates == none)
+@export("ep_block")
+func EpBlock(voices: []mut EpVoice, s: &mut EpState, p: &EpParams, trim: f32,
+             left: []mut f32, right: []mut f32) {
+    for i in 0..left.len { left[i] = 0.0 }
+    for i in 0..voices.len {
+        if voices[i].Active { ep_strike(&mut voices[i], left, p, s.Frames) }
+    }
+    for i in 0..left.len {
+        if s.Gliding { ep_glide(s, p) }
+        s.Low = s.Low + p.LowAlpha*(left[i]-s.Low)
+        let y = keys_saturate(s.Low*s.Drive)/s.Drive
+        let dc = (y-s.DcIn) + p.DcPole*s.DcOut
+        s.DcIn = y
+        s.DcOut = dc
+        let q = s.LfoC*s.LfoQ + s.LfoS*s.LfoP
+        let t = s.LfoC*s.LfoP - s.LfoS*s.LfoQ
+        let norm: f32 = 1.5 - 0.5*(q*q+t*t)
+        s.LfoQ = q*norm
+        s.LfoP = t*norm
+        let trem: f32 = 1.0 - s.Trem*(0.5+0.5*q)
+        let pan = s.Pan*s.Trem*q
+        let mono = dc*s.Amp*trem
+        s.LastL = mono*(1.0-pan) + s.StealL
+        s.LastR = mono*(1.0+pan) + s.StealR
+        // Calibration applies once, after the raw steal history is saved.
+        left[i] = s.LastL*trim
+        right[i] = s.LastR*trim
+        s.StealL = s.StealL*p.StealDecay
+        s.StealR = s.StealR*p.StealDecay
+        s.Frames = s.Frames+1
+        if (s.Frames & 255) == 0 && p.Flush {
+            s.Low = math.FlushSubnormalF32(s.Low)
+            s.DcIn = math.FlushSubnormalF32(s.DcIn)
+            s.DcOut = math.FlushSubnormalF32(s.DcOut)
+            s.StealL = math.FlushSubnormalF32(s.StealL)
+            s.StealR = math.FlushSubnormalF32(s.StealR)
+        }
+    }
+}
+
+// Double-rate oscillators and filters. The caller prepares one shared
+// pair of cutoff tables, a wrapped sine table and the chorus line.
+@repr(c)
+struct PolyCoefficients {
+    Ladder: f32
+    A1: f32
+    A2: f32
+    A3: f32
+}
+
+@repr(c)
+struct PolyVoice {
+    Age: u64
+    Phase: f32
+    PhaseB: f32
+    SubPhase: f32
+    Correction: f32
+    Delta: f32
+    DeltaB: f32
+    Drift: f32
+    DriftPhase: f32
+    DriftRate: f32
+    DriftAmount: f32
+    Amp: f32
+    Velocity: f32
+    Cutoff: f32
+    Last: f32
+    Tail: f32
+    Fade: f32
+    Poles: [4]f32
+    Ic1: f32
+    Ic2: f32
+    PanL: f32
+    PanR: f32
+    Stage: u8
+    Note: u8
+    Held: bool
+}
+
+// Voice state persists across trigger, scalar tails and block rendering.
+// A released voice takes precedence over a held one of any age.
+@repr(c)
+struct PolyTuning {
+    Detune: f32
+    DriftRate: f32
+    DriftAmount: f32
+    PanL: f32
+    PanR: f32
+}
+
+@assert_fact(allocates == none)
+@export("poly_trigger")
+func PolyTrigger(voices: []mut PolyVoice, tuning: []PolyTuning, note: u8, velocity: u8,
+                 age: u64, delta: f32, cutoff: f32, sensitivity: f32) -> usize {
+    guard voices.len > 0 && tuning.len >= voices.len else { return voices.len }
+    var slot = voices.len
+    for n in 0..voices.len {
+        if voices[n].Stage != 0 && voices[n].Note == note {
+            slot = n
+            break
+        }
+        if voices[n].Stage == 0 && slot == voices.len {
+            slot = n
+        }
+    }
+    if slot == voices.len {
+        slot = 0
+        for n in 1..voices.len {
+            let released = voices[n].Stage == 3
+            let best_released = voices[slot].Stage == 3
+            if (released && !best_released) || (released == best_released && voices[n].Age < voices[slot].Age) {
+                slot = n
+            }
+        }
+    }
+    let tail = voices[slot].Last
+    let vel = (velocity as f32) / 127.0
+    voices[slot] = PolyVoice.{
+        Note: note, Held: true, Stage: 1, Age: age, PhaseB: 0.317,
+        Delta: delta, DeltaB: delta*tuning[slot].Detune, DriftPhase: (slot as f32)*0.117,
+        DriftRate: tuning[slot].DriftRate, DriftAmount: tuning[slot].DriftAmount,
+        Velocity: (1.0-sensitivity) + sensitivity*vel, Cutoff: cutoff, Tail: tail,
+        PanL: tuning[slot].PanL, PanR: tuning[slot].PanR,
+    }
+    return slot
+}
+
+@assert_fact(allocates == none)
+@export("poly_note_off")
+func PolyNoteOff(voices: []mut PolyVoice, note: u8, sustain: bool) {
+    for n in 0..voices.len {
+        if voices[n].Stage != 0 && voices[n].Note == note {
+            voices[n].Held = false
+            if !sustain {
+                voices[n].Stage = 3
+            }
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("poly_pedal_up")
+func PolyPedalUp(voices: []mut PolyVoice, release_all: bool) {
+    for n in 0..voices.len {
+        if voices[n].Stage != 0 && (release_all || !voices[n].Held) {
+            voices[n].Held = false
+            voices[n].Stage = 3
+        }
+    }
+}
+
+@repr(c)
+struct PolyParams {
+    Attack: f32
+    Decay: f32
+    Release: f32
+    Sustain: f32
+    Saw: f32
+    Pulse: f32
+    Width: f32
+    Pwm: f32
+    PwmRate: f32
+    Sub: f32
+    Sync: f32
+    EnvIndex: f32
+    Chorus: f32
+    ChorusBase: f32
+    ChorusDepth: f32
+    ChorusInput: f32
+    ChorusOutput: f32
+    Rates: [3]f32
+    DcAlpha: f32
+    Trim: f32
+    Glide: f32
+    DriveTarget: f32
+    GainTarget: f32
+    CutoffInitial: f32
+    CutoffTarget: f32
+    FeedbackTarget: f32
+    ResonanceTarget: f32
+    StateVariable: bool
+    CutoffChanged: bool
+    ResonanceChanged: bool
+    Flush: bool
+}
+
+@repr(c)
+struct PolyState {
+    Drive: f32
+    Gain: f32
+    Cutoff: f32
+    Feedback: f32
+    Resonance: f32
+    PwmPhase: f32
+    Phases: [3]f32
+    Low: [2]f32
+    DcIn: [2]f32
+    DcOut: [2]f32
+    Write: u32
+    Frames: u32
+    Gliding: bool
+}
+
+@repr(c)
+struct PolyFrame {
+    Width: f32
+    Drive: f32
+    Gain: f32
+    Offset: f32
+    Feedback: f32
+    Damping: f32
+}
+
+// The supported rates and oscillator increments cross at most one period.
+func poly_wrap(x: f32) -> f32 {
+    if x >= 1.0 { return x-1.0 }
+    return x
+}
+
+func poly_sin(sine: []f32, phase: f32) -> f32 {
+    let x = phase*1024.0
+    let n = x as u32
+    return sine[n] + (x-(n as f32))*(sine[n+1]-sine[n])
+}
+
+func poly_blep(phase: f32, delta: f32) -> f32 {
+    if phase < delta {
+        let x = phase/delta
+        return (x+x) - x*x - 1.0
+    }
+    if phase > 1.0-delta {
+        let x = (phase-1.0)/delta
+        return x*x + (x+x) + 1.0
+    }
+    return 0.0
+}
+
+func poly_pulse(phase: f32, delta: f32, width: f32, correction: f32) -> f32 {
+    var x: f32 = -1.0
+    if phase < width { x = 1.0 }
+    var p = phase-width
+    if p < 0.0 { p = p+1.0 }
+    return x + correction - poly_blep(p, delta)
+}
+
+func poly_saw(phase: f32, delta: f32) -> f32 {
+    return 2.0*phase - 1.0 - poly_blep(phase, delta)
+}
+
+func poly_osc(v: &mut PolyVoice, p: &PolyParams, delta: f32, delta_b: f32, width: f32) -> f32 {
+    // The saw and pulse share their rising-edge correction.
+    let correction = poly_blep(v.Phase, delta)
+    var x: f32 = 0.0
+    if p.Sync > 1.0 {
+        x = poly_saw(v.PhaseB, delta_b) + v.Correction
+        v.Correction = 0.0
+        if v.Phase >= 1.0-delta {
+            let until: f32 = (1.0-v.Phase)/delta
+            let reset = poly_wrap(v.PhaseB + delta_b*until)
+            let before: f32 = 1.0-until
+            x = x - reset*(before*before)
+            v.Correction = reset*(until*until)
+            v.PhaseB = poly_wrap(delta_b*before)
+        } else {
+            v.PhaseB = poly_wrap(v.PhaseB+delta_b)
+        }
+    } else {
+        x = 0.65*(2.0*v.Phase-1.0-correction) + 0.35*poly_saw(v.PhaseB, delta_b)
+        v.PhaseB = poly_wrap(v.PhaseB+delta_b)
+    }
+    var y = p.Saw*x
+    if p.Pulse > 0.0 {
+        y = y + p.Pulse*poly_pulse(v.Phase, delta, width, correction)
+    }
+    if p.Sub > 0.0 {
+        let half = delta*0.5
+        y = y + p.Sub*poly_pulse(v.SubPhase, half, 0.5, poly_blep(v.SubPhase, half))
+    }
+    v.Phase = poly_wrap(v.Phase+delta)
+    v.SubPhase = poly_wrap(v.SubPhase+delta*0.5)
+    return y
+}
+
+func poly_svf(v: &mut PolyVoice, x: f32, a1: f32, a2: f32, a3: f32) -> f32 {
+    let v3 = x - v.Ic2
+    let v1 = a1*v.Ic1 + a2*v3
+    let v2 = v.Ic2 + a2*v.Ic1 + a3*v3
+    v.Ic1 = 2.0*v1 - v.Ic1
+    v.Ic2 = 2.0*v2 - v.Ic2
+    return v2
+}
+
+// Both half steps use the same coefficients. Keep the poles local until
+// the second step, when the voice needs them for the next sample.
+func poly_ladder_pair(v: &mut PolyVoice, x1: f32, x2: f32, g: f32, k: f32) -> f32 {
+    let g2 = g*g
+    let g3 = g2*g
+    let d: f32 = 1.0+k*(g3*g)
+    let out_gain: f32 = 1.0+k*0.2
+    var z = v.Poles
+    var input = x1
+    var first: f32 = 0.0
+    var last: f32 = 0.0
+    for half in 0..2 {
+        let sum = (g3*z[0] + g2*z[1] + g*z[2] + z[3])*(1.0-g)
+        var y: f32 = (input-k*sum)/d
+        for i in 0..4 {
+            let delta = (y-z[i])*g
+            y = delta+z[i]
+            z[i] = y+delta
+        }
+        first = last
+        last = y*out_gain
+        input = x2
+    }
+    v.Poles = z
+    return first+last
+}
+
+func poly_voice(v: &mut PolyVoice, p: &PolyParams, table: []PolyCoefficients, table_g: []f32, sine: []f32,
+                frames: []PolyFrame, left: []mut f32, right: []mut f32) {
+    for i in 0..frames.len {
+        if v.Stage == 1 {
+            v.Amp = v.Amp+p.Attack
+            if v.Amp >= 1.0 {
+                v.Amp = 1.0
+                v.Stage = 2
+            }
+        } else if v.Stage == 2 {
+            v.Amp = p.Sustain+(v.Amp-p.Sustain)*p.Decay
+        } else {
+            v.Amp = v.Amp*p.Release
+            if v.Amp < 1.0e-6 {
+                v.Stage = 0
+                v.Last = 0.0
+                return
+            }
+        }
+        v.DriftPhase = poly_wrap(v.DriftPhase+v.DriftRate)
+        v.Drift = v.DriftAmount*poly_sin(sine, v.DriftPhase)
+        let delta = v.Delta*(1.0+v.Drift)
+        var delta_b = v.DeltaB*(1.0+v.Drift)
+        if p.Sync > 1.0 {
+            delta_b = delta*p.Sync
+            if delta_b > 0.45 { delta_b = 0.45 }
+        }
+        let amp = v.Amp*v.Velocity
+        var base = v.Cutoff
+        if p.CutoffChanged { base = base+frames[i].Offset }
+        var index = base+p.EnvIndex*amp
+        if index < 0.0 { index = 0.0 }
+        if index > 255.0 { index = 255.0 }
+        let j = index as u32
+        let f = index-(j as f32)
+
+        // The oscillator and filter advance independent state twice per sample.
+        let x1 = keys_saturate(poly_osc(v, p, delta, delta_b, frames[i].Width)*frames[i].Drive)
+        let x2 = keys_saturate(poly_osc(v, p, delta, delta_b, frames[i].Width)*frames[i].Drive)
+        var total: f32 = 0.0
+        if p.StateVariable {
+            var a1: f32 = 0.0
+            var a2: f32 = 0.0
+            var a3: f32 = 0.0
+            if p.ResonanceChanged {
+                let g = table_g[j] + f*(table_g[j+1]-table_g[j])
+                a1 = 1.0/(1.0+g*(g+frames[i].Damping))
+                a2 = g*a1
+                a3 = g*g*a1
+            } else {
+                a1 = table[j].A1 + f*(table[j+1].A1-table[j].A1)
+                a2 = table[j].A2 + f*(table[j+1].A2-table[j].A2)
+                a3 = table[j].A3 + f*(table[j+1].A3-table[j].A3)
+            }
+            let first = poly_svf(v, x1, a1, a2, a3)
+            total = first + poly_svf(v, x2, a1, a2, a3)
+        } else {
+            let g = table[j].Ladder + f*(table[j+1].Ladder-table[j].Ladder)
+            total = poly_ladder_pair(v, x1, x2, g, frames[i].Feedback)
+        }
+        var y: f32 = 0.5*total*amp
+        if v.Fade < 1.0 {
+            v.Fade = v.Fade + 0.015625
+            y = y*v.Fade + v.Tail*(1.0-v.Fade)
+        }
+        v.Last = y
+        left[i] = left[i] + y*v.PanL
+        right[i] = right[i] + y*v.PanR
+    }
+}
+
+func poly_glide(s: &mut PolyState, p: &PolyParams) {
+    s.Drive = keys_approach(s.Drive, p.DriveTarget, p.Glide)
+    s.Gain = keys_approach(s.Gain, p.GainTarget, p.Glide)
+    if p.CutoffChanged { s.Cutoff = keys_approach(s.Cutoff, p.CutoffTarget, p.Glide) }
+    if p.ResonanceChanged {
+        s.Feedback = keys_approach(s.Feedback, p.FeedbackTarget, p.Glide)
+        s.Resonance = keys_approach(s.Resonance, p.ResonanceTarget, p.Glide)
+    }
+    s.Gliding = s.Drive != p.DriveTarget || s.Gain != p.GainTarget ||
+               (p.CutoffChanged && s.Cutoff != p.CutoffTarget) ||
+               (p.ResonanceChanged && (s.Feedback != p.FeedbackTarget || s.Resonance != p.ResonanceTarget))
+}
+
+func poly_flush(s: &mut PolyState, delay: []mut f32) {
+    for i in 0..2 {
+        s.Low[i] = math.FlushSubnormalF32(s.Low[i])
+        s.DcIn[i] = math.FlushSubnormalF32(s.DcIn[i])
+        s.DcOut[i] = math.FlushSubnormalF32(s.DcOut[i])
+    }
+    for i in 0..256 {
+        let slot = ((s.Write as usize) + 8191 - i) & 8191
+        delay[slot] = math.FlushSubnormalF32(delay[slot])
+    }
+}
+
+func poly_stereo(s: &mut PolyState, p: &PolyParams, sine: []f32, delay: []mut f32,
+                 frames: []PolyFrame, left: []mut f32, right: []mut f32) {
+    for i in 0..frames.len {
+        var l = left[i]
+        var r = right[i]
+        if p.Chorus > 0.0 {
+            let mono: f32 = 0.5*(l+r)
+            s.Low[0] = s.Low[0] + p.ChorusInput*(mono-s.Low[0])
+            delay[s.Write as usize] = s.Low[0]
+            var taps: [3]f32
+            for j in 0..3 {
+                s.Phases[j] = poly_wrap(s.Phases[j]+p.Rates[j])
+                let d = p.ChorusBase + p.ChorusDepth*poly_sin(sine, s.Phases[j])
+                var pos = (s.Write as f32)-d
+                if pos < 0.0 { pos = pos+8192.0 }
+                // Adding 8192 can round a negative fraction up to 8192.
+                let n = pos as u32
+                let f = pos-(n as f32)
+                let a = delay[n & 8191]
+                taps[j] = a + f*(delay[(n+1) & 8191]-a)
+            }
+            s.Write = (s.Write+1) & 8191
+            let wet_l: f32 = 0.67*taps[0]+0.33*taps[1]
+            let wet_r: f32 = 0.67*taps[2]+0.33*taps[1]
+            let avg: f32 = 0.5*(wet_l+wet_r)
+            s.Low[1] = s.Low[1] + p.ChorusOutput*(avg-s.Low[1])
+            let correction = s.Low[1]-avg
+            l = l*(1.0-0.45*p.Chorus) + p.Chorus*(wet_l+correction)
+            r = r*(1.0-0.45*p.Chorus) + p.Chorus*(wet_r+correction)
+        }
+        l = l*frames[i].Gain
+        r = r*frames[i].Gain
+        s.DcOut[0] = (l-s.DcIn[0])+p.DcAlpha*s.DcOut[0]
+        s.DcOut[1] = (r-s.DcIn[1])+p.DcAlpha*s.DcOut[1]
+        s.DcIn[0] = l
+        s.DcIn[1] = r
+        left[i] = s.DcOut[0]*p.Trim
+        right[i] = s.DcOut[1]*p.Trim
+        s.Frames = s.Frames + 1
+        if (s.Frames & 255) == 0 && p.Flush { poly_flush(s, delay) }
+    }
+}
+
+// Compute controls once per frame in bounded 1536-byte tiles. Finish
+// one voice at a time in slot order, then advance the shared stereo
+// filters. The engine supplies disjoint channels and a private delay.
+@assert_fact(allocates == none)
+@export("poly_block")
+func PolyBlock(voices: []mut PolyVoice, s: &mut PolyState, p: &PolyParams,
+               table: []PolyCoefficients, table_g: []f32, sine: []f32, delay: []mut f32,
+               left: []mut f32, right: []mut f32) {
+    var frames: [64]PolyFrame
+    var start: usize = 0
+    while start < left.len {
+        var n = left.len-start
+        if n > 64 { n = 64 }
+        let end = start+n
+        for i in 0..n {
+            if s.Gliding { poly_glide(s, p) }
+            s.PwmPhase = poly_wrap(s.PwmPhase+p.PwmRate)
+            var width = p.Width+p.Pwm*poly_sin(sine, s.PwmPhase)
+            if width < 0.08 { width = 0.08 }
+            if width > 0.92 { width = 0.92 }
+            frames[i].Width = width
+            frames[i].Drive = s.Drive
+            frames[i].Gain = s.Gain
+            frames[i].Offset = s.Cutoff-p.CutoffInitial
+            frames[i].Feedback = s.Feedback
+            if p.StateVariable && p.ResonanceChanged {
+                frames[i].Damping = (1.4142135623730951*(1.0-((0.95*s.Resonance) as f64))) as f32
+            }
+            left[start+i] = 0.0
+            right[start+i] = 0.0
+        }
+        for j in 0..voices.len {
+            if voices[j].Stage != 0 {
+                poly_voice(&mut voices[j], p, table, table_g, sine, frames[0..n], left[start..end], right[start..end])
+            }
+        }
+        poly_stereo(s, p, sine, delay, frames[0..n], left[start..end], right[start..end])
+        start = end
+    }
+}
+
+// Six-operator phase modulation at twice the output rate. Controls
+// advance once per output sample. Envelopes advance every half sample.
+@repr(c)
+struct FmCoefficients {
+    Step: u32
+    AttackFrames: u32
+    ReleaseFrames: u32
+    AttackStep: f32
+    Decay: f32
+    Sustain: f32
+    Release: f32
+    Level: f32
+    Velocity: f32
+    Feedback: f32
+    Route: [6]f32
+    Left: f32
+    Right: f32
+    Guarded: bool
+}
+
+@repr(c)
+struct FmKey {
+    Ops: [6]FmCoefficients
+}
+
+@repr(c)
+struct FmOperator {
+    Phase: u32
+    Frames: u32
+    Env: f32
+    Level: f32
+    Velocity: f32
+    Output: f32
+    Previous: f32
+    Stage: u8
+}
+
+@repr(c)
+struct FmVoice {
+    Ops: [6]FmOperator
+    Age: u64
+    LastL: f32
+    LastR: f32
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct FmParams {
+    TailDecay: f32
+    GainTarget: f32
+    LevelTargets: [6]f32
+    Glide: f32
+    Changed: u32
+}
+
+@repr(c)
+struct FmState {
+    Gain: f32
+    Levels: [6]f32
+    TailL: f32
+    TailR: f32
+    TailFrames: u32
+    Index: u32
+    Gliding: bool
+}
+
+@repr(c)
+struct FmFrame {
+    Gain: f32
+    Levels: [6]f32
+}
+
+@repr(c)
+struct FmLine {
+    Value: [64]f32
+}
+
+// Keep a repeated note in its current slot. When all slots are full,
+// prefer released keys and break ties by the oldest timestamp.
+@assert_fact(allocates == none)
+@export("fm_trigger")
+func FmTrigger(voices: []mut FmVoice, key: &FmKey, s: &mut FmState, note: u8, velocity: u8,
+               age: u64, steal_frames: u32) -> usize {
+    guard voices.len > 0 else { return 0 }
+    var slot = voices.len
+    for j in 0..voices.len {
+        if voices[j].Active && voices[j].Note == note {
+            slot = j
+            break
+        }
+        if !voices[j].Active && slot == voices.len { slot = j }
+    }
+    if slot == voices.len {
+        slot = 0
+        for j in 1..voices.len {
+            if (!voices[j].Held && voices[slot].Held) ||
+               (voices[j].Held == voices[slot].Held && voices[j].Age < voices[slot].Age) {
+                slot = j
+            }
+        }
+    }
+    if voices[slot].Active {
+        s.TailL = s.TailL + voices[slot].LastL
+        s.TailR = s.TailR + voices[slot].LastR
+        s.TailFrames = steal_frames
+    }
+    voices[slot] = FmVoice.{Active: true, Held: true, Age: age, Note: note}
+    let vel = (velocity as f32)/127.0
+    let level = vel*vel
+    for j in 0..6 {
+        let o = &mut voices[slot].Ops[j]
+        let k = &key.Ops[j]
+        o.Velocity = (1.0-k.Velocity) + k.Velocity*level
+        o.Level = k.Level*o.Velocity
+        if k.AttackFrames == 0 {
+            o.Env = 1.0
+            o.Stage = 1
+        }
+    }
+    return slot
+}
+
+func fm_release(v: &mut FmVoice) {
+    for i in 0..6 {
+        v.Ops[i].Stage = 3
+        v.Ops[i].Frames = 0
+    }
+}
+
+// All-notes-off lifts the keys. A depressed sustain pedal still holds
+// the envelopes, and keys already released keep their current tail.
+@assert_fact(allocates == none)
+@export("fm_note_off")
+func FmNoteOff(voices: []mut FmVoice, note: u8, all: bool, sustain: bool) {
+    for i in 0..voices.len {
+        if voices[i].Active && voices[i].Held && (all || voices[i].Note == note) {
+            voices[i].Held = false
+            if !sustain { fm_release(&mut voices[i]) }
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("fm_pedal_up")
+func FmPedalUp(voices: []mut FmVoice) {
+    for i in 0..voices.len {
+        if voices[i].Active && !voices[i].Held { fm_release(&mut voices[i]) }
+    }
+}
+
+func keys_lookup(sine: []f32, phase: u32) -> f32 {
+    let index = phase >> 21
+    let fraction = ((phase & 2097151) as f32)*0.000000476837158203125
+    let a = sine[index]
+    return a+(sine[index+1]-a)*fraction
+}
+
+func fm_operator(o: &mut FmOperator, k: &FmCoefficients, row: usize, lines: []mut FmLine,
+                 sine: []f32, frames: []FmFrame, changed: u32, l: []mut f32, r: []mut f32) {
+    var modulation: [64]f32
+    // Routes add in increasing source order. An absent route on these
+    // finite signals contributes zero to a sum that starts at positive zero.
+    for j in row+1..6 {
+        let weight = k.Route[j]
+        if weight != 0.0 {
+            for i in 0..l.len {
+                modulation[i] = modulation[i]+lines[j].Value[i]*weight
+            }
+        }
+    }
+    let live = (changed & ((1 as u32) << (row as u32))) != 0
+    var previous = o.Previous
+    var output = o.Output
+    var phase = o.Phase
+    for i in 0..l.len {
+        // Feedback is the only sample-to-sample dependency in the
+        // oscillator. Skip it when the routing matrix disables it.
+        var offset = modulation[i]
+        if k.Feedback != 0.0 {
+            let feedback = (output+previous)*0.5
+            offset = offset+feedback*k.Feedback
+        }
+        // Round the signed phase offset in f32 before truncation, then
+        // add modulo one turn in the unsigned 32-bit phase accumulator.
+        let shift = ((offset*683565275.578) as i64) as u32
+        var level = o.Level
+        if live {
+            level = 0.0
+            if !k.Guarded { level = frames[i/2].Levels[row]*o.Velocity }
+        }
+        previous = output
+        output = keys_lookup(sine, phase+shift)*lines[row].Value[i]*level
+        phase = phase+k.Step
+        lines[row].Value[i] = output
+        l[i] = l[i]+output*k.Left
+        r[i] = r[i]+output*k.Right
+    }
+    o.Previous = previous
+    o.Output = output
+    o.Phase = phase
+}
+
+func fm_voice(v: &mut FmVoice, key: &FmKey, sine: []f32, frames: []FmFrame, changed: u32,
+              left: []mut f32, right: []mut f32) {
+    var lines: [6]FmLine
+    var l: [64]f32
+    var r: [64]f32
+    var n = left.len
+    // An envelope can retire a voice between the two decimator inputs.
+    // Process the terminal half step, then leave every operator frozen.
+    for i in 0..left.len {
+        var alive = false
+        for j in 0..6 {
+            let o = &mut v.Ops[j]
+            let k = &key.Ops[j]
+            if o.Stage == 0 {
+                o.Frames = o.Frames+1
+                o.Env = o.Env+k.AttackStep
+                if o.Frames >= k.AttackFrames {
+                    o.Env = 1.0
+                    o.Stage = 1
+                    o.Frames = 0
+                }
+            } else if o.Stage == 1 {
+                o.Env = k.Sustain + (o.Env-k.Sustain)*k.Decay
+                if o.Env-k.Sustain < 0.00001 {
+                    o.Env = k.Sustain
+                    o.Stage = 2
+                }
+            } else if o.Stage == 3 {
+                o.Frames = o.Frames+1
+                o.Env = o.Env*k.Release
+                if o.Frames >= k.ReleaseFrames {
+                    o.Env = 0.0
+                    o.Stage = 4
+                }
+            }
+            let env = o.Env
+            lines[j].Value[i] = env
+            if k.Left+k.Right > 0.0 && env > 0.0 { alive = true }
+        }
+        if !alive {
+            v.Active = false
+            n = i+1
+            break
+        }
+    }
+    for j in 0..6 {
+        let row = 5-j
+        fm_operator(&mut v.Ops[row], &key.Ops[row], row, lines[0..6], sine, frames, changed, l[0..n], r[0..n])
+    }
+    for i in 0..n {
+        left[i] = left[i]+l[i]
+        right[i] = right[i]+r[i]
+    }
+    v.LastL = l[n-1]
+    v.LastR = r[n-1]
+}
+
+func fm_glide(s: &mut FmState, p: &FmParams) {
+    s.Gain = keys_approach(s.Gain, p.GainTarget, p.Glide)
+    s.Gliding = s.Gain != p.GainTarget
+    for i in 0..6 {
+        if (p.Changed & ((1 as u32) << (i as u32))) != 0 {
+            s.Levels[i] = keys_approach(s.Levels[i], p.LevelTargets[i], p.Glide)
+            if s.Levels[i] != p.LevelTargets[i] { s.Gliding = true }
+        }
+    }
+}
+
+func fm_stereo(s: &mut FmState, p: &FmParams, trim: f32, frames: []FmFrame,
+               mix_l: []f32, mix_r: []f32, fir: []f32, history_l: []mut f32, history_r: []mut f32,
+               left: []mut f32, right: []mut f32) {
+    var idx = s.Index as usize
+    for i in 0..left.len {
+        for j in 0..2 {
+            var l = mix_l[2*i+j]
+            var r = mix_r[2*i+j]
+            if s.TailFrames > 0 {
+                l = l+s.TailL
+                r = r+s.TailR
+                s.TailL = s.TailL*p.TailDecay
+                s.TailR = s.TailR*p.TailDecay
+                s.TailFrames = s.TailFrames-1
+                if s.TailFrames == 0 {
+                    s.TailL = 0.0
+                    s.TailR = 0.0
+                }
+            }
+            history_l[idx] = l
+            history_r[idx] = r
+            idx = (idx+1) & 127
+        }
+        var l: f32 = 0.0
+        var r: f32 = 0.0
+        for j in 0..64 {
+            let a = (idx+j) & 127
+            let b = (idx+127-j) & 127
+            l = l + (history_l[a]+history_l[b])*fir[j]
+            r = r + (history_r[a]+history_r[b])*fir[j]
+        }
+        left[i] = l*frames[i].Gain*trim
+        right[i] = r*frames[i].Gain*trim
+    }
+    s.Index = idx as u32
+}
+
+// Once the last carrier, the stolen-note tail and the complete FIR
+// history are silent, only control glides and the ring cursor advance.
+func fm_idle(voices: []FmVoice, s: &FmState, history_l: []f32, history_r: []f32) -> bool {
+    if s.TailFrames != 0 { return false }
+    for i in 0..voices.len {
+        if voices[i].Active { return false }
+    }
+    for i in 0..128 {
+        if history_l[i] != 0.0 || history_r[i] != 0.0 { return false }
+    }
+    return true
+}
+
+@assert_fact(allocates == none)
+@export("fm_block")
+func FmBlock(voices: []mut FmVoice, keys: []FmKey, s: &mut FmState, p: &FmParams, trim: f32,
+             sine: []f32, fir: []f32,
+             history_l: []mut f32, history_r: []mut f32, left: []mut f32, right: []mut f32) {
+    if left.len == 0 { return }
+    if fm_idle(voices, s, history_l, history_r) {
+        for i in 0..left.len {
+            if s.Gliding { fm_glide(s, p) }
+            for j in 0..2 {
+                history_l[s.Index] = 0.0
+                history_r[s.Index] = 0.0
+                s.Index = (s.Index+1) & 127
+            }
+            left[i] = 0.0*trim
+            right[i] = 0.0*trim
+        }
+        return
+    }
+    var frames: [32]FmFrame
+    var mix_l: [64]f32
+    var mix_r: [64]f32
+    var start: usize = 0
+    while start < left.len {
+        var n = left.len-start
+        if n > 32 { n = 32 }
+        let end = start+n
+        for i in 0..n {
+            if s.Gliding { fm_glide(s, p) }
+            frames[i].Gain = s.Gain
+            if p.Changed != 0 {
+                for j in 0..6 { frames[i].Levels[j] = s.Levels[j] }
+            }
+        }
+        for i in 0..n*2 {
+            mix_l[i] = 0.0
+            mix_r[i] = 0.0
+        }
+        for i in 0..voices.len {
+            if voices[i].Active {
+                fm_voice(&mut voices[i], &keys[(voices[i].Note as usize)-21], sine,
+                         frames[0..n], p.Changed, mix_l[0..n*2], mix_r[0..n*2])
+            }
+        }
+        fm_stereo(s, p, trim, frames[0..n], mix_l[0..n*2], mix_r[0..n*2],
+                  fir, history_l, history_r, left[start..end], right[start..end])
+        start = end
+    }
+}
+
+// A shared bank of 91 tonewheels feeds every active key. Each key has
+// nine pickup contacts in four switch groups, a noise generator and a gate.
+@repr(c)
+struct OrganKey {
+    Wheel: [9]u8
+    Percussion: [2]u8
+    LeakLow: u8
+    LeakHigh: u8
+}
+
+@repr(c)
+struct OrganVoice {
+    Age: u64
+    ContactAge: u32
+    Contact: [4]f32
+    Gate: f32
+    Click: f32
+    ClickLow: f32
+    Last: f32
+    Noise: u32
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct OrganParams {
+    WheelStep: [91]u32
+    WheelGain: [91]f32
+    DrawbarTarget: [9]f32
+    ContactDelay: [4]u32
+    Rate: u32
+    DrawbarAlpha: f32
+    AttackAlpha: f32
+    ReleaseAlpha: f32
+    ClickDecay: f32
+    ClickAlpha: f32
+    PercussionDecay: f32
+    PercussionGain: f32
+    StealDecay: f32
+    ScannerStep: u32
+    ScannerA: f32
+    ScannerDepth: f32
+    CrossoverAlpha: f32
+    HornSlow: f32
+    HornFast: f32
+    DrumSlow: f32
+    DrumFast: f32
+    HornRise: f32
+    HornFall: f32
+    DrumRise: f32
+    DrumFall: f32
+    InverseRate: f32
+    HornDelay: f32
+    HornSwing: f32
+    DrumDelay: f32
+    DrumSwing: f32
+    DcPole: f32
+    DriveTarget: f32
+    MixTarget: f32
+    GainTarget: f32
+    GlideAlpha: f32
+    DriveFadeTarget: f32
+    KeyClick: f32
+    Crosstalk: f32
+    Leakage: f32
+    MicSpread: f32
+    Percussion: u8
+    PercussionSoft: bool
+    Scanner: bool
+    ScannerChorus: bool
+    RotaryFast: bool
+}
+
+@repr(c)
+struct OrganState {
+    Serial: u64
+    IdleFrames: u64
+    Held: [88]bool
+    HeldCount: u32
+    WheelPhase: [91]u32
+    WheelValue: [91]f32
+    Drawbar: [9]f32
+    Percussion: f32
+    Sustain: f32
+    StealTail: f32
+    ScannerPhase: u32
+    ScannerState: [18]f32
+    ScannerTap: [19]f32
+    Crossover1: f32
+    Crossover2: f32
+    RingHead: u32
+    HornPhase: f32
+    DrumPhase: f32
+    HornSpeed: f32
+    DrumSpeed: f32
+    DriveAmount: f32
+    DriveCompensation: f32
+    DcInL: f32
+    DcInR: f32
+    DcOutL: f32
+    DcOutR: f32
+    DriveFade: f32
+    Drive: f32
+    RotaryMix: f32
+    Gain: f32
+    Gliding: bool
+}
+
+@assert_fact(allocates == none)
+@export("organ_trigger")
+func OrganTrigger(voices: []mut OrganVoice, s: &mut OrganState, p: &OrganParams,
+                  note: u8, velocity: u8) -> usize {
+    guard voices.len > 0 && note >= 21 && note <= 108 else { return voices.len }
+    let index = (note as usize)-21
+    if !s.Held[index] {
+        if s.HeldCount == 0 && p.Percussion != 0 { s.Percussion = 1.0 }
+        s.Held[index] = true
+        s.HeldCount = s.HeldCount+1
+    }
+    var slot = voices.len
+    for j in 0..voices.len {
+        if voices[j].Active && voices[j].Note == note {
+            slot = j
+            break
+        }
+        if !voices[j].Active && slot == voices.len { slot = j }
+    }
+    if slot == voices.len {
+        slot = 0
+        for j in 1..voices.len {
+            if (!voices[j].Held && voices[slot].Held) ||
+               (voices[j].Held == voices[slot].Held && voices[j].Age < voices[slot].Age) {
+                slot = j
+            }
+        }
+    }
+    var gate: f32 = 0.0
+    if voices[slot].Active {
+        if voices[slot].Note == note { gate = voices[slot].Gate }
+        else { s.StealTail = s.StealTail + voices[slot].Last }
+    }
+    s.Serial = s.Serial + 1
+    voices[slot] = OrganVoice.{
+        Note: note, Active: true, Held: true, Age: s.Serial, Gate: gate,
+        Click: 0.012*(p.KeyClick*(0.6+(velocity as f32)/127.0)),
+        Noise: (note as u32)*747796405+(s.Serial as u32)*2891336453,
+    }
+    s.IdleFrames = 0
+    return slot
+}
+
+@assert_fact(allocates == none)
+@export("organ_note_off")
+func OrganNoteOff(voices: []mut OrganVoice, s: &mut OrganState, p: &OrganParams, note: u8, all: bool) {
+    if all {
+        for i in 0..88 { s.Held[i] = false }
+        s.HeldCount = 0
+        for i in 0..voices.len { voices[i].Held = false }
+        return
+    }
+    if note < 21 || note > 108 { return }
+    let index = (note as usize)-21
+    if s.Held[index] {
+        s.Held[index] = false
+        s.HeldCount = s.HeldCount-1
+    }
+    for j in 0..voices.len {
+        if voices[j].Active && voices[j].Note == note && voices[j].Held {
+            voices[j].Held = false
+            voices[j].Click = voices[j].Click + 0.004*p.KeyClick
+        }
+    }
+}
+
+func organ_glide(s: &mut OrganState, p: &OrganParams) {
+    s.Drive = keys_approach(s.Drive, p.DriveTarget, p.GlideAlpha)
+    s.DriveAmount = 1.0+7.0*s.Drive
+    s.DriveCompensation = 1.0/s.DriveAmount
+    s.DriveFade = keys_approach(s.DriveFade, p.DriveFadeTarget, p.GlideAlpha)
+    s.RotaryMix = keys_approach(s.RotaryMix, p.MixTarget, p.GlideAlpha)
+    s.Gain = keys_approach(s.Gain, p.GainTarget, p.GlideAlpha)
+    s.Gliding = s.Drive != p.DriveTarget || s.DriveFade != p.DriveFadeTarget ||
+                s.RotaryMix != p.MixTarget || s.Gain != p.GainTarget
+}
+
+// With a positive decay factor <= 1, a subnormal stays subnormal.
+// Scale the magnitude in integer units of 2^-149 and restore its sign.
+// Multiplication in f64 is exact here (at most 23+24 bits). Adding
+// 2^52 rounds the product to even, as a direct f32 multiply would.
+func keys_decay(x: f32, factor: f32) -> f32 {
+    let bits = math.f32_bits(x)
+    let units = bits & 0x7fffffff
+    if units == 0 { return x }
+    if units < 0x00800000 {
+        let scaled = (units as f64)*(factor as f64)
+        let rounded = (scaled+4503599627370496.0)-4503599627370496.0
+        return math.f32_from_bits((bits & 0x80000000) | (rounded as u32))
+    }
+    return x*factor
+}
+
+func organ_voice(v: &mut OrganVoice, key: &OrganKey, s: &OrganState, p: &OrganParams) -> f32 {
+    var target: f32 = 0.0
+    var alpha = p.ReleaseAlpha
+    if v.Held || s.Sustain >= 0.5 {
+        target = 1.0
+        alpha = p.AttackAlpha
+    }
+    v.Gate = v.Gate + alpha*(target-v.Gate)
+    // Every fourth contact closes at the same time and follows the
+    // same attack curve. Advance each group once per key and frame.
+    for i in 0..4 {
+        if v.ContactAge >= p.ContactDelay[i] {
+            v.Contact[i] = v.Contact[i]+p.AttackAlpha*(1.0-v.Contact[i])
+        }
+    }
+    var tone: f32 = 0.0
+    var bars: usize = 9
+    if p.Percussion != 0 { bars = 8 }
+    for i in 0..bars {
+        let index = key.Wheel[i] as usize
+        let level = s.Drawbar[i]*v.Contact[i & 3]
+        tone = tone+level*s.WheelValue[index]
+        if p.Crosstalk > 0.0 {
+            var neighbor = index+1
+            if neighbor == 91 { neighbor = 0 }
+            tone = tone + (0.008*(p.Crosstalk*level))*s.WheelValue[neighbor]
+        }
+    }
+    if p.Leakage > 0.0 {
+        tone = tone + (0.018*p.Leakage)*(s.WheelValue[key.LeakLow]+s.WheelValue[key.LeakHigh])
+    }
+    if p.Percussion != 0 {
+        if !p.PercussionSoft { tone = 0.8*tone }
+        let index = key.Percussion[(p.Percussion as usize)-1]
+        tone = tone + (5.0*(s.Percussion*p.PercussionGain))*s.WheelValue[index]
+    }
+    tone = (0.14*tone)*v.Gate
+    var noise = v.Noise
+    noise = noise ^ (noise << 13)
+    noise = noise ^ (noise >> 17)
+    noise = noise ^ (noise << 5)
+    v.Noise = noise
+    let sample = ((noise as i32) as f32)/2147483648.0
+    v.ClickLow = v.ClickLow+p.ClickAlpha*(sample-v.ClickLow)
+    let delta = sample-v.ClickLow
+    if math.f32_bits(v.Click) >= 0x00800000 {
+        tone = tone + v.Click*delta
+        v.Click = v.Click*p.ClickDecay
+    } else {
+        // When |delta| <= 2, a subnormal click contributes less than
+        // half the smaller spacing of a tone of magnitude >= 2^-99.
+        if (math.f32_bits(tone) & 0x7fffffff) < 0x0e000000 ||
+           (math.f32_bits(delta) & 0x7fffffff) > 0x40000000 {
+            tone = tone + v.Click*delta
+        }
+        v.Click = keys_decay(v.Click, p.ClickDecay)
+    }
+    v.Last = tone
+    if v.ContactAge < p.Rate { v.ContactAge = v.ContactAge+1 }
+    if target == 0.0 && v.Gate < 1.0e-7 && v.Click < 1.0e-7 { v.Active = false }
+    return tone
+}
+
+func organ_scanner(s: &mut OrganState, p: &OrganParams, sine: []f32, input: f32) -> f32 {
+    if !p.Scanner { return input }
+    s.ScannerTap[0] = input
+    var x = input
+    for i in 0..18 {
+        let y = p.ScannerA*x+s.ScannerState[i]
+        s.ScannerState[i] = x-p.ScannerA*y
+        s.ScannerTap[i+1] = y
+        x = y
+    }
+    s.ScannerPhase = s.ScannerPhase+p.ScannerStep
+    let pos: f32 = (0.5+0.5*keys_lookup(sine,s.ScannerPhase))*p.ScannerDepth
+    let i = pos as u32
+    let wet = s.ScannerTap[i]+(pos-(i as f32))*(s.ScannerTap[i+1]-s.ScannerTap[i])
+    if p.ScannerChorus { return 0.5*(input+wet) }
+    return wet
+}
+
+func organ_cycle(sine: []f32, cycle: f32) -> f32 {
+    var phase = cycle
+    if phase < 0.0 { phase = phase+1.0 }
+    if phase >= 1.0 { phase = phase-1.0 }
+    let pos = phase*2048.0
+    let i = pos as u32
+    return sine[i] + (pos-(i as f32))*(sine[i+1]-sine[i])
+}
+
+func organ_delay(ring: []f32, head: u32, delay: f32) -> f32 {
+    let n = delay as u32
+    let frac = delay-(n as f32)
+    let i = (head+2048-n) & 2047
+    let j = (i+2047) & 2047
+    return ring[i]+frac*(ring[j]-ring[i])
+}
+
+func organ_mic(s: &OrganState, p: &OrganParams, sine: []f32, horn: []f32, drum: []f32,
+               input: f32, offset: f32) -> f32 {
+    let hp = s.HornPhase+offset
+    let dp = s.DrumPhase-offset
+    let h = organ_delay(horn, s.RingHead, p.HornDelay+p.HornSwing*organ_cycle(sine,hp))
+    let d = organ_delay(drum, s.RingHead, p.DrumDelay+p.DrumSwing*organ_cycle(sine,dp))
+    let wet = h*(0.76+0.24*organ_cycle(sine,hp+0.25)) + d*(0.86+0.14*organ_cycle(sine,dp+0.25))
+    return input+s.RotaryMix*(wet-input)
+}
+
+func organ_rotary(s: &mut OrganState, p: &OrganParams, sine: []f32, horn: []mut f32,
+                  drum: []mut f32, input: f32) {
+    if p.RotaryFast {
+        s.HornSpeed = s.HornSpeed+p.HornRise*(p.HornFast-s.HornSpeed)
+        s.DrumSpeed = s.DrumSpeed+p.DrumRise*(p.DrumFast-s.DrumSpeed)
+    } else {
+        s.HornSpeed = s.HornSpeed+p.HornFall*(p.HornSlow-s.HornSpeed)
+        s.DrumSpeed = s.DrumSpeed+p.DrumFall*(p.DrumSlow-s.DrumSpeed)
+    }
+    s.HornPhase = s.HornPhase+s.HornSpeed*p.InverseRate
+    s.DrumPhase = s.DrumPhase-s.DrumSpeed*p.InverseRate
+    if s.HornPhase >= 1.0 { s.HornPhase = s.HornPhase-1.0 }
+    if s.DrumPhase < 0.0 { s.DrumPhase = s.DrumPhase+1.0 }
+    s.Crossover1 = s.Crossover1+p.CrossoverAlpha*(input-s.Crossover1)
+    s.Crossover2 = s.Crossover2+p.CrossoverAlpha*(s.Crossover1-s.Crossover2)
+    horn[s.RingHead] = input-s.Crossover2
+    drum[s.RingHead] = s.Crossover2
+    let spread: f32 = 0.22*p.MicSpread
+    let l = organ_mic(s,p,sine,horn,drum,input,-spread)
+    let r = organ_mic(s,p,sine,horn,drum,input,spread)
+    s.RingHead = (s.RingHead+1) & 2047
+    s.DcOutL = (l-s.DcInL)+p.DcPole*s.DcOutL
+    s.DcOutR = (r-s.DcInR)+p.DcPole*s.DcOutR
+    s.DcInL = l
+    s.DcInR = r
+}
+
+func organ_controls(s: &mut OrganState, p: &OrganParams) -> f32 {
+    if s.Gliding { organ_glide(s,p) }
+    for j in 0..9 {
+        s.Drawbar[j] = s.Drawbar[j]+p.DrawbarAlpha*(p.DrawbarTarget[j]-s.Drawbar[j])
+    }
+    s.Percussion = s.Percussion*p.PercussionDecay
+    if s.Percussion < 1.0e-7 { s.Percussion = 0.0 }
+    let tone = s.StealTail
+    if math.f32_bits(tone) != 0 { s.StealTail = keys_decay(tone,p.StealDecay) }
+    return tone
+}
+
+// The wheel bank keeps running during silence. Cache each pickup at
+// most once per frame and preserve the additive order of the key slots.
+@assert_fact(allocates == none)
+@export("organ_block")
+func OrganBlock(voices: []mut OrganVoice, keys: []OrganKey, s: &mut OrganState, p: &OrganParams,
+                trim: f32, sine: []f32, horn: []mut f32, drum: []mut f32, left: []mut f32, right: []mut f32) {
+    let idle_limit = (p.Rate/4) as u64
+    for i in 0..left.len {
+        // With no events in this span, idle keys stay idle. Advance each
+        // wrapping phase once, preserving the exact per-sample glide and decay.
+        if s.IdleFrames > idle_limit {
+            let frames = left.len-i
+            for k in 0..91 {
+                s.WheelPhase[k] = s.WheelPhase[k]+p.WheelStep[k]*(frames as u32)
+            }
+            for k in i..left.len {
+                organ_controls(s,p)
+                left[k] = 0.0*trim
+                right[k] = 0.0*trim
+            }
+            s.IdleFrames = s.IdleFrames+(frames as u64)
+            return
+        }
+        var tone = organ_controls(s,p)
+        for j in 0..91 {
+            let phase = s.WheelPhase[j]+p.WheelStep[j]
+            s.WheelPhase[j] = phase
+            s.WheelValue[j] = keys_lookup(sine,phase)*p.WheelGain[j]
+        }
+        var active = false
+        for j in 0..voices.len {
+            if voices[j].Active {
+                let index = (voices[j].Note as usize)-21
+                tone = tone+organ_voice(&mut voices[j], &keys[index], s,p)
+                active = true
+            }
+        }
+        if active { s.IdleFrames = 0 } else { s.IdleFrames = s.IdleFrames+1 }
+        if s.IdleFrames > idle_limit {
+            left[i] = 0.0*trim
+            right[i] = 0.0*trim
+            continue
+        }
+        tone = organ_scanner(s,p,sine,tone)
+        if s.Drive > 0.0 || s.DriveFade > 0.0 {
+            let dry = tone
+            tone = keys_saturate(tone*s.DriveAmount)*s.DriveCompensation
+            if s.DriveFade < 1.0 { tone = dry+s.DriveFade*(tone-dry) }
+        }
+        organ_rotary(s,p,sine,horn,drum,tone)
+        left[i] = s.DcOutL*s.Gain*trim
+        right[i] = s.DcOutR*s.Gain*trim
+    }
+}
+
+// Each note has 24 or fewer string modes and two independent pickups.
+// The coefficient bank is prepared once and shared across note slots.
+@repr(c)
+struct ClavMode {
+    C: f32
+    S: f32
+    R: f32
+    Release: f32
+    Impulse: f32
+    A: f32
+    B: f32
+}
+
+@repr(c)
+struct ClavKey {
+    Modes: [24]ClavMode
+    Count: u32
+    Lifetime: u32
+}
+
+@repr(c)
+struct ClavRotation {
+    Q: f32
+    P: f32
+}
+
+@repr(c)
+struct ClavVoice {
+    State: [24]ClavRotation
+    Age: u32
+    Click: f32
+    Gain: f32
+    Noise: u32
+    Last: f32
+    Note: u8
+    Active: bool
+    Held: bool
+}
+
+@repr(c)
+struct ClavParams {
+    Click: f32
+    DcPole: f32
+    LowAlpha: f32
+    ClickDecay: f32
+    TailDecay: f32
+    DriveTarget: f32
+    GainTarget: f32
+    Glide: f32
+    Pickup: u8
+}
+
+@repr(c)
+struct ClavState {
+    Serial: u32
+    Tail: f32
+    Low: f32
+    DcIn: f32
+    DcOut: f32
+    Gain: f32
+    Drive: f32
+    Pedal: bool
+    Gliding: bool
+}
+
+// Repeated strikes are independent. Prefer an empty slot, then choose
+// the oldest voice and continue its final sample through the steal tail.
+@assert_fact(allocates == none)
+@export("clav_trigger")
+func ClavTrigger(voices: []mut ClavVoice, key: &ClavKey, s: &mut ClavState, p: &ClavParams,
+                 note: u8, velocity: u8) -> usize {
+    guard voices.len > 0 else { return 0 }
+    var slot: usize = 0
+    for j in 0..voices.len {
+        if !voices[j].Active {
+            slot = j
+            break
+        }
+        if voices[j].Age > voices[slot].Age { slot = j }
+    }
+    if voices[slot].Active { s.Tail = s.Tail+voices[slot].Last }
+    s.Serial = s.Serial+1
+    let x = (velocity as f32)/127.0
+    voices[slot] = ClavVoice.{
+        Active: true, Held: true, Note: note, Noise: 0xa341316c ^ s.Serial ^ ((note as u32)*7919),
+        Gain: 0.15+0.85*x, Click: p.Click*(x*0.009),
+    }
+    for j in 0..(key.Count as usize) {
+        let h = (j+1) as f32
+        let felt: f32 = 1.0/(1.0+(0.006*(1.0-x))*(h*h))
+        voices[slot].State[j].P = key.Modes[j].Impulse*felt
+    }
+    return slot
+}
+
+@assert_fact(allocates == none)
+@export("clav_note_off")
+func ClavNoteOff(voices: []mut ClavVoice, p: &ClavParams, note: u8, all: bool) {
+    for j in 0..voices.len {
+        if voices[j].Active && voices[j].Held && (all || voices[j].Note == note) {
+            voices[j].Held = false
+            voices[j].Click = voices[j].Click+p.Click*0.025
+        }
+    }
+}
+
+func clav_strike(v: &mut ClavVoice, key: &ClavKey, released: bool, p: &ClavParams, out: []mut f32) {
+    var damping: [24]f32
+    let count = key.Count as usize
+    for j in 0..count {
+        var d = key.Modes[j].R
+        if released { d = d*key.Modes[j].Release }
+        damping[j] = d
+    }
+    for i in 0..out.len {
+        var a: f32 = 0.0
+        var b: f32 = 0.0
+        for j in 0..count {
+            let m = &key.Modes[j]
+            let r = &mut v.State[j]
+            let q = m.C*r.Q+m.S*r.P
+            let y = m.C*r.P-m.S*r.Q
+            r.Q = q*damping[j]
+            r.P = y*damping[j]
+            let velocity = r.P*((j+1) as f32)
+            a = a+velocity*m.A
+            b = b+velocity*m.B
+        }
+        var y = a
+        if p.Pickup == 1 { y = b }
+        if p.Pickup == 2 { y = 0.5*(a+b) }
+        if p.Pickup == 3 { y = 0.5*(a-b) }
+        var noise = v.Noise
+        noise = noise ^ (noise << 13)
+        noise = noise ^ (noise >> 17)
+        noise = noise ^ (noise << 5)
+        v.Noise = noise
+        let delta = ((noise as i32) as f32)/2147483648.0
+        var tone = y*v.Gain
+        if math.f32_bits(v.Click) >= 0x00800000 {
+            tone = tone+delta*v.Click
+            v.Click = v.Click*p.ClickDecay
+        } else {
+            if (math.f32_bits(tone) & 0x7fffffff) < 0x0e000000 {
+                tone = tone+delta*v.Click
+            }
+            v.Click = keys_decay(v.Click,p.ClickDecay)
+        }
+        v.Last = tone
+        out[i] = out[i]+tone
+        v.Age = v.Age+1
+        if v.Age > key.Lifetime || (released &&
+            math.abs(v.State[0].Q as f64)+math.abs(v.State[0].P as f64) < 1.0e-7) {
+            v.Active = false
+            return
+        }
+    }
+}
+
+// A silent slot can leave a steal tail or either filter ringing. Skip
+// the recurrence only from exact positive zero with no pending control.
+func clav_idle(voices: []ClavVoice, s: &ClavState) -> bool {
+    if s.Gliding || math.f32_bits(s.Tail) != 0 || math.f32_bits(s.Low) != 0 ||
+       math.f32_bits(s.DcIn) != 0 || math.f32_bits(s.DcOut) != 0 { return false }
+    for j in 0..voices.len {
+        if voices[j].Active { return false }
+    }
+    return true
+}
+
+@assert_fact(allocates == none)
+@export("clav_block")
+func ClavBlock(voices: []mut ClavVoice, keys: []ClavKey, s: &mut ClavState, p: &ClavParams,
+               trim: f32, left: []mut f32, right: []mut f32) {
+    if clav_idle(voices,s) {
+        let quiet: f32 = 0.0*s.Gain*trim
+        for i in 0..left.len {
+            left[i] = quiet
+            right[i] = quiet
+        }
+        return
+    }
+    for i in 0..left.len { left[i] = 0.0 }
+    for j in 0..voices.len {
+        let v = &mut voices[j]
+        if v.Active {
+            clav_strike(v, &keys[(v.Note as usize)-21], !v.Held && !s.Pedal,p,left)
+        }
+    }
+    for i in 0..left.len {
+        if s.Gliding {
+            s.Drive = keys_approach(s.Drive,p.DriveTarget,p.Glide)
+            s.Gain = keys_approach(s.Gain,p.GainTarget,p.Glide)
+            s.Gliding = s.Drive != p.DriveTarget || s.Gain != p.GainTarget
+        }
+        let sum = left[i]+s.Tail
+        s.Tail = keys_decay(s.Tail,p.TailDecay)
+        s.Low = s.Low+p.LowAlpha*(sum-s.Low)
+        let y = keys_saturate(s.Low*s.Drive)/s.Drive
+        s.DcOut = y-s.DcIn+p.DcPole*s.DcOut
+        s.DcIn = y
+        let out = s.DcOut*s.Gain*trim
+        left[i] = out
+        right[i] = out
+    }
+}
+
+// The string machine shares a Q32 cycle counter across all octaves
+// of a pitch class. Every voice in a span starts at that same counter.
+@repr(c)
+struct StringTone {
+    Phase: u64,
+    Step: u64,
+    Shift: u32,
+    Delta: f32,
+    Register8: f32,
+    Register16: f32,
+    Register4: f32,
+    Blend8: f64,
+    Blend16: f64,
+    Blend4: f64,
+    Attack: f32,
+    Release: f32,
+}
+
+@repr(c)
+struct StringVoice {
+    Stage: u8,
+    Amp: f32,
+    Velocity: f32,
+    Last: f32,
+    Tail: f32,
+    Fade: f32,
+}
+
+func divider_saw(a: []f32, b: []f32, blend: f64, phase: f32) -> f32 {
+    let position = (phase as f64) * 4096.0
+    let i = position as usize
+    let left = i & 4095
+    let right = (i + 1) & 4095
+    let x = position - (i as f64)
+    return sci.BilerpF64(a[left] as f64, a[right] as f64, b[left] as f64, b[right] as f64, x, blend) as f32
+}
+
+func divided_phase(clock: u64, shift: u32) -> f32 {
+    return (((clock >> shift) & 0xffffffffu64) as f32) * 2.3283064365386963e-10f32
+}
+
+// The table-free path uses the same edge correction as PolyKeys.
+// The four-foot register drops out near Nyquist.
+@assert_fact(allocates == none)
+@export("string_tone_block")
+func StringToneBlock(v: &mut StringVoice, p: &StringTone,
+                     a8: []f32, b8: []f32, a16: []f32, b16: []f32,
+                     a4: []f32, b4: []f32, mono: []mut f32) {
+    let tables = a8.len != 0
+    let use4 = p.Delta < 0.24
+    if tables {
+        guard a8.len == 4096 && b8.len == 4096 && a16.len == 4096 && b16.len == 4096 else { return }
+        guard !use4 || (a4.len == 4096 && b4.len == 4096) else { return }
+    }
+    if v.Stage == 0 { return }
+    var clock = p.Phase
+    for i in 0..mono.len {
+        if v.Stage == 1 {
+            v.Amp = v.Amp + p.Attack
+            if v.Amp >= 1.0 {
+                v.Amp = 1.0
+                v.Stage = 2
+            }
+        } else if v.Stage == 3 {
+            v.Amp = v.Amp * p.Release
+            if v.Amp < 1.0e-6 {
+                v.Stage = 0
+                v.Last = 0.0
+                return
+            }
+        }
+        let phase = divided_phase(clock, p.Shift)
+        let phase16 = divided_phase(clock, p.Shift + 1)
+        // Rounding to f32 can produce 1.0 just below the cycle boundary.
+        let twice = phase * 2.0
+        let phase4 = twice - ((twice as u32) as f32)
+        var y: f32
+        if tables {
+            y = p.Register8 * divider_saw(a8, b8, p.Blend8, phase)
+            y = y + p.Register16 * divider_saw(a16, b16, p.Blend16, phase16)
+            if use4 {
+                y = y + p.Register4 * divider_saw(a4, b4, p.Blend4, phase4)
+            }
+        } else {
+            y = p.Register8 * poly_saw(phase, p.Delta)
+            y = y + p.Register16 * poly_saw(phase16, p.Delta * 0.5)
+            if use4 {
+                y = y + p.Register4 * poly_saw(phase4, p.Delta * 2.0)
+            }
+        }
+        y = y * (v.Amp * v.Velocity)
+        if v.Fade < 1.0 {
+            v.Fade = v.Fade + 0.015625
+            y = y * v.Fade + v.Tail * (1.0 - v.Fade)
+        }
+        v.Last = y
+        mono[i] = mono[i] + y
+        clock = clock + p.Step
+    }
+}
+
+@repr(c)
+struct StringState {
+    Slow: [3]f32,
+    Fast: [3]f32,
+    Write: u32,
+    Frames: u32,
+    Last: f32,
+    Hp: f32,
+    Lp: f32,
+    Bbd: f32,
+    Gain: f32,
+    Lowpass: f32,
+    Gliding: bool,
+}
+
+@repr(c)
+struct StringParams {
+    SlowRate: [3]f32,
+    FastRate: [3]f32,
+    BaseDelay: [3]f32,
+    SlowDepth: [3]f32,
+    FastDepth: f32,
+    Ensemble: f32,
+    BbdAlpha: f32,
+    Highpass: f32,
+    GainTarget: f32,
+    LowpassTarget: f32,
+    Glide: f32,
+    Trim: f32,
+    Flush: bool,
+}
+
+// The left channel contains the summed registers on entry. Advance the
+// shared dividers once per block, even when only the ensemble tail remains.
+@assert_fact(allocates == none)
+@export("string_ensemble")
+func StringEnsemble(s: &mut StringState, p: &StringParams, phases: &mut [12]u64,
+                    steps: &[12]u64, sine: []f32, delay: &mut [8192]f32,
+                    left: []mut f32, right: []mut f32) {
+    StringEnsembleBuffers(s, p, phases[..], steps[..], sine, delay[..], left, right)
+}
+
+// Slice callers can keep the same divider and delay storage across blocks.
+// Validate all shapes before advancing the clocks or touching either channel.
+@assert_fact(allocates == none)
+func StringEnsembleBuffers(s: &mut StringState, p: &StringParams, phases: []mut u64,
+                           steps: []u64, sine: []f32, delay: []mut f32,
+                           left: []mut f32, right: []mut f32) {
+    guard phases.len == 12 && steps.len == 12 && delay.len == 8192 else { return }
+    guard left.len == right.len && sine.len == 1025 else { return }
+    for i in 0..phases.len {
+        phases[i] = phases[i] + steps[i] * (left.len as u64)
+    }
+    for i in 0..left.len {
+        if s.Gliding {
+            s.Gain = keys_approach(s.Gain, p.GainTarget, p.Glide)
+            s.Lowpass = keys_approach(s.Lowpass, p.LowpassTarget, p.Glide)
+            s.Gliding = s.Gain != p.GainTarget || s.Lowpass != p.LowpassTarget
+        }
+        s.Hp = p.Highpass * (s.Hp + left[i] - s.Last)
+        s.Last = left[i]
+        s.Lp = s.Lp + s.Lowpass * (s.Hp - s.Lp)
+        var l = s.Lp
+        var r = s.Lp
+        if p.Ensemble > 0.0 {
+            s.Bbd = s.Bbd + p.BbdAlpha * (s.Lp - s.Bbd)
+            if p.Flush { s.Bbd = math.FlushSubnormalF32(s.Bbd) }
+            delay[s.Write] = s.Bbd
+            var taps: [3]f32
+            for c in 0..3 {
+                s.Slow[c] = poly_wrap(s.Slow[c] + p.SlowRate[c])
+                s.Fast[c] = poly_wrap(s.Fast[c] + p.FastRate[c])
+                var d = p.BaseDelay[c] + p.SlowDepth[c] * poly_sin(sine, s.Slow[c])
+                d = d + p.FastDepth * poly_sin(sine, s.Fast[c])
+                var pos = (s.Write as f32) - d
+                if pos < 0.0 { pos = pos + 8192.0 }
+                let n = pos as u32
+                let f = pos - (n as f32)
+                // Rounding next to the ring boundary can give n == 8192.
+                let a = delay[n & 8191]
+                taps[c] = a + f * (delay[(n + 1) & 8191] - a)
+            }
+            s.Write = (s.Write + 1) & 8191
+            let wetL = 0.67f32 * taps[0] + 0.33f32 * taps[1]
+            let wetR = 0.67f32 * taps[2] + 0.33f32 * taps[1]
+            let dry = s.Lp * (1.0f32 - 0.6f32 * p.Ensemble)
+            l = dry + p.Ensemble * wetL
+            r = dry + p.Ensemble * wetR
+        }
+        s.Frames = s.Frames + 1
+        if p.Flush && (s.Frames & 255) == 0 {
+            s.Hp = math.FlushSubnormalF32(s.Hp)
+            s.Lp = math.FlushSubnormalF32(s.Lp)
+        }
+        left[i] = l * s.Gain * p.Trim
+        right[i] = r * s.Gain * p.Trim
+    }
+}

@@ -1,0 +1,466 @@
+// Delay and reverb returns, with caller-owned storage. The block entry
+// points return the number of valid stereo frames before the first fault.
+pkg sendfxdsp
+
+import std.math
+
+func fits_output(x: f64) -> bool {
+    // Treat nonfinite values and overflow on conversion as output faults.
+    return math.abs(x) <= 3.4028234663852886e38
+}
+
+@repr(c)
+struct DelayState {
+    Fade: f64
+    Feedback: f64
+    Damp: f64
+    Ping: f64
+    Width: f64
+    Mix: f64
+    LowL: f64
+    LowR: f64
+    Coef: f64
+    Amount: f64
+    FilterL: f64
+    FilterR: f64
+    Index: u32
+    Frames: u32
+    Excited: bool
+    Highpass: bool
+}
+
+@repr(c)
+struct DelayParams {
+    Old: f64
+    New: f64
+    FadeStep: f64
+    Smooth: f64
+    Feedback: f64
+    Damp: f64
+    Ping: f64
+    Width: f64
+    Mix: f64
+    Coef: f64
+    Amount: f64
+    Flush: bool
+}
+
+@repr(c)
+struct Echo {
+    Left: f64
+    Right: f64
+}
+
+// A negative fraction very close to zero may wrap to exactly ring.len.
+func echo_position(size: usize, head: usize, frames: f64) -> f64 {
+    var pos = (head as f64) - frames
+    if pos < 0.0 {
+        pos = pos + (size as f64)
+        if pos >= (size as f64) { pos = 0.0 }
+    }
+    return pos
+}
+
+func read_echo(ring: [][2]f64, head: usize, frames: f64) -> Echo {
+    let pos = echo_position(ring.len, head, frames)
+    let i = pos as usize
+    let frac = pos - (i as f64)
+    var j = i + 1
+    if j == ring.len { j = 0 }
+    return Echo.{
+        Left: ring[i][0] + (ring[j][0]-ring[i][0])*frac,
+        Right: ring[i][1] + (ring[j][1]-ring[i][1])*frac
+    }
+}
+
+func read_interleaved(ring: []f64, head: usize, frames: f64) -> Echo {
+    let pos = echo_position(ring.len / 2, head, frames)
+    let i = pos as usize
+    let frac = pos - (i as f64)
+    var j = i + 1
+    if j == (ring.len / 2) { j = 0 }
+    return Echo.{
+        Left: ring[2*i] + (ring[2*j]-ring[2*i])*frac,
+        Right: ring[2*i+1] + (ring[2*j+1]-ring[2*i+1])*frac
+    }
+}
+
+func start_echo(s: &mut DelayState, p: &DelayParams, x: f64, y: f64, size: usize) -> bool {
+    s.Feedback = s.Feedback + (p.Feedback - s.Feedback)*p.Smooth
+    s.Damp = s.Damp + (p.Damp - s.Damp)*p.Smooth
+    s.Ping = s.Ping + (p.Ping - s.Ping)*p.Smooth
+    s.Width = s.Width + (p.Width - s.Width)*p.Smooth
+    s.Mix = s.Mix + (p.Mix - s.Mix)*p.Smooth
+    if s.Highpass {
+        s.Coef = s.Coef + (p.Coef - s.Coef)*p.Smooth
+        s.Amount = s.Amount + (p.Amount - s.Amount)*p.Smooth
+        if p.Amount == 0.0 && s.Amount < 1.0e-9 {
+            s.Amount = 0.0
+            s.FilterL = 0.0
+            s.FilterR = 0.0
+            s.Highpass = false
+        }
+    }
+    s.Frames = s.Frames + 1
+    if p.Flush && (s.Frames & 255) == 0 {
+        s.Feedback = math.FlushSubnormalF64(s.Feedback)
+        s.Ping = math.FlushSubnormalF64(s.Ping)
+        s.Width = math.FlushSubnormalF64(s.Width)
+        s.Mix = math.FlushSubnormalF64(s.Mix)
+        s.FilterL = math.FlushSubnormalF64(s.FilterL)
+        s.FilterR = math.FlushSubnormalF64(s.FilterR)
+    }
+    s.Index = s.Index + 1
+    if (s.Index as usize) == size { s.Index = 0 }
+    if !s.Excited && x == 0.0 && y == 0.0 {
+        if s.Fade < 1.0 { s.Fade = math.min(1.0, s.Fade + p.FadeStep) }
+        return false
+    }
+    s.Excited = true
+    return true
+}
+
+func fade_echo(s: &mut DelayState, p: &DelayParams, old: Echo, wet: Echo) -> Echo {
+    let left = old.Left*(1.0-s.Fade) + wet.Left*s.Fade
+    let right = old.Right*(1.0-s.Fade) + wet.Right*s.Fade
+    s.Fade = math.min(1.0, s.Fade + p.FadeStep)
+    return Echo.{ Left: left, Right: right }
+}
+
+func feedback_line(s: &mut DelayState, x: f64, y: f64, wet: Echo) -> Echo {
+    let a = wet.Left*(1.0-s.Ping) + wet.Right*s.Ping
+    let b = wet.Right*(1.0-s.Ping) + wet.Left*s.Ping
+    s.LowL = s.LowL + (a-s.LowL)*s.Damp
+    s.LowR = s.LowR + (b-s.LowR)*s.Damp
+    let mono = (x+y)*0.5
+    var l = (x + (mono-x)*s.Ping) + math.TanhPadeF64(s.LowL*s.Feedback)
+    var r = y*(1.0-s.Ping) + math.TanhPadeF64(s.LowR*s.Feedback)
+    if s.Highpass {
+        s.FilterL = s.FilterL + (l-s.FilterL)*s.Coef
+        s.FilterR = s.FilterR + (r-s.FilterR)*s.Coef
+        l = l - s.FilterL*s.Amount
+        r = r - s.FilterR*s.Amount
+    }
+    return Echo.{ Left: l, Right: r }
+}
+
+func mix_echo(s: &DelayState, x: f64, y: f64, wet: Echo) -> Echo {
+    let mid = (wet.Left+wet.Right)*0.5
+    let side = (wet.Left-wet.Right)*0.5*s.Width
+    let out_l = x*(1.0-s.Mix) + (mid+side)*s.Mix
+    let out_r = y*(1.0-s.Mix) + (mid-side)*s.Mix
+    return Echo.{ Left: out_l, Right: out_r }
+}
+
+@assert_fact(allocates == none)
+@export("delay_block")
+func DelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64,
+                s: &mut DelayState, p: &DelayParams) -> usize {
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        let head = s.Index as usize
+        if !start_echo(s, p, x, y, ring.len) {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        var wet = read_echo(ring, head, p.New)
+        if s.Fade < 1.0 {
+            let old = read_echo(ring, head, p.Old)
+            wet = fade_echo(s, p, old, wet)
+        }
+        let line = feedback_line(s, x, y, wet)
+        ring[head][0] = line.Left
+        ring[head][1] = line.Right
+        let output = mix_echo(s, x, y, wet)
+        if !fits_output(output.Left) || !fits_output(output.Right) { return i }
+        left[i] = output.Left as f32
+        right[i] = output.Right as f32
+    }
+    return left.len
+}
+
+// Equivalent delay on contiguous stereo samples. Index and tap delays
+// count frames, while the backing slice alternates left and right.
+@assert_fact(allocates == none)
+@export("delay_interleaved")
+func DelayInterleaved(left: []mut f32, right: []mut f32, ring: []mut f64,
+                s: &mut DelayState, p: &DelayParams) -> usize {
+    let frames = ring.len / 2
+    if right.len < left.len || ring.len % 2 != 0 || (s.Index as usize) >= frames { return 0 }
+    if !(p.New >= 1.0 && p.New <= (frames as f64)) { return 0 }
+    if s.Fade < 1.0 && !(p.Old >= 1.0 && p.Old <= (frames as f64)) { return 0 }
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        let head = s.Index as usize
+        if !start_echo(s, p, x, y, frames) {
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        var wet = read_interleaved(ring, head, p.New)
+        if s.Fade < 1.0 {
+            let old = read_interleaved(ring, head, p.Old)
+            wet = fade_echo(s, p, old, wet)
+        }
+        let line = feedback_line(s, x, y, wet)
+        ring[2*head] = line.Left
+        ring[2*head+1] = line.Right
+        let output = mix_echo(s, x, y, wet)
+        if !fits_output(output.Left) || !fits_output(output.Right) { return i }
+        left[i] = output.Left as f32
+        right[i] = output.Right as f32
+    }
+    return left.len
+}
+
+// Each cursor addresses one circular region in a shared delay bank.
+@repr(c)
+struct Cursor {
+    Start: u32
+    Size: u32
+    Index: u32
+}
+
+@repr(c)
+struct ReverbState {
+    Diffuser: [8]Cursor
+    Line: [8]Cursor
+    Low: [8]f64
+    High: [8]f64
+    Gain: [8]f64
+    LengthFade: f64
+    PreFade: f64
+    Damp: f64
+    Highpass: f64
+    Mix: f64
+    Phase: f64
+    PreIndex: u32
+    Quiet: u32
+    QuietIn: [2]u32
+    Excited: bool
+}
+
+@repr(c)
+struct ReverbParams {
+    OldLength: [8]f64
+    NewLength: [8]f64
+    Gain: [8]f64
+    OldPre: f64
+    NewPre: f64
+    FadeStep: f64
+    Smooth: f64
+    Damp: f64
+    Highpass: f64
+    Mix: f64
+    PhaseStep: f64
+    PreSize: u32
+    Flush: bool
+}
+
+func advance(t: &mut Cursor) {
+    t.Index = t.Index + 1
+    if t.Index == t.Size { t.Index = 0 }
+}
+
+// The read position is less than one turn behind the write head.
+// A tiny negative position can round to size on wrap.
+func read_tap(bank: []f64, start: u32, size: u32, mut pos: f64) -> f64 {
+    if pos < 0.0 {
+        pos = pos + (size as f64)
+        if pos >= (size as f64) { pos = 0.0 }
+    }
+    let i = pos as u32
+    var j = i + 1
+    if j == size { j = 0 }
+    let a = bank[start+i]
+    return a + (bank[start+j]-a)*(pos-(i as f64))
+}
+
+func diffuse(bank: []mut f64, t: &mut Cursor, input: f64) -> f64 {
+    let k = t.Start + t.Index
+    let out = bank[k] - 0.7*input
+    bank[k] = input + 0.7*out
+    advance(t)
+    return out
+}
+
+// Both predelay channels use the same two read heads and weights.
+func pre_pair(bank: []f64, size: u32, index: u32, x: f64, y: f64, frames: f64) -> Echo {
+    if frames == 0.0 { return Echo.{Left: x, Right: y} }
+    if frames < 1.0 {
+        var prev = index
+        if prev == 0 { prev = size }
+        return Echo.{
+            Left: x*(1.0-frames) + bank[prev-1]*frames,
+            Right: y*(1.0-frames) + bank[size+prev-1]*frames
+        }
+    }
+    let pos = (index as f64) - frames
+    return Echo.{
+        Left: read_tap(bank, 0, size, pos),
+        Right: read_tap(bank, size, size, pos)
+    }
+}
+
+// Only the last 256 writes can contain values that have not been swept.
+func flush_span(bank: []mut f64, start: u32, n: u32) {
+    for i in 0..n {
+        bank[start+i] = math.FlushSubnormalF64(bank[start+i])
+    }
+}
+
+func flush_recent(bank: []mut f64, t: &Cursor) {
+    var n = t.Size
+    if n > 256 { n = 256 }
+    if t.Index >= n {
+        flush_span(bank, t.Start+t.Index-n, n)
+    } else {
+        let tail = n - t.Index
+        flush_span(bank, t.Start, t.Index)
+        flush_span(bank, t.Start+t.Size-tail, tail)
+    }
+}
+
+func sweep_bank(bank: []mut f64, s: &mut ReverbState, mask: u32) {
+    for i in 0..8 {
+        if (mask & 1) != 0 && i < 4 || (mask & 2) != 0 && i >= 4 {
+            flush_recent(bank, &s.Diffuser[i])
+        }
+        if (mask & 4) != 0 {
+            s.Low[i] = math.FlushSubnormalF64(s.Low[i])
+            s.High[i] = math.FlushSubnormalF64(s.High[i])
+            flush_recent(bank, &s.Line[i])
+        }
+    }
+}
+
+func advance_pre(s: &mut ReverbState, p: &ReverbParams) {
+    s.PreIndex = s.PreIndex + 1
+    if s.PreIndex == p.PreSize {
+        s.PreIndex = 0
+        if p.Flush { s.Mix = math.FlushSubnormalF64(s.Mix) }
+    }
+    if s.PreFade < 1.0 { s.PreFade = math.min(1.0, s.PreFade + p.FadeStep) }
+}
+
+func advance_phase(s: &mut ReverbState, p: &ReverbParams) {
+    s.Phase = s.Phase + p.PhaseStep
+    if s.Phase >= 2.0 { s.Phase = s.Phase - 2.0 }
+}
+
+// Clock every control and delay head during initial silence. A tail never
+// takes this path, even after its output has rounded to zero.
+func advance_silent(s: &mut ReverbState, p: &ReverbParams) {
+    advance_pre(s, p)
+    advance_phase(s, p)
+    if s.LengthFade < 1.0 { s.LengthFade = math.min(1.0, s.LengthFade + p.FadeStep) }
+    for j in 0..8 {
+        advance(&mut s.Diffuser[j])
+        advance(&mut s.Line[j])
+        s.Gain[j] = s.Gain[j] + (p.Gain[j] - s.Gain[j])*p.Smooth
+    }
+}
+
+@assert_fact(allocates == none)
+@export("reverb_block")
+func ReverbBlock(left: []mut f32, right: []mut f32, bank: []mut f64,
+                 s: &mut ReverbState, p: &ReverbParams) -> usize {
+    var taps: [8]f64
+    var input: [2]f64
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        s.Damp = s.Damp + (p.Damp - s.Damp)*p.Smooth
+        s.Highpass = s.Highpass + (p.Highpass - s.Highpass)*p.Smooth
+        s.Mix = s.Mix + (p.Mix - s.Mix)*p.Smooth
+        // Count channel silences across interruptions. The feedback
+        // network needs consecutive silence on both channels.
+        var sweep: u32 = 0
+        if x == 0.0 && y == 0.0 {
+            if !s.Excited {
+                advance_silent(s, p)
+                left[i] = 0.0
+                right[i] = 0.0
+                continue
+            }
+            s.Quiet = s.Quiet + 1
+            if (s.Quiet & 255) == 0 { sweep = 4 }
+        } else {
+            s.Quiet = 0
+        }
+        s.Excited = true
+        if x == 0.0 {
+            s.QuietIn[0] = s.QuietIn[0] + 1
+            if (s.QuietIn[0] & 255) == 0 { sweep = sweep | 1 }
+        }
+        if y == 0.0 {
+            s.QuietIn[1] = s.QuietIn[1] + 1
+            if (s.QuietIn[1] & 255) == 0 { sweep = sweep | 2 }
+        }
+        var pre = Echo.{Left: x, Right: y}
+        if p.NewPre != 0.0 { pre = pre_pair(bank, p.PreSize, s.PreIndex, x, y, p.NewPre) }
+        if s.PreFade < 1.0 {
+            let old = pre_pair(bank, p.PreSize, s.PreIndex, x, y, p.OldPre)
+            pre.Left = old.Left*(1.0-s.PreFade) + pre.Left*s.PreFade
+            pre.Right = old.Right*(1.0-s.PreFade) + pre.Right*s.PreFade
+        }
+        bank[s.PreIndex] = x
+        bank[p.PreSize+s.PreIndex] = y
+        for j in 0..4 {
+            pre.Left = diffuse(bank, &mut s.Diffuser[j], pre.Left)
+            pre.Right = diffuse(bank, &mut s.Diffuser[j+4], pre.Right)
+        }
+        input[0] = pre.Left*0.25
+        input[1] = pre.Right*0.25
+        // Phase advances in half turns. Only lines 1 and 4 move.
+        let modulation = 3.0 * math.SinPiNearF64(s.Phase)
+        advance_pre(s, p)
+        advance_phase(s, p)
+        var sum: f64 = 0.0
+        for j in 0..8 {
+            let t = &s.Line[j]
+            var length = p.NewLength[j]
+            if j == 1 || j == 4 { length = length + modulation }
+            var wet = read_tap(bank, t.Start, t.Size, (t.Index as f64)-length)
+            if s.LengthFade < 1.0 {
+                var old_length = p.OldLength[j]
+                if j == 1 || j == 4 { old_length = old_length + modulation }
+                let old = read_tap(bank, t.Start, t.Size, (t.Index as f64)-old_length)
+                wet = old*(1.0-s.LengthFade) + wet*s.LengthFade
+            }
+            taps[j] = wet
+            sum = sum + wet
+        }
+        if s.LengthFade < 1.0 { s.LengthFade = math.min(1.0, s.LengthFade + p.FadeStep) }
+        let wet_l = 0.0 + taps[0] + taps[2] + taps[4] + taps[6]
+        let wet_r = 0.0 + taps[1] + taps[3] + taps[5] + taps[7]
+        // The eight-line Householder reflection subtracts a quarter
+        // of the combined signal from every line.
+        let feedback = 0.25*sum
+        let highpass = 1.0-s.Highpass
+        for j in 0..8 {
+            let value = taps[j] - feedback
+            let low = s.Low[j] + (value-s.Low[j])*s.Damp
+            let high = s.High[j] + (low-s.High[j])*highpass
+            s.Low[j] = low
+            s.High[j] = high
+            s.Gain[j] = s.Gain[j] + (p.Gain[j]-s.Gain[j])*p.Smooth
+            let t = &mut s.Line[j]
+            bank[t.Start+t.Index] = input[j & 1] + (low-high)*s.Gain[j]
+            advance(t)
+        }
+        let out_l = x*(1.0-s.Mix) + (wet_l*0.25)*s.Mix
+        let out_r = y*(1.0-s.Mix) + (wet_r*0.25)*s.Mix
+        if !fits_output(out_l) || !fits_output(out_r) { return i }
+        if p.Flush && sweep != 0 { sweep_bank(bank, s, sweep) }
+        left[i] = out_l as f32
+        right[i] = out_r as f32
+    }
+    return left.len
+}
