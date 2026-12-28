@@ -39,6 +39,12 @@ func edits() -> i32 {
     if page.Status != 200 || !page.Page || !page.Edit.Reverse || page.Edit.Gain != 90 {
         return 1
     }
+    if !get(b"/monitor.js", b"").Monitor || !get(b"/processor.js", b"").Monitor || !get(b"/playback.wasm", b"").Monitor {
+        return 51
+    }
+    if get(b"/playback.wasm", b"Sec-Fetch-Site: cross-site\r\n").Status != 403 || get(b"/processor.js?q=1", b"").Status != 404 {
+        return 52
+    }
     let sheet = get(b"/studio.css", b"Referer: http://127.0.0.1:12345/?end=5\r\n")
     if sheet.Status != 200 || !sheet.Sheet {
         return 2

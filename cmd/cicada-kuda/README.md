@@ -3,7 +3,8 @@
 Open the starter score in Studio to edit it, hear the mix and download
 the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
-same Kuda renderer. Playback uses the browser's audio player.
+same Kuda renderer. The browser can play the mix directly or route it
+through Shimu's WebAssembly monitor.
 
 ## Build and run
 
@@ -22,8 +23,11 @@ git -C ../shimu fetch origin feat/cicada-shimu-audio
 ```
 
 The Shimu revision comes from `cmd/cicada-kuda/kuda.toml`. Its local
-replacement contains only the WAV, FLAC and level meter modules. Studio
-uses Kuda's `std.http`. For local development, set `SHIMU_ROOT` to the
+replacement includes the WAV, FLAC, level meter, playback and Web Audio
+modules. Studio uses Kuda's `std.http`. The build compiles
+`shimu.audio.playback` for Wasm and embeds the module in the native
+executable with `--embed`. You can move the executable without copying
+browser assets. For local development, set `SHIMU_ROOT` to the
 Shimu source directory, `KUDA_ROOT` to the grammar and library sources,
 or `KUDA` to an already built compiler. Run these commands from Cicada's root.
 
@@ -63,6 +67,25 @@ Open [Cicada Studio](http://127.0.0.1:8461/) when the address appears.
 Studio listens on loopback. Select an index entry to find its declaration.
 Press Play to start rendering. Use `--port` to choose a port from 1024 to
 65535. Ctrl+C ends the session.
+
+### Monitor playback
+
+The score timeline shows drum hits and note lengths for each track.
+Vertical lines mark bars. The dark area at the end allows notes and effects
+to decay. Dense tracks show the highest active pitch in each interval
+when drawing every note would exceed the page's 4,096-mark budget.
+
+In either the score or clip editor, select **Enable monitor** and press
+Play. Drag **Gain** to lower the level or select **Mute** to silence the
+output while playback continues. The left and right meters show the
+post-gain peak and root mean square (RMS) of a recent audio block.
+These controls affect only this page. Exports and mix measurements use the
+original render settings.
+
+Studio serves the monitor locally. Shimu supplies two JavaScript bindings
+for the browser's media element and AudioWorklet. Kuda runs gain, mute
+and metering in WebAssembly on the audio thread. Standard playback,
+range selection and export also work with scripts disabled.
 
 ### Measure a mix
 
@@ -146,7 +169,8 @@ To hear just the second and third seconds, enter `48000` for **Start frame**
 and `144000` for **End (exclusive)**. Select **Loop**, choose **Set range**,
 then press Play. **Export selection** saves those 96,000 stereo frames.
 **Full score** restores the whole mix. The range belongs to this tab's URL.
-It leaves the score and undo history unchanged.
+It leaves the score and undo history unchanged. The browser handles
+repetition, so it can pause briefly between loops.
 
 Edits live in memory by default. Download the applied score before closing
 Studio or open one original file with `"$app" studio main.cicada --write`.

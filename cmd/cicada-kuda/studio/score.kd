@@ -202,7 +202,7 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str, window: &Select
     }
     if file.Size > 0 {
         w.Write(
-            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/play.wav?r=",
+            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio id='player' controls preload='metadata' aria-label='Score playback' src='/play.wav?r=",
         )
         selection_link(&mut w, window)
         if window.Loop {

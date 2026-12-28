@@ -86,6 +86,9 @@ func navigation() -> bool uses /net:rw {
         return false
     }
     let html = page[..length].as_str()
+    if !html.contains("aria-label='Scheduled notes by track'") || !html.contains("data-kernel='/playback.wasm'") || !html.contains("src='/monitor.js'") {
+        return false
+    }
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
 }
 
@@ -142,13 +145,27 @@ func preview(path: []u8, audible: bool) -> bool uses /net:rw {
     return !audible
 }
 
+func monitor() -> bool uses /net:rw {
+    if !send(b"/monitor.js", b"", 200) || !body().as_str().contains("AudioWorkletNode") {
+        return false
+    }
+    if !send(b"/processor.js", b"", 200) || !body().as_str().contains("registerProcessor") {
+        return false
+    }
+    if !send(b"/playback.wasm", b"", 200) || body().len < 8 || !text.Equal(body()[..8], b"\x00asm\x01\x00\x00\x00") {
+        return false
+    }
+    let headers = response[..message.used]
+    return web.Header(headers, message.headers, b"Content-Type").as_str() == "application/wasm" && web.Header(headers, message.headers, b"Cross-Origin-Resource-Policy").as_str() == "same-origin"
+}
+
 func selection(saved: []u8) -> bool uses /net:rw {
     if !send(b"/?r=1&start=1024&end=2048&loop=1", b"", 200) {
         return false
     }
     var out: [16384]u8
     let n = web.Unchunk(body(), out[..])
-    if n > out.len || !out[..n].as_str().contains("src='/play.wav?r=1&amp;start=1024&amp;end=2048' loop") {
+    if n > out.len || !out[..n].as_str().contains("class='chosen'") || !out[..n].as_str().contains("src='/play.wav?r=1&amp;start=1024&amp;end=2048' loop") {
         return false
     }
     if !send(b"/play.wav?r=1&start=1024&end=2048", b"", 206) || !text.Equal(body(), saved) {
@@ -199,7 +216,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !send(b"/play.wav?r=1", b"", 206) || !text.Equal(body(), saved[..]) {
         return 15
     }
-    if !selection(saved[..]) {
+    if !monitor() || !selection(saved[..]) {
         return 41
     }
     if !state(b"revision=1&action=apply&source=tempo+999", 422, b"1", b"false", b"false") {

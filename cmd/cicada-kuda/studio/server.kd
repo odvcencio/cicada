@@ -247,6 +247,7 @@ struct Route {
     Status: usize,
     Page: bool,
     Sheet: bool,
+    Monitor: bool,
     InvalidEdit: bool,
     Download: bool,
     Edit: clip.Edit,
@@ -277,6 +278,9 @@ func ParseRoute(req: []u8, msg: &web.Message, origin: []u8, wave: &audio.Wave, i
     let target = req[msg.path..msg.end]
     let mark = web.Find(target, 0, 63)
     let path = target[0..mark]
+    if monitor_asset(target.as_str()) {
+        return Route.{ Status: 200, Monitor: true }
+    }
     if text.Equal(path, b"/studio.css") {
         return Route.{ Status: 200, Sheet: true }
     }
@@ -316,6 +320,9 @@ func respond(
             )
         }
         return Problem(fd, route.Status, b"")
+    }
+    if route.Monitor {
+        return send_monitor(fd, req[msg.path..msg.end].as_str())
     }
     if route.Sheet {
         return Styles(fd)

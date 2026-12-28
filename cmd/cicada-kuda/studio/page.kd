@@ -135,10 +135,12 @@ func timeline(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: &cli
     }
     draw_meter(w, peak)
     w.Write(
-        b"</div><audio controls preload='metadata' aria-label='Listen to this edit' src='/preview.wav",
+        b"</div><audio id='player' controls preload='metadata' aria-label='Listen to this edit' src='/preview.wav",
     )
     clip_url(w, edit)
-    w.Write(b"'></audio></section>")
+    w.Write(b"'></audio>")
+    monitor_panel(w)
+    w.Write(b"</section>")
 }
 
 func number_field(w: &mut http.ChunkWriter, label: []u8, field: []u8, value: usize, max: usize) uses /net:rw {

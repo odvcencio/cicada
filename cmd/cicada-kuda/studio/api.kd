@@ -107,7 +107,9 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
             return ByteSpan.{  }
         }
     }
-    if text.Equal(path, b"/studio.css") {
+    if monitor_asset(target.as_str()) {
+        send_monitor(fd, target.as_str())
+    } else if text.Equal(path, b"/studio.css") {
         Styles(fd)
     } else if page {
         score_page(fd, editor.Source(), file, name, &window)

@@ -149,7 +149,7 @@ KUDA_REV := 99b09bca893fe4f06b082ebc8e3ab0ca46f3863e
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := ead60bf3cb0ff3c679eab88fd894937347f4d675
+KUDA_COMPILER_REV := 59cb9bb9b5b00756de48d83329b649dd335b8a58
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -214,7 +214,8 @@ endef
 # Select the published Kuda modules used by the native CLI and Studio.
 # Exclude unrelated Shimu applications and their capability requirements.
 SHIMU_MODULES := audio/wav/wav.kd audio/wav/reader.kd audio/levels/levels.kd \
-	audio/flac/frame.kd audio/flac/prediction.kd audio/flac/stream.kd
+	audio/flac/frame.kd audio/flac/prediction.kd audio/flac/stream.kd \
+	audio/playback/playback.kd web/audio/module.kd web/audio/host.kd web/audio/processor.kd
 kuda-shimu:
 	mkdir -p build/kuda-shimu
 ifdef SHIMU_ROOT
@@ -305,12 +306,22 @@ kuda-dsp: kuda-grammar kuda-shimu
 	$(call pack_module,$(KERNELS)/dsp.kd,build/kuda-dsp/kudadsp/dsp.kd,Upsample64 Decimate64 AcidFilter AcidOutput Saturate Crush DriveShape DriveTone DriveRamp UpsamplePre Decimate StudioDrive Product Oscillator Blend RingPair Resonator GuitarBlock CabinetBlock)
 	$(call pack_module,$(KERNELS)/pcm.kd,build/kuda-dsp/pcmdsp/pcm.kd)
 
-build-kuda: kuda-dsp
-	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda)
+# Compile the same Shimu block used by the native tests into the browser
+# module. Place it alongside module.kd for the comparison compilers.
+.PHONY: kuda-monitor
+KUDA_MONITOR := build/kuda-shimu/web/audio/playback.wasm
+KUDA_ASSET := $(if $(filter native,$(KUDA_TARGET)),--embed playback.wasm=$(KUDA_MONITOR))
+kuda-monitor: kuda-shimu kuda-grammar
+	@set -eu; tmp=$$(mktemp -d build/kuda-monitor.XXXXXXXX); \
+	"$(KUDA)" build --target=wasm32 build/kuda-shimu/audio/playback/playback.kd "$$tmp/playback.wasm"; \
+	mv "$$tmp/playback.wasm" "$(KUDA_MONITOR)"; rmdir "$$tmp"
+
+build-kuda: kuda-dsp kuda-monitor
+	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda,$(KUDA_ASSET))
 
 # Run the grammar and DSP tools on the host, cross-compile only the app.
-build-kuda-arm64: kuda-dsp
-	$(call build_kuda,build/cicada-kuda-arm64,cmd/cicada-kuda,--platform=linux/arm64)
+build-kuda-arm64: kuda-dsp kuda-monitor
+	$(call build_kuda,build/cicada-kuda-arm64,cmd/cicada-kuda,--platform=linux/arm64 $(KUDA_ASSET))
 
 STUDIO_TEST_PORT ?= 18461
 KUDA_SCORE_GLOB ?= *.cicada
