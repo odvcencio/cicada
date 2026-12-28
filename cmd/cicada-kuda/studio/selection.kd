@@ -4,6 +4,7 @@ pkg cicada.studio
 
 import (
     cicada.editor
+    cicada.schedule
     std.http
     std.text
     x.web
@@ -12,6 +13,8 @@ import (
 struct Selection {
     Start: usize,
     Stop: usize,
+    FirstBar: u32,
+    LastBar: u32,
     Loop: bool,
 }
 
@@ -37,12 +40,26 @@ func select_frames(query: []u8, frames: usize, page: bool, window: &mut Selectio
         } else if name == "end" && !have_end {
             have_end = true
             window.Stop = n
+        } else if name == "first_bar" && n > 0 && n <= schedule.Bars() as usize && window.FirstBar == 0 {
+            window.FirstBar = n as u32
+        } else if name == "last_bar" && n > 0 && n <= schedule.Bars() as usize && window.LastBar == 0 {
+            window.LastBar = n as u32
         } else if name == "loop" && page && n == 1 && !window.Loop {
             window.Loop = true
         } else {
             return false
         }
         pos = end + 1
+    }
+    if window.FirstBar != 0 || window.LastBar != 0 {
+        if have_start || have_end || window.FirstBar == 0 || window.FirstBar > window.LastBar {
+            return false
+        }
+        // Bars on the page are one-based and inclusive. Compute both
+        // boundaries from the absolute score clock to avoid rounding drift.
+        window.Start = schedule.BarFrame(window.FirstBar - 1)
+        window.Stop = schedule.BarFrame(window.LastBar)
+        return window.Start < window.Stop && window.Stop <= frames
     }
     return have_start && have_end && window.Start < window.Stop
 }
@@ -55,6 +72,41 @@ func selection_link(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
         w.Write(b"&amp;end=")
         w.WriteU64(window.Stop as u64)
     }
+}
+
+func bar_controls(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
+    let bars = schedule.Bars()
+    if bars == 0 { return }
+    var first = window.FirstBar
+    var last = window.LastBar
+    w.Write(b"<details class='by-bar'><summary>")
+    if first == 0 {
+        first = 1
+        last = 1
+        w.Write(b"Choose whole bars")
+    } else {
+        w.Write(b"Bar ")
+        w.WriteU64(first as u64)
+        if last > first {
+            w.Write(b" through ")
+            w.WriteU64(last as u64)
+        }
+    }
+    w.Write(b" &middot; ")
+    w.WriteU64(bars as u64)
+    w.Write(b" total</summary><form class='selection' method='get' action='/'><input name='r' type='hidden' value='")
+    w.WriteU64(editor.Revision())
+    w.Write(b"'><label>First bar<input type='number' name='first_bar' min='1' required max='")
+    w.WriteU64(bars as u64)
+    w.Write(b"' value='")
+    w.WriteU64(first as u64)
+    w.Write(b"'></label><label>Last bar (inclusive)<input type='number' name='last_bar' min='1' required max='")
+    w.WriteU64(bars as u64)
+    w.Write(b"' value='")
+    w.WriteU64(last as u64)
+    w.Write(b"'></label><label class='repeat'><input type='checkbox' name='loop' value='1'")
+    if window.Loop { w.Write(b" checked") }
+    w.Write(b"> Repeat</label><button>Set bars</button></form></details>")
 }
 
 func selection_controls(w: &mut http.ChunkWriter, window: &Selection, frames: usize) uses /net:rw {
@@ -89,12 +141,14 @@ func selection_controls(w: &mut http.ChunkWriter, window: &Selection, frames: us
         w.Write(b"'>Full score</a>")
     }
     w.Write(b"</form>")
+    bar_controls(w, window)
     monitor_panel(w)
     w.Write(b"</section>")
 }
 
 func selection_styles(w: &mut http.ChunkWriter) uses /net:rw {
     TimelineStyles(w)
+    w.Write(b".by-bar summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--mint);width:fit-content;padding:4px 0}.by-bar[open] summary{margin-bottom:8px}\n")
     w.Write(b".audition{padding:18px 22px;margin-bottom:20px;gap:13px}.extent{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.extent span{color:var(--dim);font:13px var(--mono)}\n")
     w.Write(b".score .selection{display:flex;flex-direction:row;align-items:end;gap:12px 18px;flex-wrap:wrap}.selection label{flex:1 1 135px;max-width:215px;min-width:0}.selection .repeat,.selection a{display:flex;align-items:center;min-height:42px;flex:0 0 auto;gap:7px;font-size:15px}.repeat input{height:18px;width:18px;accent-color:var(--mint);margin:0}.selection button{min-height:42px;padding:10px 18px;width:auto}\n")
     w.Write(b"@media(max-width:650px){.audition{padding:16px}.score .selection{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.selection label{max-width:none}.selection a{grid-column:1/-1;justify-content:center}}\n")

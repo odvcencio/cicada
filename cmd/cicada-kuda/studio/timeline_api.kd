@@ -1,0 +1,91 @@
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.schedule
+    std.http
+    std.json
+)
+
+// A control byte can expand to six bytes. Keep only one pair of quotes
+// around the full string, even when a long name needs multiple chunks.
+func timeline_string(w: &mut http.ChunkWriter, value: str) -> bool uses /net:rw {
+    var buf: [770]u8
+    let bytes = value.bytes()
+    var start = 0usize
+    w.WriteByte(34)
+    while start < bytes.len {
+        let end = start + 128
+        var stop = bytes.len
+        if end < stop { stop = end }
+        var part = json.JsonInit(buf.len)
+        json.StrVal(&mut part, buf[..], bytes[start..stop])
+        if part.overflow || part.pos < 2 { return false }
+        w.Write(buf[1..part.pos - 1])
+        if w.failed { return false }
+        start = stop
+    }
+    w.WriteByte(34)
+    return !w.failed
+}
+
+// Send every attack in schedule order, even when the page uses a summary.
+func timeline_track(w: &mut http.ChunkWriter, track: usize) -> bool uses /net:rw {
+    w.Write(b"{\"name\":")
+    if !timeline_string(w, schedule.Name(track)) { return false }
+    w.Write(b",\"muted\":")
+    if schedule.Muted(track) {
+        w.Write(b"true")
+    } else {
+        w.Write(b"false")
+    }
+    w.Write(b",\"notes\":[")
+    var comma = false
+    for i in 0..schedule.Count(track) {
+        let event = schedule.At(track, i)
+        if !event.On || event.Expression || event.GroupExpression { continue }
+        if comma { w.WriteByte(44) }
+        w.Write(b"{\"frame\":")
+        w.WriteU64(event.Frame as u64)
+        w.Write(b",\"pitch\":")
+        w.WriteU64(event.Note as u64)
+        w.Write(b",\"velocity\":")
+        w.WriteU64(event.Velocity as u64)
+        w.WriteByte(125)
+        if w.failed { return false }
+        comma = true
+    }
+    w.Write(b"]}")
+    return !w.failed
+}
+
+func TimelineState(fd: i32, file: &ScoreFile) -> bool uses /net:rw {
+    if !SendChunkedHead(fd, b"application/json") { return false }
+    var w = http.NewWriter(fd)
+    w.Write(b"{\"schema\":")
+    if !timeline_string(&mut w, "cicada.studio.timeline.v1") { return false }
+    w.Write(b",\"revision\":")
+    w.WriteU64(editor.Revision())
+    w.Write(b",\"sample_rate\":")
+    w.WriteU64(file.Rate as u64)
+    w.Write(b",\"frames\":")
+    w.WriteU64(file.Frames as u64)
+    let bars = schedule.Bars()
+    w.Write(b",\"bars\":")
+    w.WriteU64(bars as u64)
+    // Bar zero always starts at the origin. The last boundary excludes
+    // the effects tail, which is included in the playable frame count.
+    w.Write(b",\"bar_frames\":[0")
+    for i in 1..(bars as usize) + 1 {
+        w.WriteByte(44)
+        w.WriteU64(schedule.BarFrame(i as u32) as u64)
+        if w.failed { return false }
+    }
+    w.Write(b"],\"tracks\":[")
+    for track in 0..schedule.Tracks() {
+        if track != 0 { w.WriteByte(44) }
+        if !timeline_track(&mut w, track) { return false }
+    }
+    w.Write(b"]}")
+    return w.Finish()
+}

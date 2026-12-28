@@ -159,6 +159,34 @@ func monitor() -> bool uses /net:rw {
     return web.Header(headers, message.headers, b"Content-Type").as_str() == "application/wasm" && web.Header(headers, message.headers, b"Cross-Origin-Resource-Policy").as_str() == "same-origin"
 }
 
+func bars() -> bool uses /net:rw {
+    if !send(b"/api/v1/timeline?r=1", b"", 200) || !message.chunked {
+        return false
+    }
+    var out: [16384]u8
+    let n = web.Unchunk(body(), out[..])
+    if n > out.len { return false }
+    let json_text = out[..n].as_str()
+    if !json_text.contains("\"schema\":\"cicada.studio.timeline.v1\"") || !json_text.contains("\"bar_frames\":[0,96000,192000,288000,384000,480000,576000,672000,768000]") || !json_text.contains("\"name\":\"drums\"") {
+        return false
+    }
+    if !send(b"/?r=1&first_bar=2&last_bar=3&loop=1", b"", 200) {
+        return false
+    }
+    let size = web.Unchunk(body(), out[..])
+    if size > out.len || !out[..size].as_str().contains("src='/play.wav?r=1&amp;start=96000&amp;end=288000' loop") {
+        return false
+    }
+    if !send(b"/preview.wav?r=1&first_bar=2&last_bar=2", b"", 206) || body().len != 6144 {
+        return false
+    }
+    var samples: [6144]u8
+    if text.Put(samples[..], 0, body()) != samples.len || !send(b"/preview.wav?r=1&start=96000&end=192000", b"", 206) || !text.Equal(samples[..], body()) {
+        return false
+    }
+    return send(b"/?r=1&first_bar=0&last_bar=1", b"", 400) && send(b"/?r=1&first_bar=2&last_bar=1", b"", 400) && send(b"/?r=1&first_bar=8&last_bar=9", b"", 400) && send(b"/?r=1&first_bar=2&end=3", b"", 400) && send(b"/?r=1&first_bar=1&last_bar=1&start=0&end=1", b"", 400)
+}
+
 func selection(saved: []u8) -> bool uses /net:rw {
     if !send(b"/?r=1&start=1024&end=2048&loop=1", b"", 200) {
         return false
@@ -216,6 +244,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !send(b"/play.wav?r=1", b"", 206) || !text.Equal(body(), saved[..]) {
         return 15
     }
+    if !bars() {
+        return 42
+    }
     if !monitor() || !selection(saved[..]) {
         return 41
     }
@@ -256,6 +287,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !send(first, b"", 409) || !preview(b"/preview.wav?r=2", false) {
         return 10
+    }
+    if !send(b"/api/v1/timeline?r=1", b"", 409) || !send(b"/?r=1&first_bar=1&last_bar=1", b"", 409) {
+        return 43
     }
     if !send(b"/play.wav?r=1&start=0&end=1", b"", 409) || !send(b"/play.wav?r=1", b"", 409) {
         return 16

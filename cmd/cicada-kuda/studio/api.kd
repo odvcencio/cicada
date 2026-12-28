@@ -103,7 +103,7 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
             return ByteSpan.{  }
         }
         if split < query.len && ((!page && !audio) || !select_frames(query[split + 1..], file.Frames, page, &mut window)) {
-            Problem(fd, 400, b"Invalid selection. Start must be before end, within the score.\n")
+            Problem(fd, 400, b"Invalid selection. Use an increasing frame range or whole bars within the score.\n")
             return ByteSpan.{  }
         }
     }
@@ -119,6 +119,8 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
         return ByteSpan.{ Measure: true }
     } else if text.Equal(path, b"/score.cicada") {
         send_source(fd)
+    } else if file.Size > 0 && text.Equal(path, b"/api/v1/timeline") {
+        TimelineState(fd, file)
     } else if text.Equal(path, b"/api/v1/score") {
         ScoreState(fd, file, 200, "")
     } else {

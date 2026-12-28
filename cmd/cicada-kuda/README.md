@@ -165,6 +165,11 @@ leave earlier replacements in place.
 3. Use **Undo** and **Redo** in the editor to move through up to eight changes.
    **Download score** saves the active revision. **Export WAV** saves the mix.
 
+To rehearse a phrase, open **Choose whole bars**, enter the first and
+last bars, select **Repeat**, then choose **Set bars**. Bars start at 1.
+The last bar plays in full. The range ends at the following bar boundary,
+so it excludes the effects tail.
+
 To hear just the second and third seconds, enter `48000` for **Start frame**
 and `144000` for **End (exclusive)**. Select **Loop**, choose **Set range**,
 then press Play. **Export selection** saves those 96,000 stereo frames.
@@ -224,9 +229,18 @@ the audio so Chromium can start without seeking to the end. The samples and
 timing bytes are identical. Byte offsets differ. Use `/preview.wav` for
 ranges that must match the CLI or downloaded WAV.
 
-For a selection, request `/play.wav?r=N&start=48000&end=144000`.
+Read `/api/v1/timeline?r=N` for `cicada.studio.timeline.v1`. It returns
+`revision`, `sample_rate`, `frames`, `bars`, `bar_frames` and `tracks`.
+Each track includes its name, muted state and every note attack in schedule
+order with `frame`, `pitch` and `velocity`. The first boundary is zero and
+the final boundary excludes the tail. Use the returned frame positions
+to avoid accumulating rounding errors at fractional tempos.
+
+For whole bars, request `/play.wav?r=N&first_bar=2&last_bar=3`.
+Both bar numbers are inclusive. To select by frame instead, request
+`/play.wav?r=N&start=48000&end=144000`.
 The same parameters work on `/preview.wav` and `/export.wav`. Use the current
-revision first, followed by both frame numbers. Frame zero is the start,
+revision first, followed by one pair of bar or frame numbers. Frame zero is the start,
 and the end is exclusive. An empty or out-of-bounds range returns 400.
 A stale revision returns 409. The selected WAV has a 44-byte header and the
 original PCM bytes. It omits the full score's timing metadata. HTTP byte
