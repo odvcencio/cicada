@@ -39,6 +39,15 @@ cd night-circuit
 "$app" studio
 ```
 
+For Linux ARM64, run `make build-kuda-arm64` on the same x86-64 host.
+The build runs the grammar and DSP tools locally, then cross-compiles
+`build/cicada-kuda-arm64`. The host executable stays at `build/cicada-kuda`.
+With QEMU installed, check the target before copying it to an ARM device.
+
+```sh
+qemu-aarch64-static ./build/cicada-kuda-arm64 check examples/first-song --json
+```
+
 `new` creates an edition 2 project using the bundled First Song score and
 the directory name as the title. It refuses existing destinations. Create
 each project in a fresh location with one writer. A failed write can leave

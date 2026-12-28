@@ -149,7 +149,7 @@ KUDA_REV := 99b09bca893fe4f06b082ebc8e3ab0ca46f3863e
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := fed766ae710d2ab2a9dc5fb875e87973db63187c
+KUDA_COMPILER_REV := 73fe787936bc2d5539edcf13a36fe88c877d48ef
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -172,12 +172,12 @@ endif
 # The native backend creates a new file. Publish only successful builds.
 define build_kuda
 	@set -eu; tmp=$$(mktemp -d build/kuda-build.XXXXXXXX); \
-	"$(KUDA)" build --target=$(KUDA_TARGET) -o "$$tmp/program" $(2); \
+	"$(KUDA)" build --target=$(KUDA_TARGET) $(3) -o "$$tmp/program" $(2); \
 	mv "$$tmp/program" "$(1)"; \
 	if [ -f "$$tmp/program.kdreceipt.json" ]; then mv "$$tmp/program.kdreceipt.json" "$(1).kdreceipt.json"; \
 	else rm -f "$(1).kdreceipt.json"; fi; rmdir "$$tmp"
 endef
-.PHONY: build-kuda test-kuda kuda-grammar kuda-inputs
+.PHONY: build-kuda build-kuda-arm64 test-kuda kuda-grammar kuda-inputs
 
 ifndef KUDA_ROOT
 KUDA_ROOT := build/kuda-input-$(KUDA_REV)
@@ -225,7 +225,7 @@ endif
 	tar -xf build/kuda-shimu/inputs.tar -C build/kuda-shimu
 
 kuda-dsp: kuda-grammar kuda-shimu
-	# Include the packer’s shared parser files, which are symlinks in the archive.
+	# Include the shared parser files symlinked from the packer directory.
 	$(call build_kuda,build/kuda-pack,"$(KUDA_ROOT)/cmd/kuda-pack"$(if $(filter native,$(KUDA_TARGET)),/*.kd))
 	./build/kuda-grammar "$(KUDA_ROOT)/grammar/kuda.bin" > build/kuda.gtsv3raw.tmp
 	mv build/kuda.gtsv3raw.tmp build/kuda.gtsv3raw
@@ -307,6 +307,10 @@ kuda-dsp: kuda-grammar kuda-shimu
 
 build-kuda: kuda-dsp
 	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda)
+
+# Run the grammar and DSP tools on the host, cross-compile only the app.
+build-kuda-arm64: kuda-dsp
+	$(call build_kuda,build/cicada-kuda-arm64,cmd/cicada-kuda,--platform=linux/arm64)
 
 STUDIO_TEST_PORT ?= 18461
 KUDA_SCORE_GLOB ?= *.cicada
