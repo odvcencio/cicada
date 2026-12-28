@@ -1,0 +1,117 @@
+// A mutation must come from this listener, name the current revision
+// and carry exactly one complete form. Browser and API use the same parser.
+pkg cicada.studio
+
+import (
+    std.text
+    x.web
+)
+
+struct Action {
+    Status: usize,
+    Revision: u64,
+    Size: usize,
+    Op: u32,
+    JSON: bool,
+}
+
+func form_headers(req: []u8, at: usize, origin: []u8) -> usize {
+    if !text.Equal(web.Header(req, at, b"Origin"), origin) { return 403 }
+    var media = false
+    var pos = at
+    while pos < req.len {
+        let h = web.Next(req, pos)
+        if h.next == 0 { break }
+        let key = req[h.name..h.end]
+        if text.EqIgnoreCaseASCII(key, b"Range") { return 400 }
+        if text.EqIgnoreCaseASCII(key, b"Content-Type") {
+            if media { return 400 }
+            media = true
+            let val = req[h.value..h.stop]
+            let split = web.Find(val, 0, 59)
+            if !text.EqIgnoreCaseASCII(text.TrimAscii(val[..split]), b"application/x-www-form-urlencoded") {
+                return 415
+            }
+            if split < val.len && !text.EqIgnoreCaseASCII(text.TrimAscii(val[split + 1..]), b"charset=utf-8") {
+                return 415
+            }
+        }
+        pos = h.next
+    }
+    if !media { return 415 }
+    return 200
+}
+
+// FormDecode reports the same sentinel for malformed input and a short
+// destination. Only on failure, validate escapes to distinguish the two.
+func source_error(value: []u8, capacity: usize) -> usize {
+    if value.len <= capacity { return 400 }
+    var i = 0usize
+    var byte: [1]u8
+    while i < value.len {
+        if value[i] == 37 {
+            if value.len - i < 3 || text.FormDecode(value[i..i + 3], byte[..]) != 1 { return 400 }
+            i += 2
+        }
+        i += 1
+    }
+    return 413
+}
+
+func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
+    var pos = 0usize
+    var source = false
+    var key: [8]u8
+    var digits: [20]u8
+    while pos < data.len {
+        let end = web.Find(data, pos, 38)
+        let eq = pos + web.Find(data[pos..end], 0, 61)
+        if eq == end || end + 1 == data.len { return 400 }
+        let k = text.FormDecode(data[pos..eq], key[..])
+        if k > key.len { return 400 }
+        let value = data[eq + 1..end]
+        if text.Equal(key[..k], b"source") {
+            if source { return 400 }
+            source = true
+            action.Size = text.FormDecode(value, dst)
+            if action.Size == text.Bad() { return source_error(value, dst.len) }
+        } else {
+            let n = text.FormDecode(value, digits[..])
+            if n > digits.len { return 400 }
+            if text.Equal(key[..k], b"action") && action.Op == 0 {
+                if text.Equal(digits[..n], b"apply") { action.Op = 1 }
+                if text.Equal(digits[..n], b"undo") { action.Op = 2 }
+                if text.Equal(digits[..n], b"redo") { action.Op = 3 }
+                if action.Op == 0 { return 400 }
+            } else if text.Equal(key[..k], b"revision") && action.Revision == 0 {
+                let num = text.ParseU64(digits[..n])
+                if !num.ok || num.consumed != n || num.val == 0 { return 400 }
+                action.Revision = num.val
+            } else {
+                return 400
+            }
+        }
+        pos = end + 1
+    }
+    if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1) { return 400 }
+    return 200
+}
+
+func ParseAction(req: []u8, msg: &web.Message, origin: []u8, mut dst: []mut u8) -> Action {
+    if msg.state != 1 || msg.status != 0 || msg.chunked || msg.used > req.len ||
+        msg.body > msg.used || msg.length != msg.used - msg.body || origin.len < 8 {
+        return Action.{ Status: 400 }
+    }
+    let code = headerError(req, msg.headers, origin)
+    if code != 0 { return Action.{ Status: code } }
+    if msg.method != 2 { return Action.{ Status: 405 } }
+    let path = req[msg.path..msg.end]
+    let api = text.Equal(path, b"/api/v1/score")
+    if !api && !text.Equal(path, b"/edit") { return Action.{ Status: 404 } }
+    var action = Action.{ JSON: api, Status: form_headers(req, msg.headers, origin) }
+    if action.Status == 200 {
+        let status = fields(req[msg.body..msg.used], dst, &mut action)
+        action.Status = status
+    }
+    return action
+}

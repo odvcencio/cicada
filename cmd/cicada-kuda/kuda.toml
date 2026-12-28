@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2026"
 
 [dependencies]
+request = { path = "../../build/kuda-lib/request" }
 vocalwinddsp = { path = "../../build/kuda-dsp/vocalwinddsp" }
 banddsp = { path = "../../build/kuda-dsp/banddsp" }
 solodsp = { path = "../../build/kuda-dsp/solodsp" }
@@ -33,7 +34,7 @@ kudac = { path = "../../build/kuda-parser" }
 shimu = { path = "../../../shimu" }
 
 [capabilities]
-allow = ["/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw"]
+allow = ["/clock:ro", "/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw"]
 
 [targets]
 enabled = ["bin"]

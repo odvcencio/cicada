@@ -151,5 +151,9 @@ func main() -> i32 {
     if c != 0 {
         return c
     }
-    return ranges()
+    let d = ranges()
+    if d != 0 {
+        return d
+    }
+    return forms()
 }

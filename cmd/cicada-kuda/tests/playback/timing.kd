@@ -1,0 +1,112 @@
+// Fixed-sized requests model a producer with one page already queued.
+// The first request can render ahead because the limiter delays output.
+// Time complete reader calls, including cached copies and that lookahead.
+pkg playback
+
+import (
+    cicada.engine
+    cicada.schedule
+    std.sort
+)
+
+const Page: usize = 65536
+
+// One PCM24 stereo page and two guards. The duration array can hold
+// every request of the largest possible 32-bit RIFF stream at six
+// bytes per frame. No buffer grows with the score.
+var pcm: [393218]u8
+var elapsed: [10923]u64
+
+struct Stats {
+    Frames: usize,
+    Pages: usize,
+    Setup: u64,
+    Total: u64,
+    Maximum: u64,
+    Misses: usize,
+}
+
+func ns() -> u64 uses /clock:ro {
+    return clock.mono_ns() as u64
+}
+
+func duration(frames: usize) -> u64 {
+    return ((frames as u64) * 1000000000u64) / 48000u64
+}
+
+@assert_fact(allocates == none)
+func measure(opts: &engine.Options, probe: u32, stats: &mut Stats) -> str uses /clock:ro {
+    let start = ns()
+    engine.ResetRange()
+    let size = engine.Layout(opts)
+    let frames = schedule.Frames() + opts.Tail
+    if size == 0 || !header(opts, frames, size) { return "invalid PCM24 stereo layout" }
+    let prepared = ns()
+    if start == 0 || prepared < start { return "monotonic clock unavailable" }
+    stats.Setup = prepared - start
+    stats.Total = stats.Setup
+    var previous = 0usize
+    while stats.Frames < frames {
+        let index = stats.Pages
+        if index >= elapsed.len { return "page count exceeded RIFF limit" }
+        var count = frames - stats.Frames
+        if count > Page { count = Page }
+        let bytes = count * 6
+        let offset = 44 + stats.Frames * 6
+        pcm[0] = 83
+        pcm[bytes + 1] = 203
+        let before = ns()
+        let wrote = engine.ReadRange(opts, offset, pcm[1..bytes + 1])
+        let after = ns()
+        if before < prepared || after < before { return "monotonic clock moved backwards" }
+        if wrote != bytes || pcm[0] != 83 || pcm[bytes + 1] != 203 {
+            return "short or out-of-bounds PCM range"
+        }
+        let took = after - before
+        elapsed[index] = took
+        stats.Total += took
+        if took > stats.Maximum { stats.Maximum = took }
+        // The first page primes the queue. Even a partial final page
+        // has the full previous page's duration in which to arrive.
+        if index != 0 && took > duration(previous) { stats.Misses += 1 }
+        if probe == Silent {
+            for i in 1usize..bytes + 1 {
+                if pcm[i] != 0 { return "nonzero undithered silence" }
+            }
+        } else if probe == Tone && index == 0 && !tone_ok(pcm[1..bytes + 1]) {
+            return "expected 440 Hz on both channels"
+        }
+        stats.Pages += 1
+        stats.Frames += count
+        previous = count
+    }
+    if stats.Total == 0 || stats.Frames != frames || stats.Pages != (frames + Page - 1) / Page {
+        return "invalid clock or frame accounting"
+    }
+    if !trailer(opts, frames, size) { return "invalid cica trailer or EOF handling" }
+    return ""
+}
+
+// Emit and sort only after measurement. The real-time factor is time
+// spent preparing and reading PCM divided by the audio duration.
+// Throughput is its reciprocal. Timing does not determine pass or fail.
+func report(label: str, s: &Stats) uses /io/stdout:wo {
+    println("case={} rate=48000 channels=2 bits=24 frames={} pages={}", label, s.Frames, s.Pages)
+    let cold = s.Setup + elapsed[0]
+    var left = s.Frames
+    var budget = 0u64
+    for i in 0..s.Pages {
+        var n = left
+        if n > Page { n = Page }
+        println("page={} frames={} read_ns={} budget_ns={}", i + 1, n, elapsed[i], budget)
+        budget = duration(n)
+        left -= n
+    }
+    sort.SortU64(elapsed[..s.Pages])
+    let median = (elapsed[(s.Pages - 1) / 2] + elapsed[s.Pages / 2]) / 2u64
+    let audio = duration(s.Frames)
+    let rtf = (s.Total as f64) / (audio as f64)
+    println("setup_ns={} cold_ns={} median_read_ns={} max_read_ns={}", s.Setup, cold, median, s.Maximum)
+    println("deadlines={} misses={} audio_ns={} work_ns={} rtf={} speed_x={}",
+        s.Pages - 1, s.Misses, audio, s.Total, rtf, 1.0 / rtf)
+}

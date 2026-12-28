@@ -1,0 +1,61 @@
+// Check the byte contract independently of the WAV decoder.
+pkg playback
+
+import (
+    cicada.engine
+    cicada.schedule
+)
+
+func little(src: []u8, at: usize, width: usize) -> usize {
+    var value = 0usize
+    var i = width
+    while i > 0 {
+        i -= 1
+        value = 256 * value + (src[at + i] as usize)
+    }
+    return value
+}
+
+func header(opts: &engine.Options, frames: usize, size: usize) -> bool {
+    let payload = frames * 6
+    var overhead = 68 + 8 * schedule.TempoCount(0)
+    if schedule.HasMeter() { overhead += 4 }
+    if size != overhead + payload { return false }
+    var bytes: [44]u8
+    if engine.ReadRange(opts, 0, bytes[..]) != bytes.len { return false }
+    let h = bytes[..]
+    return h[..4].as_str() == "RIFF" && little(h, 4, 4) == size - 8 && h[8..16].as_str() == "WAVEfmt " &&
+        little(h, 16, 4) == 16 && little(h, 20, 2) == 1 && little(h, 22, 2) == 2 &&
+        little(h, 24, 4) == 48000 && little(h, 28, 4) == 288000 && little(h, 32, 2) == 6 &&
+        little(h, 34, 2) == 24 && h[36..40].as_str() == "data" && little(h, 40, 4) == payload
+}
+
+func trailer(opts: &engine.Options, frames: usize, size: usize) -> bool {
+    var bytes: [24]u8
+    let at = 44 + 6 * frames
+    if engine.ReadRange(opts, at, bytes[..]) != bytes.len { return false }
+    let h = bytes[..]
+    if h[..4].as_str() != "cica" || little(h, 4, 4) != size - at - 8 { return false }
+    if little(h, 16, 4) != schedule.Bars() || little(h, 20, 4) != opts.Tail { return false }
+    // A read extending past EOF returns only the remaining bytes.
+    bytes[1] = 217
+    if engine.ReadRange(opts, size - 1, bytes[..2]) != 1 || bytes[1] != 217 { return false }
+    if engine.ReadRange(opts, size, bytes[1..2]) != 0 || bytes[1] != 217 { return false }
+    return engine.ReadRange(opts, 44, bytes[..0]) == 0
+}
+
+// Test the middle half second of the first page, away from the onset.
+// Both channels carry the same A4. Allow a crossing on either boundary.
+func tone_ok(src: []u8) -> bool {
+    var positive = false
+    var count = 0usize
+    if src.len < 36000 * 6 { return false }
+    for i in 12000usize..36000usize {
+        let left = little(src, i * 6, 3)
+        if left != little(src, i * 6 + 3, 3) { return false }
+        let up = left < 8388608
+        if up && !positive { count += 1 }
+        positive = up
+    }
+    return count >= 219 && count <= 221
+}

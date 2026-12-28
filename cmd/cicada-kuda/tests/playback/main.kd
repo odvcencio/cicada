@@ -1,0 +1,89 @@
+// From the checkout, run with no arguments for silence and the isolated
+// oscillator, or pass a self-contained score after the argument separator.
+// kuda run cmd/cicada-kuda/tests/playback -- examples/first-song/main.cicada
+//
+// This times PCM production only. No device, network or audio file is used.
+pkg playback
+
+import (
+    cicada.engine
+    cicada.schedule
+    kudac
+)
+
+const Score: u32 = 0
+const Silent: u32 = 1
+const Tone: u32 = 2
+
+func self_contained() -> bool {
+    for track in 0..schedule.Tracks() {
+        let kind = schedule.Kind(track)
+        if kind == 42 || kind == schedule.AudioTrack { return false }
+        if kind == 1 {
+            for lane in 0..11 {
+                if schedule.KitPack(track, lane).Path.len != 0 { return false }
+            }
+        }
+    }
+    return true
+}
+
+func run(src: []u8, label: str, probe: u32) -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    if root == 0 {
+        eprintln("playback: score parse failed")
+        return 1
+    }
+    if !schedule.Compile(src, tables, root, 48000) {
+        eprintln("playback: {}", schedule.Error())
+        return 1
+    }
+    if !self_contained() {
+        eprintln("playback: choose a score without sample banks or recorded audio")
+        return 2
+    }
+    var opts = engine.Defaults()
+    opts.Rate = 48000
+    opts.Bits = 24
+    opts.Tail = 144000
+    opts.Dither = probe == Score
+    // Both synthetic probes have two bars at 120 BPM, then three
+    // seconds for the tail. Their 336000 frames end in a short page.
+    if probe != Score && (schedule.Frames() != 192000 || schedule.Bars() != 2) {
+        eprintln("playback: unexpected synthetic duration")
+        return 1
+    }
+    var stats: Stats
+    let error = measure(&opts, probe, &mut stats)
+    if error != "" {
+        eprintln("playback: {}", error)
+        return 1
+    }
+    report(label, &stats)
+    return 0
+}
+
+func main() -> i32 uses /fs:ro, /clock:ro, /io/stdout:wo, /io/stderr:wo {
+    if os.argc() == 1 {
+        let silent = b"tempo 120 track lead poly_keys {} scene a { lead = stop } song { a*2 }"
+        let status = run(silent, "silence", Silent)
+        if status != 0 { return status }
+        // Reuse the engine test's single 440 Hz signal. Identical layout
+        // with different PCM also checks range invalidation on score change.
+        let signal = b"tempo 120\ninstrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } }\ntrack lead tone {}\npattern hold { a4 - - - - - - - - - - - - - - - }\nscene a { lead = hold }\nsong { a*2 }"
+        return run(signal, "tone", Tone)
+    }
+    if os.argc() != 2 {
+        eprintln("usage: playback [score.cicada]")
+        return 2
+    }
+    let path = os.argv(1)
+    let src = fs.mmap_ro(path) ?? b""
+    if src.len == 0 {
+        eprintln("playback: cannot read a nonempty score")
+        return 2
+    }
+    defer fs.munmap(src)
+    return run(src, path, Score)
+}

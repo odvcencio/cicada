@@ -197,6 +197,8 @@ kuda-dsp: kuda-grammar
 		std/dx/cicada.mod project/std/dx/cicada.mod \
 		std/dx project/std/dx/dx.cicada > build/kuda-libraries/scores.tmp
 	mv build/kuda-libraries/scores.tmp build/kuda-libraries/scores.kd
+	mkdir -p build/kuda-lib/request
+	ln -sfn "$(abspath $(KUDA_ROOT))/lib/request/request.kd" build/kuda-lib/request/request.kd
 	mkdir -p build/kuda-lib/math build/kuda-lib/core build/kuda-lib/media build/kuda-lib/sci build/kuda-lib/text
 	mkdir -p build/kuda-dsp/graphdsp build/kuda-dsp/kudadsp build/kuda-dsp/effectsdsp build/kuda-dsp/proeffectsdsp build/kuda-dsp/sendfxdsp
 	mkdir -p build/kuda-dsp/wavesdsp build/kuda-dsp/grainsdsp build/kuda-dsp/pianodsp build/kuda-dsp/voicesdsp build/kuda-dsp/synthdsp build/kuda-dsp/pcmdsp build/kuda-dsp/mixingdsp
