@@ -89,6 +89,9 @@ func navigation() -> bool uses /net:rw {
     if !html.contains("aria-label='Scheduled notes by track'") || !html.contains("data-kernel='/playback.wasm'") || !html.contains("src='/monitor.js'") {
         return false
     }
+    if !html.contains("data-shimu-timeline='player' data-frames='912000' data-start='0' data-stop='912000'") || !html.contains("data-shimu-seek") {
+        return false
+    }
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
 }
 
@@ -145,11 +148,22 @@ func preview(path: []u8, audible: bool) -> bool uses /net:rw {
     return !audible
 }
 
-func monitor() -> bool uses /net:rw {
-    if !send(b"/monitor.js", b"", 200) || !body().as_str().contains("AudioWorkletNode") {
+func binding(path: []u8, api: str, feature: str) -> bool uses /net:rw {
+    if !send(path, b"", 200) {
         return false
     }
-    if !send(b"/processor.js", b"", 200) || !body().as_str().contains("registerProcessor") {
+    let headers = response[..message.used]
+    let script = body().as_str()
+    return web.Header(headers, message.headers, b"Content-Type").as_str() == "text/javascript; charset=utf-8" &&
+        web.Header(headers, message.headers, b"Cross-Origin-Resource-Policy").as_str() == "same-origin" &&
+        script.contains(api) && script.contains("shimu-playback") && script.contains(feature)
+}
+
+func monitor() -> bool uses /net:rw {
+    if !binding(b"/monitor.js", "AudioWorkletNode", "--shimu-position") {
+        return false
+    }
+    if !binding(b"/processor.js", "registerProcessor", "processorOptions") {
         return false
     }
     if !send(b"/playback.wasm", b"", 200) || body().len < 8 || !text.Equal(body()[..8], b"\x00asm\x01\x00\x00\x00") {
@@ -175,6 +189,9 @@ func bars() -> bool uses /net:rw {
     }
     let size = web.Unchunk(body(), out[..])
     if size > out.len || !out[..size].as_str().contains("src='/play.wav?r=1&amp;start=96000&amp;end=288000' loop") {
+        return false
+    }
+    if !out[..size].as_str().contains("data-start='96000' data-stop='288000'") {
         return false
     }
     if !send(b"/preview.wav?r=1&first_bar=2&last_bar=2", b"", 206) || body().len != 6144 {

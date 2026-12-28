@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := ad56e5c44685e6c69a6d26ebdcbaaca0e0dd30fc
+KUDA_COMPILER_REV := 11bfc87fe4e9f2e057464bc71039f1004fa33595
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -214,7 +214,8 @@ endef
 # Exclude unrelated Shimu applications and their capability requirements.
 SHIMU_MODULES := audio/wav/wav.kd audio/wav/reader.kd audio/levels/levels.kd \
 	audio/flac/frame.kd audio/flac/prediction.kd audio/flac/stream.kd \
-	audio/playback/playback.kd web/audio/module.kd web/audio/host.kd web/audio/processor.kd
+	audio/playback/playback.kd web/audio/module.kd web/audio/host.kd web/audio/processor.kd \
+	web/audio/host/main.kd web/audio/processor/main.kd
 kuda-shimu:
 	mkdir -p build/kuda-shimu
 ifdef SHIMU_ROOT
@@ -308,12 +309,16 @@ kuda-dsp: kuda-grammar kuda-shimu
 # Compile the same Shimu block used by the native tests into the browser
 # module. Place it alongside module.kd for the comparison compilers.
 .PHONY: kuda-monitor
-KUDA_MONITOR := build/kuda-shimu/web/audio/playback.wasm
-KUDA_ASSET := $(if $(filter native,$(KUDA_TARGET)),--embed playback.wasm=$(KUDA_MONITOR))
+KUDA_MONITOR := build/kuda-shimu/web/audio
+KUDA_ASSET := $(if $(filter native,$(KUDA_TARGET)),--embed playback.wasm=$(KUDA_MONITOR)/playback.wasm \
+	--embed monitor.js=$(KUDA_MONITOR)/monitor.js --embed processor.js=$(KUDA_MONITOR)/processor.js)
 kuda-monitor: kuda-shimu kuda-grammar
 	@set -eu; tmp=$$(mktemp -d build/kuda-monitor.XXXXXXXX); \
+	trap 'rm -f "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" build --target=wasm32 build/kuda-shimu/audio/playback/playback.kd "$$tmp/playback.wasm"; \
-	mv "$$tmp/playback.wasm" "$(KUDA_MONITOR)"; rmdir "$$tmp"
+	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/host/main.kd" "$$tmp/monitor.js"; \
+	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/processor/main.kd" "$$tmp/processor.js"; \
+	mv "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$(KUDA_MONITOR)/"
 
 build-kuda: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda,$(KUDA_ASSET))

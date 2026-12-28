@@ -1,4 +1,4 @@
-// A read-only view of the same event stream used for playback. Note gates
+// A seekable view of the same event stream used for playback. Note gates
 // describe the score. Instrument decay and the effects tail are not notes.
 pkg cicada.studio
 
@@ -186,7 +186,13 @@ func Timeline(w: &mut http.ChunkWriter, frames: usize, start: usize, stop: usize
     let tracks = schedule.Tracks()
     if frames == 0 || tracks == 0 { return }
     let limit = roll_limit(tracks)
-    w.Write(b"<div class='roll' role='group' aria-label='Scheduled notes by track'>")
+    w.Write(b"<div class='roll' role='group' aria-label='Scheduled notes by track' data-shimu-timeline='player' data-frames='")
+    w.WriteU64(frames as u64)
+    w.Write(b"' data-start='")
+    w.WriteU64(start as u64)
+    w.Write(b"' data-stop='")
+    w.WriteU64(stop as u64)
+    w.Write(b"'>")
     for track in 0..tracks {
         var lane = RollLane.{ Low: 128, Frames: frames }
         for index in 0..schedule.Count(track) {
@@ -203,7 +209,7 @@ func Timeline(w: &mut http.ChunkWriter, frames: usize, start: usize, stop: usize
         if schedule.Kind(track) == 1 { w.Write(b" percussion") }
         w.Write(b"'><span>")
         roll_label(w, schedule.Name(track))
-        w.Write(b"</span><svg viewBox='0 0 1024 32' preserveAspectRatio='none' role='img' aria-label='")
+        w.Write(b"</span><svg viewBox='0 0 1024 32' preserveAspectRatio='none' data-shimu-seek role='img' aria-label='")
         w.WriteU64(lane.Count as u64)
         w.Write(b" notes")
         if lane.Summary { w.Write(b", highest pitch per interval") }
@@ -222,5 +228,6 @@ func Timeline(w: &mut http.ChunkWriter, frames: usize, start: usize, stop: usize
 func TimelineStyles(w: &mut http.ChunkWriter) uses /net:rw {
     w.Write(b".roll{max-height:224px;overflow:auto;border:1px solid var(--line);border-radius:9px;background:#0b120f}.roll-row{display:grid;align-items:center;grid-template-columns:clamp(84px,12vw,142px) minmax(0,1fr);color:var(--mint)}.roll-row+.roll-row{border-top:1px solid #25342b}.roll-row.percussion{color:var(--amber)}.roll-row.muted{color:var(--dim)}.roll-row.muted .gates{opacity:.4}\n")
     w.Write(b".roll-row span{padding:0 12px;font:13px var(--mono);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.audition .roll-row svg{display:block;width:100%;height:35px;background:#101b16;border-left:1px solid var(--line);border-radius:0}.roll .gates,.roll .divisions,.roll .chosen{vector-effect:non-scaling-stroke}.roll .gates{stroke:currentColor;stroke-width:3;stroke-linecap:round;fill:none}.roll .divisions{stroke:#334238;fill:none}.roll .decay{fill:#0a110d}\n")
+    w.Write(b".roll[data-shimu-ready] svg{cursor:crosshair;grid-area:1/2}.roll[data-shimu-ready] .roll-row::after{content:'';grid-area:1/2;align-self:stretch;pointer-events:none;background:linear-gradient(#fff,#fff) var(--shimu-position) center/2px 100% no-repeat}\n")
     w.Write(b".roll .outside{fill:#09110e;opacity:.66}.roll .chosen{fill:var(--amber);fill-opacity:.1;stroke:var(--amber);stroke-width:1.5}@media(max-width:540px){.roll-row{grid-template-columns:74px minmax(0,1fr)}.roll-row span{font-size:11px;padding:0 7px}.audition .roll-row svg{height:30px}}\n")
 }
