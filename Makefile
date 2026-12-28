@@ -293,6 +293,7 @@ test-kuda-compat: build-kuda
 test-kuda: build-kuda
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
+	"$(KUDA)" run cmd/cicada-kuda/tests/recording
 	@set -eu; tmp=$$(mktemp -d); \
 	trap 'rm -f "$$tmp/manifest.json" "$$tmp/pulse.wav.gz"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/bank -- --pulse "$$tmp/manifest.json" "$$tmp/pulse.wav.gz"

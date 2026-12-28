@@ -73,7 +73,56 @@ func expected(path: str) -> str {
     return "audible"
 }
 
+// One bar at 120 BPM plus three seconds of silence. A single sample in
+// the last frame exercises both channels all the way to the metadata.
+var fixture: [1920068]u8
+
+func word(at: usize, value: u32) {
+    for i in 0..4 {
+        fixture[at + i] = ((value >> ((8 * i) as u32)) & 255) as u8
+    }
+}
+
+func self_test() -> bool {
+    let tag = b"RIFF....WAVEfmt ....................data"
+    for i in 0..tag.len {
+        if tag[i] != 46 { fixture[i] = tag[i] }
+    }
+    word(4, 1920060)
+    word(16, 16)
+    fixture[20] = 3
+    fixture[22] = 2
+    word(24, 48000)
+    word(28, 384000)
+    fixture[32] = 8
+    fixture[34] = 32
+    word(40, 1920000)
+    let c = b"cica"
+    let end = fixture.len - 24
+    for i in 0..4 { fixture[end + i] = c[i] }
+    word(end + 4, 16)
+    word(end + 8, 1)
+    word(end + 12, 120000)
+    word(end + 16, 1)
+    word(end + 20, 144000)
+    if !verify(fixture[..], true) || verify(fixture[..], false) { return false }
+    word(end - 4, 0xbf800000u32)
+    if !verify(fixture[..], false) || verify(fixture[..], true) { return false }
+    if verify(fixture[..fixture.len - 1], false) { return false }
+    word(44, 0x3f800001u32)
+    if verify(fixture[..], false) { return false }
+    word(44, 0x7fc00000u32)
+    if verify(fixture[..], false) { return false }
+    word(44, 0)
+    word(40, 0xfffffff8u32)
+    return !verify(fixture[..], false)
+}
+
 func main() -> !i32 uses /fs:ro, /io/stdout:wo {
+    if os.argc() == 1 {
+        if !self_test() { return 1 }
+        return 0
+    }
     if os.argc() != 3 { return 2 }
     if os.argv(1) == "--expect" {
         println(expected(os.argv(2)))
