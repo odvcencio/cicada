@@ -3,6 +3,7 @@
 pkg cicada.drums
 
 import (
+    cicada.sampler
     lib.math
     synthdsp
 )
@@ -30,6 +31,9 @@ struct Lane {
 var lanes: [11]Lane
 
 var hz: f64
+
+// One-based to distinguish a kit with no sample lanes.
+var sampled: usize
 
 func filter(freq: f64, q: f64) -> synthdsp.DrumFilter {
     var f = freq
@@ -110,6 +114,7 @@ func configure(
 }
 
 func ResetConfigured(rate: u32, seed: u32, controls: &Controls) -> bool {
+    sampled = 0
     if rate != 44100 && rate != 48000 && rate != 96000 {
         hz = 0.0
         return false
@@ -141,7 +146,12 @@ func Reset(rate: u32) -> bool {
     return ResetSeed(rate, 0)
 }
 
-func release(v: &mut Lane) {
+func release(i: usize) {
+    let v = &mut lanes[i]
+    if v.model.Binding.Kind == 4 {
+        if sampled > 0 { sampler.KitOff(sampled-1,i) }
+        return
+    }
     if v.model.Binding.Kind == 2 {
         choke(&mut v.model)
         return
@@ -157,7 +167,7 @@ func ReleaseAll() {
         return
     }
     for i in 0..lanes.len {
-        release(&mut lanes[i])
+        release(i)
     }
 }
 
@@ -168,7 +178,7 @@ func NoteOff(note: u8) {
     }
     for i in 0..lanes.len {
         if lanes[i].note == note {
-            release(&mut lanes[i])
+            release(i)
         }
     }
 }
@@ -199,6 +209,10 @@ func HitAccent(note: u8, velocity: u8, accent: bool) {
     }
     for i in 0..lanes.len {
         if lanes[i].note == note && !lanes[i].disabled {
+            if lanes[i].model.Binding.Kind == 4 {
+                if sampled > 0 { sampler.KitHit(sampled-1,i,velocity,accent) }
+                return
+            }
             if lanes[i].model.Binding.Kind == 2 {
                 contact(i, velocity, accent)
                 return
@@ -246,7 +260,7 @@ func SetMix(index: u32, pan: bool, value: f32) {
 var mix_rows: [128]synthdsp.DrumControl
 
 func add(v: &mut Lane, l: []mut f64, r: []mut f64, external: []f64) {
-    if v.disabled { return }
+    if v.disabled || v.model.Binding.Kind == 4 { return }
     var changes = 0usize
     if v.alpha > 0.0 && l.len != 0 {
         let current = synthdsp.DrumControl.{ Level: v.level, PanL: v.pan_l, PanR: v.pan_r }
@@ -325,6 +339,7 @@ func span(left: []mut f32, right: []mut f32, graphs: []GraphSpan) {
             add(&mut lanes[i], l[..left.len], r[..right.len], absent[..0])
         }
     }
+    if sampled > 0 { sampler.KitAdd(sampled-1,l[..left.len],r[..left.len]) }
     for i in 0..left.len {
         left[i] = l[i] as f32
         right[i] = r[i] as f32

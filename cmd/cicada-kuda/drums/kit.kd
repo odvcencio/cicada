@@ -3,6 +3,7 @@
 pkg cicada.drums
 
 import (
+    cicada.sampler
     lib.math
     lib.text
     synthdsp
@@ -10,6 +11,7 @@ import (
 
 struct Binding {
     Profile: usize,
+    Voices: usize,
     Tune: f64,
     Decay: f64,
     Position: f64,
@@ -18,6 +20,7 @@ struct Binding {
     Pan: f64,
     Kind: u32,
     Seen: u32,
+    Note: u8,
 }
 
 struct Kit {
@@ -87,7 +90,7 @@ func SetBinding(kit: &mut Kit, field: str, token: str) -> bool {
     }
     let b = &mut kit.Bindings[i]
     let key = str.slice(field, 3, field.len)
-    if b.Kind == 3 && key != "pan" && key != "level" {
+    if b.Kind >= 3 && key != "pan" && key != "level" {
         return false
     }
     var n = token.len
@@ -193,14 +196,33 @@ struct Builtin {
 // Called immediately after ResetConfigured. Snapshot the recipes first so
 // a cycle of lane remappings does not overwrite a subsequent source.
 func UseKit(kit: &Kit) -> bool {
-    if hz == 0.0 {
+    return UseTrackKit(0, kit)
+}
+
+func UseTrackKit(track: usize, kit: &Kit) -> bool {
+    if hz == 0.0 || track >= 16 {
         return false
     }
+    sampler.ResetKit(track)
+    sampled = 0
     var bank: [11]Builtin
     for i in 0..lanes.len {
         let b = &kit.Bindings[i]
-        if b.Kind > 3 || (b.Kind == 1 && b.Profile >= bank.len) || (b.Kind == 2 && b.Profile >= 17) {
+        if b.Kind > 4 || (b.Kind == 1 && b.Profile >= bank.len) || (b.Kind == 2 && b.Profile >= 17) {
             return false
+        }
+        if b.Kind == 4 {
+            if !(b.Level >= -60.0 && b.Level <= 6.0 && b.Pan >= -1.0 && b.Pan <= 1.0) {
+                return false
+            }
+            // A sample preserves its native stereo image at centre.
+            let gain = math.PowF64(10.0, b.Level / 20.0)
+            let left = gain * math.min(1.0, 1.0 - b.Pan)
+            let right = gain * math.min(1.0, 1.0 + b.Pan)
+            if !sampler.PrepareLane(track, i, b.Profile, hz as u32, b.Voices, b.Note, left, right) {
+                return false
+            }
+            sampled = track + 1
         }
         bank[i] = Builtin.{ Params: lanes[i].params, Initial: lanes[i].initial, Trim: lanes[i].trim }
     }
@@ -216,6 +238,9 @@ func UseKit(kit: &Kit) -> bool {
             lane.trim = bank[b.Profile].Trim
         } else {
             lane.model.Binding = *b
+            if b.Kind == 4 {
+                continue
+            }
             if b.Kind == 2 {
                 lane.model.Seed = lane.current.Noise
                 lane.model.Hit.FadeFrames = (hz / 1000.0) as u32

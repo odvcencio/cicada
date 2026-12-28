@@ -74,9 +74,9 @@ func prepare(band: usize) {
     prepared[band] = true
 }
 
-func pitch(z: &Zone, note: u8, rate: u32, tuning: f64) -> f64 {
+func pitch(z: &Zone, note: u8, rate: u32, tuning: f64, variation: f64) -> f64 {
     let base = (z.Rate as f64) / (rate as f64)
-    let cents = tuning + z.TuneCents
+    let cents = tuning + z.TuneCents + variation
     if note == z.Root && cents == 0.0 {
         return base
     }

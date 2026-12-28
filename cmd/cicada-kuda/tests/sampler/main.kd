@@ -2,7 +2,10 @@
 // of the manifest decoder, compressor, renderer and legacy engine.
 pkg samplertest
 
-import cicada.sampler
+import (
+    cicada.sampler
+    cicada.drums
+)
 
 func config() -> sampler.Config {
     return sampler.Config.{ Voices: 2, Gain: 1.0, Sustain: 1.0, Release: 2.0 }
@@ -187,6 +190,237 @@ func cycling() -> bool {
     return l[0] == ((1.0 / 96.0 - 0.25) as f32) && l[96] == 1.0 && l[299] == 0.0
 }
 
+// Recorded dynamics blend even across disjoint velocity ranges. A release
+// recording keeps the attack's velocity law and fades in over two ms.
+func layers() -> bool {
+    sampler.ResetBanks()
+    var signal: [768]f32
+    for i in 0..256 {
+        signal[i] = 0.25
+        signal[i + 256] = 0.75
+        signal[i + 512] = -0.5
+    }
+    let c = config()
+    var z: [3]sampler.Zone
+    z[0] = region(0, 256)
+    z[0].VelocityHigh = 63
+    z[0].Layer = 32
+    z[1] = region(256, 512)
+    z[1].VelocityLow = 64
+    z[1].Layer = 96
+    z[1].Group = 1
+    z[2] = region(512, 768)
+    z[2].Release = true
+    let id = sampler.AddPCM(&c, z[..], signal[..], signal[..0])
+    var l: [384]f32
+    var r: [384]f32
+    if !sampler.Begin(0, id, 48000, 0) || !sampler.NoteOn(0, 60, 64) || !sampler.Block(0, l[..96], r[..96]) {
+        return false
+    }
+    if l[95] != 0.5 || r[95] != 0.5 {
+        return false
+    }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) || l[47] != 0.0 || r[95] != -0.5 || l[255] != -0.5 || l[351] != 0.0 {
+        return false
+    }
+    if !sampler.NoteOn(0, 60, 16) || !sampler.Block(0, l[..96], r[..96]) || l[95] != 0.125 {
+        return false
+    }
+    z[0].Gain = 2.0
+    let shaped = sampler.AddPCM(&c, z[..], signal[..], signal[..0])
+    if !sampler.Begin(0, shaped, 48000, 0) || !sampler.NoteOn(0, 60, 64) || !sampler.Block(0, l[..96], r[..96]) {
+        return false
+    }
+    return l[95] == ((0.75 * 64.0 / 127.0) as f32)
+}
+
+// A crossfade consumes the loop head once. The next pass starts after it.
+// A non-integral step must give the same words across irregular block cuts.
+func loops() -> bool {
+    sampler.ResetBanks()
+    var signal: [160]f32
+    for i in 0..signal.len {
+        signal[i] = (i as f32) / 256.0f32
+    }
+    let c = config()
+    var z: [1]sampler.Zone
+    z[0] = region(0, 160)
+    z[0].Loop = true
+    z[0].LoopStart = 104
+    z[0].LoopEnd = 136
+    z[0].Crossfade = 8
+    z[0].KeyHigh = 61
+    let id = sampler.AddPCM(&c, z[..], signal[..], signal[..0])
+    var l: [513]f32
+    var r: [513]f32
+    if !sampler.Begin(0, id, 48000, 1) || !sampler.NoteOn(0, 60, 127) || !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    if l[128] != signal[128] || l[132] != (signal[132] + signal[108]) * 0.5f32 || l[136] != signal[112] || l[160] != l[136] || l[512] != l[152] {
+        return false
+    }
+    if !sampler.Begin(0, id, 48000, 1) || !sampler.NoteOn(0, 61, 127) || !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    if !sampler.Begin(1, id, 48000, 1) || !sampler.NoteOn(1, 61, 127) {
+        return false
+    }
+    var a: [47]f32
+    var b: [47]f32
+    var start: usize = 0
+    while start < l.len {
+        var n = l.len - start
+        if n > a.len {
+            n = a.len
+        }
+        if !sampler.Block(1, a[..n], b[..n]) {
+            return false
+        }
+        for i in 0..n {
+            if math.f32_bits(l[start + i]) != math.f32_bits(a[i]) || r[start + i] != b[i] || a[i] != b[i] {
+                return false
+            }
+            if start + i >= 128 && !(a[i] > 0.3f32 && a[i] < 0.6f32) {
+                return false
+            }
+        }
+        start = start + n
+    }
+    sampler.ResetBanks()
+    return !sampler.NoteOn(1, 61, 127) && !sampler.Block(0, a[..], b[..])
+}
+
+// The first three draws of SplitMix64 with seed 9217 produce velocity
+// 105, then the pitch variation, then 453 frames of delay at 48 kHz.
+func humanize() -> bool {
+    sampler.ResetBanks()
+    var input: [512]f32
+    for i in 0..input.len {
+        input[i] = 1.0
+    }
+    var z: [1]sampler.Zone
+    z[0] = region(0, input.len)
+    var c = config()
+    c.Seed = 9217
+    c.DelayMS = 11.0
+    c.Velocity = 5.0
+    c.Cents = 20.0
+    let id = sampler.AddPCM(&c, z[..], input[..], input[..0])
+    var l: [650]f32
+    var r: [650]f32
+    if !sampler.Begin(0, id, 48000, 1) || !sampler.Begin(1, id, 48000, 1) {
+        return false
+    }
+    if sampler.NoteOn(0, 70, 100) || !sampler.NoteOn(0, 60, 100) || !sampler.NoteOn(1, 60, 100) {
+        return false
+    }
+    if !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    for i in 0..453 {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    if !(l[453] > 0.0) || math.abs(l[600] - (105.0f32 / 127.0f32)) > 0.00001f32 {
+        return false
+    }
+    var a: [650]f32
+    var b: [650]f32
+    if !sampler.Block(1, a[..428], b[..428]) || !sampler.Block(1, a[428..], b[428..]) {
+        return false
+    }
+    for i in 0..l.len {
+        if a[i] != l[i] || b[i] != r[i] {
+            return false
+        }
+    }
+    // Releasing before the delayed onset cancels a gated voice.
+    if !sampler.Begin(0, id, 48000, 1) || !sampler.NoteOn(0, 60, 100) {
+        return false
+    }
+    sampler.NoteOff(0, 60)
+    if !sampler.Block(0, l[..], r[..]) {
+        return false
+    }
+    for i in 0..l.len {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Two lanes on a shared bank must mix once. The silent command on lane 1
+// chokes lane 0, even though neither lane is a built-in hi-hat.
+func sample_kit() -> bool {
+    sampler.ResetBanks()
+    var input: [512]f32
+    for i in 0..input.len {
+        input[i] = 1.0
+    }
+    var z: [2]sampler.Zone
+    z[0] = region(0, input.len)
+    z[0].OneShot = true
+    z[0].ChokeGroup = 7
+    z[0].VelocityLow = 48
+    z[1] = z[0]
+    z[1].Group = 1
+    z[1].Root = 61
+    z[1].KeyLow = 61
+    z[1].KeyHigh = 61
+    z[1].Gain = 0.0
+    let c = config()
+    let id = sampler.AddPCM(&c, z[..], input[..], input[..0])
+    var kit: drums.Kit
+    kit.Bindings[0] = drums.Binding.{ Kind: 4, Voices: 2, Note: 60, Pan: 0.5 }
+    kit.Bindings[1] = drums.Binding.{ Kind: 4, Voices: 2, Note: 61 }
+    if !drums.Reset(48000) || drums.UseTrackKit(0, &kit) {
+        return false
+    }
+    for track in 0..2 {
+        sampler.BindKitBank(track, 0, id)
+        sampler.BindKitBank(track, 1, id)
+        if !drums.Reset(48000) || !drums.UseTrackKit(track, &kit) {
+            return false
+        }
+        drums.Save(track)
+    }
+    var l: [128]f32
+    var r: [128]f32
+    drums.Load(0)
+    drums.HitAccent(36, 1, true)
+    drums.Block(l[..], r[..])
+    if l[127] != 0.5 || r[127] != 1.0 {
+        return false
+    }
+    drums.Load(1)
+    drums.Block(l[..], r[..])
+    if l[127] != 0.0 || r[127] != 0.0 {
+        return false
+    }
+    drums.Hit(36, 1)
+    drums.Block(l[..], r[..])
+    if r[127] != ((48.0 / 127.0) as f32) {
+        return false
+    }
+    drums.Load(0)
+    drums.Hit(38, 100)
+    drums.Block(l[..], r[..])
+    if l[47] != 0.25 || r[47] != 0.5 {
+        return false
+    }
+    for i in 95..128 {
+        if l[i] != 0.0 || r[i] != 0.0 {
+            return false
+        }
+    }
+    drums.Load(1)
+    drums.Block(l[..], r[..])
+    return r[127] == ((48.0 / 127.0) as f32)
+}
+
 func main() -> i32 {
     if !admission() {
         return 1
@@ -196,6 +430,18 @@ func main() -> i32 {
     }
     if !cycling() {
         return 3
+    }
+    if !layers() {
+        return 4
+    }
+    if !loops() {
+        return 5
+    }
+    if !humanize() {
+        return 6
+    }
+    if !sample_kit() {
+        return 7
     }
     return 0
 }

@@ -81,8 +81,16 @@ func options(src: []u8) -> !Config {
     c.TuneCents = decimal(src, "TuneCents", -9600.0, 9600.0)?
     // Unsupported processing must never be silently dropped.
     let h = field(src, "Humanize")
-    if decimal(h, "DelayMS", 0.0, 0.0)? != 0.0 || decimal(h, "Velocity", 0.0, 0.0)? != 0.0 ||
-        decimal(h, "Cents", 0.0, 0.0)? != 0.0 || decimal(src, "Cutoff", 0.0, 0.0)? != 0.0 ||
+    c.DelayMS = decimal(h, "DelayMS", 0.0, 100.0)?
+    c.Velocity = decimal(h, "Velocity", 0.0, 32.0)?
+    c.Cents = decimal(h, "Cents", 0.0, 100.0)?
+    if field(h, "Seed").len > 0 {
+        let seed = string_field(h, "Seed")
+        let value = text.ParseU64(seed.bytes())
+        if !value.ok || value.consumed != seed.len { fail 1 }
+        c.Seed = value.val
+    }
+    if decimal(src, "Cutoff", 0.0, 0.0)? != 0.0 ||
         decimal(src, "FilterDepth", 0.0, 0.0)? != 0.0 { fail 1 }
     return c
 }

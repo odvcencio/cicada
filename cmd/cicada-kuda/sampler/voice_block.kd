@@ -63,6 +63,8 @@ func mix_tail(v: &mut slot, total: usize, attack: []stereo, amp: []f64, l: []mut
                 right = right + (release[j].R[i] as f64) * v.Release[j].Gain * fade
             }
         }
+        left *= v.MixL
+        right *= v.MixR
         if v.Tail > 0 {
             let amount = (v.Tail as f64) / (total as f64)
             left = left + (v.TailL as f64) * amount
@@ -82,11 +84,16 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
     var amp: [128]f64
     var attack: [2]stereo
     if v.Active {
-        for i in 0..n {
+        var skip = v.Delay
+        if skip > n {
+            skip = n
+        }
+        v.Delay -= skip
+        for i in skip..n {
             amp[i] = envelope(p, v)
         }
         for i in 0..2 {
-            read_stream(&mut v.Attack[i], p.Fade, attack[i].L[..n], attack[i].R[..n])
+            read_stream(&mut v.Attack[i], p.Fade, attack[i].L[skip..n], attack[i].R[skip..n])
         }
     }
     if v.Tail != 0 || v.Release[0].Active || v.Release[1].Active {
@@ -107,8 +114,8 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
             state[..],
             v.Attack[0].Gain,
             v.Attack[1].Gain,
-            1.0,
-            1.0,
+            v.MixL,
+            v.MixR,
             l,
             r,
         )
@@ -125,7 +132,11 @@ func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
     if left.len != right.len || !ready(track) {
         return false
     }
-    let p = &mut players[track]
+    render_player(&mut players[track], left, right)
+    return true
+}
+
+func render_player(p: &mut player, left: []mut f32, right: []mut f32) {
     var offset: usize = 0
     while offset < left.len {
         var l: [128]f64
@@ -146,5 +157,4 @@ func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
         }
         offset = offset + n
     }
-    return true
 }

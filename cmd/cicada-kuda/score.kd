@@ -20,17 +20,35 @@ func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs
     }
     sampler.ResetBanks()
     let dir = str.slice(os.argv(2), 0, pack_dir_len)
-    var file: [4096]u8
     for i in 0..schedule.Tracks() {
-        if schedule.Kind(i) != 42 { continue }
-        let pack = schedule.Sampler(i)
-        let n = file_name(dir, pack.Path, file[..])
-        if n == 0 || !safe_member(pack.Path) { return "invalid sampler manifest path" }
-        let name = file[..n].as_str()
-        if !fs.exists(name) { return "sampler pack manifest is missing" }
-        let index = sampler.Load(name, pack.Hash) ?? 16usize
-        if index >= 16 { return "sampler manifest, asset or bank limits failed validation" }
-        sampler.BindBank(i, index)
+        if schedule.Kind(i) == 42 {
+            let pack = schedule.Sampler(i)
+            let err = bind_pack(dir, pack, i, 0)
+            if err.len != 0 { return err }
+        } else if schedule.Kind(i) == 1 {
+            for lane in 0..11 {
+                let pack = schedule.KitPack(i, lane)
+                if pack.Path.len == 0 { continue }
+                let err = bind_pack(dir, pack, i, lane)
+                if err.len != 0 { return err }
+            }
+        }
+    }
+    return ""
+}
+
+func bind_pack(dir: str, pack: schedule.SamplerSpec, track: usize, lane: usize) -> str uses /fs:ro {
+    var file: [4096]u8
+    let n = file_name(dir, pack.Path, file[..])
+    if n == 0 || !safe_member(pack.Path) { return "invalid sampler manifest path" }
+    let name = file[..n].as_str()
+    if !fs.exists(name) { return "sampler pack manifest is missing" }
+    let index = sampler.Load(name, pack.Hash) ?? 16usize
+    if index >= 16 { return "sampler manifest, asset or bank limits failed validation" }
+    if schedule.Kind(track) == 1 {
+        sampler.BindKitBank(track, lane, index)
+    } else {
+        sampler.BindBank(track, index)
     }
     return ""
 }

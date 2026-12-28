@@ -1,0 +1,169 @@
+// A sampler declaration owns one voice pool per kit track, shared across
+// its lanes. This lets, for example, a pedal sample choke an open hat.
+pkg cicada.sampler
+
+struct kit_lane {
+    Bank: usize,
+    Group: usize,
+    Pool: usize,
+    L: f64,
+    R: f64,
+    Note: u8,
+    Low: u8,
+    High: u8,
+}
+
+struct kit_pools {
+    Count: usize,
+    Lanes: [11]kit_lane,
+    Pools: [11]player,
+}
+
+var kits: [16]kit_pools
+
+func BindKitBank(track: usize, lane: usize, index: usize) {
+    if track < kits.len && lane < 11 && index < bank_count {
+        kits[track].Lanes[lane].Bank = index + 1
+    }
+}
+
+func ResetKit(track: usize) {
+    if track >= kits.len {
+        return
+    }
+    kits[track].Count = 0
+    for i in 0..11 {
+        kits[track].Lanes[i].Low = 0
+    }
+}
+
+// Register in lane order. Velocity may clamp to the nearest recorded
+// extreme. A hole inside the admitted interval would fault at playback.
+func PrepareLane(
+    track: usize,
+    lane: usize,
+    group: usize,
+    rate: u32,
+    count: usize,
+    note: u8,
+    gain_l: f64,
+    gain_r: f64,
+) -> bool {
+    if track >= kits.len || lane >= 11 || note > 127 || !(gain_l >= 0.0 && gain_l <= 2.0 && gain_r >= 0.0 && gain_r <= 2.0) {
+        return false
+    }
+    let k = &mut kits[track]
+    let bound = k.Lanes[lane].Bank
+    if bound == 0 || bound > bank_count || k.Lanes[lane].Low != 0 {
+        return false
+    }
+    let regions = Zones(bound - 1)
+    var covered: [128]bool
+    var low: u8 = 128
+    var high: u8 = 0
+    for i in 0..regions.len {
+        let z = &regions[i]
+        if z.Release || note < z.KeyLow || note > z.KeyHigh {
+            continue
+        }
+        if z.VelocityLow == 0 || z.VelocityHigh > 127 || z.VelocityLow > z.VelocityHigh {
+            return false
+        }
+        if z.VelocityLow < low {
+            low = z.VelocityLow
+        }
+        if z.VelocityHigh > high {
+            high = z.VelocityHigh
+        }
+        for v in (z.VelocityLow as usize)..(z.VelocityHigh as usize) + 1 {
+            covered[v] = true
+        }
+    }
+    if high == 0 {
+        return false
+    }
+    for v in (low as usize)..(high as usize) + 1 {
+        if !covered[v] {
+            return false
+        }
+    }
+    var pool = k.Count
+    for i in 0..lane {
+        let prev = &k.Lanes[i]
+        if prev.Low != 0 && prev.Group == group {
+            if prev.Bank != bound {
+                return false
+            }
+            pool = prev.Pool
+            break
+        }
+    }
+    if pool == k.Count {
+        if pool == k.Pools.len || !configure_player(&mut k.Pools[pool], bound - 1, rate, count) {
+            return false
+        }
+        k.Count += 1
+    }
+    k.Lanes[lane] = kit_lane.{
+        Bank: bound,
+        Group: group,
+        Pool: pool,
+        Note: note,
+        Low: low,
+        High: high,
+        L: gain_l,
+        R: gain_r,
+    }
+    return true
+}
+
+func KitHit(track: usize, lane: usize, velocity: u8, accent: bool) {
+    if track >= kits.len || lane >= 11 || velocity == 0 {
+        return
+    }
+    let b = kits[track].Lanes[lane]
+    if b.Low == 0 || b.Pool >= kits[track].Count {
+        return
+    }
+    var vel = velocity
+    if accent || vel > b.High {
+        vel = b.High
+    }
+    if vel < b.Low {
+        vel = b.Low
+    }
+    strike(&mut kits[track].Pools[b.Pool], b.Note, vel, b.L, b.R)
+}
+
+func KitOff(track: usize, lane: usize) {
+    if track >= kits.len || lane >= 11 {
+        return
+    }
+    let b = &kits[track].Lanes[lane]
+    if b.Low == 0 || b.Pool >= kits[track].Count {
+        return
+    }
+    let p = &mut kits[track].Pools[b.Pool]
+    for i in 0..p.Options.Voices {
+        if p.Slots[i].Note == b.Note {
+            release_key(p, i)
+        }
+    }
+}
+
+// Mix each distinct bank exactly once after the individual drum lanes.
+// Retain the kit's binary64 accumulator until its final stereo output.
+func KitAdd(track: usize, left: []mut f64, right: []mut f64) {
+    if track >= kits.len || left.len != right.len || left.len > 128 {
+        return
+    }
+    let k = &mut kits[track]
+    var out: stereo
+    for i in 0..k.Count {
+        render_player(&mut k.Pools[i], out.L[..left.len], out.R[..left.len])
+        for j in 0..left.len {
+            left[j] += out.L[j] as f64
+            right[j] += out.R[j] as f64
+        }
+    }
+}

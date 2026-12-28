@@ -40,13 +40,69 @@ func find_kit(name: str) -> usize {
     return kit_count
 }
 
+// Resolve the final component only. The sampler name may be qualified.
+func sampled_lane(kit: &mut drums.Kit, lane: str, target: str) -> bool {
+    var dot = target.len
+    while dot > 0 && target[dot - 1] != 46 {
+        dot -= 1
+    }
+    if dot < 2 || dot == target.len {
+        return false
+    }
+    let id = find_sampler(str.slice(target, 0, dot - 1))
+    if id == pack_count {
+        return false
+    }
+    let key = str.slice(target, dot, target.len)
+    if key.len < 2 || key.len > 3 || key[0] < 97 || key[0] > 103 {
+        return false
+    }
+    let oct = key[key.len - 1]
+    if oct < 48 || oct > 57 {
+        return false
+    }
+    var note = chromatic(key[0]) + 12 * ((oct - 48) as i32 + 1)
+    if key.len == 3 {
+        if key[1] == 35 {
+            note += 1
+        } else if key[1] == 98 {
+            note -= 1
+        } else {
+            return false
+        }
+    }
+    let i = drums.SourceLane(lane)
+    if note < 0 || note > 127 || i >= kit.Bindings.len || kit.Bindings[i].Kind != 0 {
+        return false
+    }
+    kit.Bindings[i] = drums.Binding.{ Kind: 4, Profile: id, Note: note as u8, Voices: packs[id].Voices }
+    return true
+}
+
+func KitPack(track: usize, lane: usize) -> SamplerSpec {
+    if track >= track_count || lane >= 11 || !kit_bound[track] {
+        return SamplerSpec.{  }
+    }
+    let b = &kit_controls[track].Bindings[lane]
+    if b.Kind != 4 {
+        return SamplerSpec.{  }
+    }
+    let pack = &packs[b.Profile]
+    return SamplerSpec.{
+        Path: manifest_string(pack.Path),
+        Hash: manifest_string(pack.Hash),
+        Voices: pack.Voices,
+        Root: pack.Root as u8,
+    }
+}
+
 func add_kit(node: usize) -> bool {
     if kit_count == kits.len {
         return reject("more than 32 kits")
     }
     let first = child(node, 0)
     let name = source_text(first)
-    if first == 0 || find_kit(name) != kit_count {
+    if first == 0 || find_kit(name) != kit_count || find_sampler(name) != pack_count {
         return reject("invalid or duplicate kit name")
     }
     var kit: drums.Kit
@@ -74,7 +130,11 @@ func add_kit(node: usize) -> bool {
         } else {
             let model = value.starts_with("model.")
             if !model && !value.starts_with("builtin.") {
-                return reject("expected a built-in drum, model or mono instrument")
+                if !sampled_lane(&mut kit, lane, value) {
+                    return reject("unknown kit binding or invalid sampler pitch")
+                }
+                i = tree[i].After
+                continue
             }
             let piece = source_text(child(target, 0))
             if !drums.Bind(&mut kit, lane, model, piece) {
@@ -138,7 +198,7 @@ func BeginKit(track: usize) -> bool {
     if Kind(track) != 1 {
         return false
     }
-    return !kit_bound[track] || drums.UseKit(&kit_controls[track])
+    return !kit_bound[track] || drums.UseTrackKit(track, &kit_controls[track])
 }
 
 func KitGraph(track: usize, lane: usize) -> GraphSpec {

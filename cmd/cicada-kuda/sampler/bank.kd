@@ -10,6 +10,10 @@ struct Config {
     Release: f64,
     Gain: f64,
     TuneCents: f64,
+    DelayMS: f64,
+    Velocity: f64,
+    Cents: f64,
+    Seed: u64,
 }
 
 struct Zone {
@@ -57,7 +61,8 @@ var asset_count: usize
 var zone_count: usize
 var assets: [4096]asset
 var zones: [8192]Zone
-var samples: [67108864]f32
+// Shared planar storage for both banks of a full acoustic drum kit.
+var samples: [134217728]f32
 var used: usize
 
 var bindings: [16]usize

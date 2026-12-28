@@ -16,9 +16,9 @@ struct stream {
     Wrapped: bool,
 }
 
-func start_stream(index: usize, note: u8, rate: u32, tuning: f64, gain: f64) -> stream {
+func start_stream(index: usize, note: u8, rate: u32, tuning: f64, variation: f64, gain: f64) -> stream {
     let z = &zones[index]
-    let step = pitch(z, note, rate, tuning)
+    let step = pitch(z, note, rate, tuning, variation)
     return stream.{
         Region: index,
         Phase: z.Start as f64,

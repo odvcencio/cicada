@@ -2,10 +2,14 @@
 // envelope and round-robin counter belongs to just one track.
 pkg cicada.sampler
 
+import lib.math
+
 struct slot {
     Attack: [2]stream,
     Release: [2]stream,
     Cycle: u64,
+    Delay: usize,
+    Cents: f64,
     Id: u64,
     Age: usize,
     Stage: usize,
@@ -13,6 +17,8 @@ struct slot {
     Level: f64,
     Initial: f64,
     Tail: usize,
+    MixL: f64,
+    MixR: f64,
     LastL: f32,
     LastR: f32,
     TailL: f32,
@@ -38,6 +44,7 @@ struct player {
     Slots: [64]slot,
     Cycles: [256]u64,
     Serial: u64,
+    Random: u64,
     Options: Config,
     Bank: usize,
     Shape: shape,
@@ -51,6 +58,10 @@ var players: [16]player
 func clear_players() {
     for i in 0..players.len {
         players[i].Rate = 0
+        kits[i].Count = 0
+        for j in 0..11 {
+            kits[i].Lanes[j] = kit_lane.{  }
+        }
     }
 }
 
@@ -68,7 +79,10 @@ func Begin(track: usize, index: usize, rate: u32, count: usize) -> bool {
     if track >= players.len {
         return false
     }
-    let p = &mut players[track]
+    return configure_player(&mut players[track], index, rate, count)
+}
+
+func configure_player(p: &mut player, index: usize, rate: u32, count: usize) -> bool {
     p.Rate = 0
     if index >= bank_count || (rate != 44100 && rate != 48000 && rate != 96000) {
         return false
@@ -97,13 +111,16 @@ func Begin(track: usize, index: usize, rate: u32, count: usize) -> bool {
                 recorded = false
             }
         }
-        for k in (z.KeyLow as usize)..(z.KeyHigh as usize) + 1 {
-            let step = pitch(z, k as u8, rate, config.TuneCents)
-            if step < 0.125 || step > 8.0 {
-                return false
-            }
-            if step != 1.0 {
-                bands[select_band(step)] = true
+        // Pitch is monotonic. Include every reachable filter, even when a
+        // small pitch variation crosses an anti-alias cutoff.
+        let lo = pitch(z, z.KeyLow, rate, config.TuneCents, -config.Cents)
+        let hi = pitch(z, z.KeyHigh, rate, config.TuneCents, config.Cents)
+        if lo < 0.125 || hi > 8.0 {
+            return false
+        }
+        if lo != 1.0 || hi != 1.0 {
+            for band in select_band(lo)..select_band(hi) + 1 {
+                bands[band] = true
             }
         }
     }
@@ -124,6 +141,7 @@ func Begin(track: usize, index: usize, rate: u32, count: usize) -> bool {
     p.Options = config
     p.Bank = index
     p.Serial = 0
+    p.Random = config.Seed
     p.Shape.Fade = (rate / 500) as usize
     p.Shape.Attack = duration(math.max(2.0, config.Attack), rate)
     p.Shape.Decay = duration(config.Decay, rate)
@@ -148,7 +166,15 @@ struct pair {
 // Recorded layers supply their own dynamics. Gain-shaped packs instead
 // restrict selection to the velocity range and apply velocity / 127.
 // A release uses its attack's take number and velocity law.
-func select_pair(p: &player, note: u8, velocity: u8, release: bool, cycle: u64, attack_layered: bool) -> pair {
+func select_pair(
+    p: &player,
+    note: u8,
+    velocity: u8,
+    release: bool,
+    cycle: u64,
+    attack_layered: bool,
+    cents: f64,
+) -> pair {
     let b = &banks[p.Bank]
     var low = b.Stop
     var high = b.Stop
@@ -203,10 +229,10 @@ func select_pair(p: &player, note: u8, velocity: u8, release: bool, cycle: u64, 
     if low != high {
         weight = ((velocity - zones[low].Layer) as f64) / ((zones[high].Layer - zones[low].Layer) as f64)
         let gain = weight * zones[high].Gain * p.Options.Gain * numerator / denominator
-        result.High = start_stream(high, note, p.Rate, p.Options.TuneCents, gain)
+        result.High = start_stream(high, note, p.Rate, p.Options.TuneCents, cents, gain)
     }
     let gain = (1.0 - weight) * zones[low].Gain * p.Options.Gain * numerator / denominator
-    result.Low = start_stream(low, note, p.Rate, p.Options.TuneCents, gain)
+    result.Low = start_stream(low, note, p.Rate, p.Options.TuneCents, cents, gain)
     return result
 }
 
@@ -250,21 +276,50 @@ func NoteOn(track: usize, note: u8, velocity: u8) -> bool {
     if velocity == 0 {
         return true
     }
-    let p = &mut players[track]
+    return strike(&mut players[track], note, velocity, 1.0, 1.0)
+}
+
+// SplitMix64 advances once per velocity, pitch and delay, in that order.
+// Unmapped hits must leave both the counter and the random stream alone.
+func jitter(p: &mut player) -> f64 {
+    p.Random += 0x9e3779b97f4a7c15u64
+    var x = p.Random
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9u64
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebu64
+    x = x ^ (x >> 31)
+    return ((x >> 11) as f64) / 9007199254740992.0 * 2.0 - 1.0
+}
+
+func attack_group(p: &player, note: u8, velocity: u8) -> usize {
     let b = &banks[p.Bank]
-    var group = p.Cycles.len
     for i in b.Start..b.Stop {
         let z = &zones[i]
         if !z.Release && note >= z.KeyLow && note <= z.KeyHigh && velocity >= z.VelocityLow && velocity <= z.VelocityHigh {
-            group = z.Group as usize
-            break
+            return z.Group as usize
         }
     }
+    return p.Cycles.len
+}
+
+func strike(p: &mut player, note: u8, velocity: u8, mix_l: f64, mix_r: f64) -> bool {
+    let group = attack_group(p, note, velocity)
     if group == p.Cycles.len || p.Serial == 18446744073709551615u64 {
         return false
     }
     let cycle = p.Cycles[group]
-    let attack = select_pair(p, note, velocity, false, cycle, false)
+    let velocity_draw = jitter(p)
+    let tuning_draw = jitter(p)
+    let timing_draw = jitter(p)
+    var vel = math.ClampF64(math.RoundF64((velocity as f64) + velocity_draw * p.Options.Velocity), 1.0, 127.0) as u8
+    if vel != velocity {
+        let adjusted = attack_group(p, note, vel)
+        if adjusted == p.Cycles.len || (!p.Recorded && adjusted != group) {
+            vel = velocity
+        }
+    }
+    let cents = tuning_draw * p.Options.Cents
+    let delay = ((timing_draw + 1.0) * 0.5 * p.Options.DelayMS * (p.Rate as f64) / 1000.0) as usize
+    let attack = select_pair(p, note, vel, false, cycle, false, cents)
     if !attack.Low.Active {
         return false
     }
@@ -291,11 +346,15 @@ func NoteOn(track: usize, note: u8, velocity: u8) -> bool {
     let v = &mut p.Slots[index]
     var fresh = slot.{
         Note: note,
-        Velocity: velocity,
+        Velocity: vel,
+        Delay: delay,
+        Cents: cents,
         Active: true,
         Cycle: cycle,
         Id: p.Serial,
         Layered: attack.Layered,
+        MixL: mix_l,
+        MixR: mix_r,
     }
     if v.Active || v.Tail > 0 {
         fresh.Tail = p.Shape.Fade
@@ -315,10 +374,14 @@ func release_key(p: &mut player, index: usize) {
     }
     v.Deferred = false
     v.Off = true
+    if v.Delay > 0 {
+        v.Active = false
+        return
+    }
     v.Initial = v.Level
     v.Stage = 3
     v.Age = 0
-    let release = select_pair(p, v.Note, v.Velocity, true, v.Cycle, v.Layered)
+    let release = select_pair(p, v.Note, v.Velocity, true, v.Cycle, v.Layered, v.Cents)
     v.Release[0] = release.Low
     v.Release[1] = release.High
 }

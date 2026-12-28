@@ -69,7 +69,8 @@ func read_asset(dir: str, src: []u8, first: usize) ! uses /fs:ro {
     let pcm = decoded[..length]
     if gzip.Decode(data, pcm)? != length || !matches(pcm, string_field(src, "wav_sha256")) { fail 1 }
     let w = wav.Parse(pcm)
-    if !wav.Valid(pcm, &w) || w.Encoding != 1 || w.Frames != count ||
+    // Shimu rejects nonfinite float samples while parsing the entire WAV.
+    if !wav.Valid(pcm, &w) || w.Frames != count ||
         w.Channels as usize != channels || w.Rate as usize != rate { fail 1 }
     var right = used
     if channels == 2 { right += count }

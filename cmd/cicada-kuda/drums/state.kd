@@ -4,6 +4,7 @@ pkg cicada.drums
 struct Snapshot {
     lanes: [11]Lane,
     hz: f64,
+    sampled: usize,
 }
 
 var saved: [16]Snapshot
@@ -13,6 +14,7 @@ func Save(slot: usize) {
         saved[slot].lanes[i] = lanes[i]
     }
     saved[slot].hz = hz
+    saved[slot].sampled = sampled
 }
 
 func Load(slot: usize) {
@@ -20,4 +22,5 @@ func Load(slot: usize) {
         lanes[i] = saved[slot].lanes[i]
     }
     hz = saved[slot].hz
+    sampled = saved[slot].sampled
 }

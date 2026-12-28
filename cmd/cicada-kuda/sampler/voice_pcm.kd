@@ -3,6 +3,9 @@ pkg cicada.sampler
 import lib.math
 
 func valid_options(c: &Config) -> bool {
+    if !(c.DelayMS >= 0.0 && c.DelayMS <= 100.0 && c.Velocity >= 0.0 && c.Velocity <= 32.0 && c.Cents >= 0.0 && c.Cents <= 100.0) {
+        return false
+    }
     return c.Voices > 0 && c.Voices <= 64 && c.Attack >= 0.0 && c.Attack <= 30000.0 && c.Decay >= 0.0 && c.Decay <= 30000.0 && c.Sustain >= 0.0 && c.Sustain <= 1.0 && c.Release >= 0.0 && c.Release <= 30000.0 && c.Gain >= 0.0 && c.Gain <= 16.0 && c.TuneCents >= -1200.0 && c.TuneCents <= 1200.0
 }
 
