@@ -415,6 +415,16 @@ silence, impulse responses, known frame counts and independently decoded
 RIFF fields. They compare a seek with continuous playback at 44100, 48000
 and 96000 Hz.
 
+Use `make test-kuda-native-scores` for a full float32 signal check with
+just the native Kuda compiler. To compare the complete 24-bit Studio
+preview and download with the CLI, use `make test-kuda-native-studio-scores`.
+The test reads each response in blocks, checks the monitor assets and
+compares a seek at frame 1024. For a quick run on one score, try
+
+```sh
+make test-kuda-native-studio-scores KUDA_SCORE_GLOB=examples/first-song/main.cicada
+```
+
 On Linux, `make test-kuda-scores` compares native Kuda with FTLC and
 Clang builds of the same source. Set `KUDA_CROSS` to a compiler with the
 two C backends if it is not installed as `kuda-stage0`. The test

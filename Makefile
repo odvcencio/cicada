@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 59cb9bb9b5b00756de48d83329b649dd335b8a58
+KUDA_COMPILER_REV := 49f30a7332c4afcc573ae85c83fb9691e4b7bc7a
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -160,8 +160,7 @@ $(KUDA):
 	mkdir -p "$(@D)"
 	@set -eu; tmp=$$(mktemp -d "$(@D)/bootstrap.XXXXXXXX"); \
 	git -C ../kuda archive $(KUDA_COMPILER_REV) -- 'kudac/*.kd' kudac/standalone/native.libs \
-		emit/native/linux.kd grammar/kuda.rules stdlib/text.kd stdlib/crypto.kd stdlib/sort.kd \
-		stdlib/json.kd stdlib/http.kd stdlib/time.kd stdlib/wire.kd x/web.kd x/turboquant.kd > "$$tmp/src.tar"; \
+		emit/native/linux.kd grammar/kuda.rules ':(glob)stdlib/*.kd' ':(glob)x/*.kd' > "$$tmp/src.tar"; \
 	tar -xf "$$tmp/src.tar" -C "$$tmp"; \
 	(cd "$$tmp" && "$(KUDA_SEED)" build --target=native --bundle kudac/standalone/native.libs -o stage1 kudac/standalone && \
 		./stage1 build --target=native --bundle kudac/standalone/native.libs -o stage2 kudac/standalone && \
@@ -339,15 +338,27 @@ start_studio() { \
 }
 endef
 
+# The native corpus checks run without a second compiler or a C toolchain.
+.PHONY: build-kuda-native-tests test-kuda-native-scores test-kuda-native-studio-scores
+build-kuda-native-tests: build-kuda
+	$(call build_kuda,build/check-recording,cmd/cicada-kuda/tests/recording)
+	$(call build_kuda,build/check-session,cmd/cicada-kuda/tests/session)
+
+test-kuda-native-scores test-kuda-native-studio-scores: build-kuda-native-tests
+test-kuda-native-scores test-kuda-native-studio-scores: score_backends = kuda
+test-kuda-native-studio-scores: compare_studio = native
+
 # Compare native Kuda with two compiler backends on the same Kuda source.
 .PHONY: build-kuda-score-tests test-kuda-scores test-kuda-studio-scores
-build-kuda-score-tests: build-kuda
+build-kuda-score-tests: build-kuda-native-tests
 	"$(KUDA_CROSS)" build --no-cache --target=bin --cc=ftlc -o build/cicada-ftlc cmd/cicada-kuda
 	"$(KUDA_CROSS)" build --no-cache --target=bin --cc=clang -o build/cicada-clang cmd/cicada-kuda
-	$(call build_kuda,build/check-recording,cmd/cicada-kuda/tests/recording)
 
 test-kuda-studio-scores: compare_studio = yes
+test-kuda-scores test-kuda-studio-scores: score_backends = kuda ftlc clang
 test-kuda-scores test-kuda-studio-scores: build-kuda-score-tests
+
+test-kuda-scores test-kuda-studio-scores test-kuda-native-scores test-kuda-native-studio-scores:
 	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
 	$(studio_functions); \
 	trap 'stop_studio; rm -f "$$tmp/kuda.wav" "$$tmp/ftlc.wav" "$$tmp/clang.wav" "$$tmp/scores" "$$log"; rmdir "$$tmp"' EXIT; \
@@ -364,12 +375,17 @@ test-kuda-scores test-kuda-studio-scores: build-kuda-score-tests
 		fi; \
 		echo "$$path"; \
 		if [ "$$mode" = fixture ]; then \
-			for cc in kuda ftlc clang; do \
+			for cc in $(score_backends); do \
 				code=0; "./build/cicada-$$cc" check "$$score" --json >/dev/null || code=$$?; test "$$code" = 1; \
 			done; \
 			fixtures=$$((fixtures + 1)); continue; \
 		fi; \
-		if [ "$(compare_studio)" = yes ]; then \
+		if [ "$(compare_studio)" = native ]; then \
+			./build/cicada-kuda render "$$score" -o "$$tmp/kuda.wav" >/dev/null; \
+			start_studio ./build/cicada-kuda "$$score"; \
+			./build/check-session "$(STUDIO_TEST_PORT)" --snapshot "$$tmp/kuda.wav"; \
+			stop_studio; \
+		elif [ "$(compare_studio)" = yes ]; then \
 			./build/cicada-clang render "$$score" -o "$$tmp/clang.wav" >/dev/null; \
 			start_studio ./build/cicada-kuda "$$score"; \
 			base="http://127.0.0.1:$(STUDIO_TEST_PORT)"; \
@@ -379,17 +395,20 @@ test-kuda-scores test-kuda-studio-scores: build-kuda-score-tests
 			curl --noproxy '*' -fsS "$$base/export.wav" | cmp "$$tmp/clang.wav" -; \
 			stop_studio; \
 		else \
-			for cc in kuda ftlc clang; do \
+			for cc in $(score_backends); do \
 				"./build/cicada-$$cc" render "$$score" --bits 32 --dither=false -o "$$tmp/$$cc.wav" >/dev/null; \
 			done; \
-			cmp "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
-			cmp "$$tmp/kuda.wav" "$$tmp/clang.wav"; \
-			./build/check-recording "$$tmp/ftlc.wav" "$$mode"; \
+			if [ "$(score_backends)" != kuda ]; then \
+				cmp "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
+				cmp "$$tmp/kuda.wav" "$$tmp/clang.wav"; \
+			fi; \
+			./build/check-recording "$$tmp/kuda.wav" "$$mode"; \
 		fi; \
 		rm -f "$$tmp/kuda.wav" "$$tmp/ftlc.wav" "$$tmp/clang.wav"; \
 		count=$$((count + 1)); \
 	done < "$$tmp/scores"; \
-	echo "$$count matching renders, $$fixtures negative or non-standalone inputs"; test "$$count" -gt 0
+	echo "$$count verified renders, $$fixtures negative or non-standalone inputs"; \
+	if [ "$$count" -eq 0 ]; then echo "Choose at least one playable score with KUDA_SCORE_GLOB." >&2; exit 1; fi
 
 # Whole-file hashes measure compatibility with the previous renderer.
 # Keep them separate from the notation, signal and file format tests.
@@ -464,6 +483,11 @@ test-kuda-fmt: build-kuda
 	code=0; "$$app" fmt --check -w 2>/dev/null || code=$$?; test "$$code" = 2
 
 test-kuda: build-kuda test-kuda-project test-kuda-fmt
+ifeq ($(KUDA_TARGET),native)
+	"$(KUDA)" check $(KUDA_ASSET) cmd/cicada-kuda
+	"$(KUDA)" verify $(KUDA_ASSET) cmd/cicada-kuda
+	"$(KUDA)" run scripts/test_cicada_cli.kd
+endif
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
 	"$(KUDA)" run cmd/cicada-kuda/tests/recording

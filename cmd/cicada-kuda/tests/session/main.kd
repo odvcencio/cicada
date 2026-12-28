@@ -210,18 +210,18 @@ func selection(saved: []u8) -> bool uses /net:rw {
 
 func main() -> !i32 uses /net:rw, /fs:ro {
     let writes = os.argc() == 3
-    if !writes && os.argc() != 2 {
+    let compare = os.argc() == 4 && os.argv(2) == "--snapshot"
+    if !writes && !compare && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
-    let parsed = text.ParseU64(arg.bytes())
-    if parsed.is_none() { return 1 }
-    let port = parsed.val
-    if port.consumed != arg.len || port.val < 1024 || port.val > 65535 {
+    let port = text.ParseUint(arg.bytes()) ?? 0
+    if port < 1024 || port > 65535 {
         return 1
     }
     let prefix = text.Put(address[..], 0, b"127.0.0.1:")
-    size = web.Format(address[..], prefix, port.val as usize, 10)
+    size = web.Format(address[..], prefix, port as usize, 10)
+    if compare { return snapshot(os.argv(3))? }
     let initial = fs.mmap_ro("examples/first-song/main.cicada")?
     defer fs.munmap(initial)
     if !state(b"", 200, b"1", b"false", b"false") {

@@ -1,0 +1,99 @@
+// Compare a Studio response to the native CLI file without loading a second
+// copy of the song. A single socket read can contain both headers and PCM.
+pkg sessiontest
+
+import (
+    cicada.studio
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+var chunk: [65536]u8
+
+func wave(path: []u8, expected: []u8) -> bool uses /net:rw {
+    return wave_range(path, expected, b"", "")
+}
+
+func wave_range(path: []u8, expected: []u8, requested: []u8, content_range: str) -> bool uses /net:rw {
+    let host = address[..size]
+    let socket = net.dial_timeout(host.as_str(), 2000)
+    if socket.err != 0 { return false }
+    defer net.close(socket.val)
+    var req: [512]u8
+    var n = text.Put(req[..], 0, b"GET ")
+    n = text.Put(req[..], n, path)
+    n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
+    n = text.Put(req[..], n, host)
+    var status = 200usize
+    if requested.len > 0 {
+        n = text.Put(req[..], n, b"\r\nRange: bytes=")
+        n = text.Put(req[..], n, requested)
+        status = 206
+        if expected.len == 0 { status = 416 }
+    }
+    n = text.Put(req[..], n, b"\r\nConnection: close\r\n\r\n")
+    if n > req.len || !studio.Send(socket.val, req[..n]) { return false }
+
+    var pending = 0usize
+    var compared = 0usize
+    var header = true
+    while header || compared < expected.len {
+        if pending == chunk.len { return false }
+        let got = net.read_timeout(socket.val, chunk[pending..], 120000)
+        if got.err != 0 || got.val == 0 { return false }
+        pending += got.val
+        var start = 0usize
+        if header {
+            let head = web.Parse(chunk[..pending], true)
+            if head.state == 0 { continue }
+            if head.state != 1 || head.status != status || head.chunked || head.length != expected.len ||
+                web.Header(chunk[..pending], head.headers, b"Content-Range").as_str() != content_range ||
+                web.Header(chunk[..pending], head.headers, b"Content-Type").as_str() != "audio/wav" {
+                return false
+            }
+            start = head.body
+            header = false
+        }
+        let count = pending - start
+        if count > expected.len - compared || !text.Equal(chunk[start..pending], expected[compared..compared + count]) {
+            return false
+        }
+        compared += count
+        pending = 0
+    }
+    return true
+}
+
+// Fresh Studio instance, arbitrary score, no edits. Compare a nonzero seek
+// as well as the complete WAV, including the metadata and effects tail.
+func snapshot(file: str) -> !i32 uses /net:rw, /fs:ro {
+    let song = fs.mmap_ro(file)?
+    defer fs.munmap(song)
+    let layout = wav.ParseLayout(song)
+    if layout.Frames < 2048 || layout.DataOffset != 44 || layout.Channels != 2 || layout.Bits != 24 { return 50 }
+    if !monitor() { return 51 }
+    // A one-frame selection has six payload bytes. Its last byte is
+    // addressable, but a range starting one byte later is unsatisfiable.
+    if layout.Frames >= 192002 {
+        let path = b"/play.wav?r=1&start=192001&end=192002"
+        let end = 44usize + 192002 * 6
+        if !wave_range(path, song[end - 1..end], b"49-", "bytes 49-49/50") { return 55 }
+        if !wave_range(path, b"", b"50-", "bytes */50") { return 56 }
+    }
+    if !wave(b"/preview.wav?r=1", song) { return 52 }
+    // Seek backwards from EOF and split both the data tag and a frame.
+    // The selected header describes 60,000 bytes of PCM (little endian).
+    if layout.Frames >= 74001 {
+        let start = 44usize + 64001 * 6
+        var expected: [19965]u8
+        let at = text.Put(expected[..], 0, b"ta\x60\xea\x00\x00")
+        if text.Put(expected[..], at, song[start..start + expected.len - at]) != expected.len { return 57 }
+        if !wave_range(b"/preview.wav?r=1&start=64001&end=74001", expected[..], b"38-20002", "bytes 38-20002/60044") {
+            return 58
+        }
+    }
+    if !send(b"/play.wav?r=1&start=1024&end=2048", b"", 206) || !text.Equal(body(), song[6188..12332]) { return 53 }
+    if !wave(b"/export.wav?r=1", song) { return 54 }
+    return 0
+}

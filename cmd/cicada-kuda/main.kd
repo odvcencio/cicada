@@ -201,13 +201,14 @@ func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw
             return usage()
         }
         let arg = os.argv(i)
-        let parsed_opt = text.ParseU64(arg.bytes())
-        if parsed_opt.is_none() { return usage() }
-        let parsed = parsed_opt.val
-        if parsed.consumed != arg.len || parsed.val > 67108864 {
+        let parsed = match text.ParseUint(arg.bytes()) {
+            Result.Ok(number) => number,
+            _ => { return usage() }
+        }
+        if parsed > 67108864 {
             return usage()
         }
-        let v = parsed.val as usize
+        let v = parsed as usize
         if flag == "--start" {
             edit.Start = v
         } else if flag == "--end" {

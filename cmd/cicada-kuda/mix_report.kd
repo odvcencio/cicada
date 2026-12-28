@@ -62,8 +62,8 @@ func reading(w: &mut http.ChunkWriter, v: measure.Reading, unit: str) uses /net:
         return
     }
     var buf: [64]u8
-    let n = text.FmtF64(v.Value, 2, false, 0, 32u8, buf[..])
-    w.Write(buf[..n])
+    let formatted = text.FormatF64(v.Value, 2, false, 0, 32u8, buf[..]) ?? b""
+    w.Write(formatted)
     w.Write(b" ")
     w.WriteEsc(unit.bytes())
 }

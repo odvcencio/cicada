@@ -1,0 +1,80 @@
+#!/usr/bin/env -S kuda run
+
+// Run from the project root after build-kuda. Keep child-process authority
+// in this test driver, outside the application's manifest.
+const App: str = "./build/cicada-kuda"
+
+const Score: str = "examples/first-song/main.cicada"
+
+const Usage: str = "\"code\":\"usage\""
+
+func expect(args: []str, code: i32, message: str) -> bool uses /proc:exec, /io/stderr:wo {
+    var out: [2048]u8
+    var n: usize
+    let status = proc.run(App, args, b"", out[..], &mut n, 5000) ?? - 1i32
+    if status == code && str.contains(out[..n].as_str(), message) {
+        return true
+    }
+    for arg in args {
+        eprintln("  {}", arg)
+    }
+    eprintln("expected exit {} with {}, got exit {} and output {}", code, message, status, out[..n].as_str())
+    return false
+}
+
+// The final bar allowed by the CLI is outside the eight-bar fixture.
+// Reaching bar_range proves parsing succeeded without rendering a file.
+func render(from: str, tail: str, valid: bool) -> bool uses /proc:exec, /io/stderr:wo {
+    let args: [9]str = ["render", Score, "--from", from, "--tail", tail, "-o", "main.cicada/unused.wav", "--json"]
+    if valid {
+        return expect(args[..], 1, "\"code\":\"bar_range\"")
+    }
+    return expect(args[..], 2, Usage)
+}
+
+func main() -> i32 uses /proc:exec, /io/stdout:wo, /io/stderr:wo {
+    var check: [5]str = ["check", Score, "--rate", "96000", "--json"]
+    if !expect(check[..], 0, "\"rate\":96000,\"frames\":1536000") {
+        return 1
+    }
+    check[3] = "48000x"
+    if !expect(check[..], 2, Usage) {
+        return 2
+    }
+    if !render("255744", "0s", true) || !render("255744", "60000ms", true) || !render("255744", "6e1s", true) {
+        return 3
+    }
+    let invalid: [6]str = ["ms", "1xs", "-0.1ms", "60000.01ms", "60.01s", "1e9999s"]
+    for tail in invalid {
+        if !render("255744", tail, false) {
+            return 4
+        }
+    }
+    if !render("0", "0s", false) || !render("255745", "0s", false) || !render("18446744073709551616", "0s", false) {
+        return 5
+    }
+    let ports: [3]str = ["1023", "65536", "8461x"]
+    for port in ports {
+        let args: [4]str = ["studio", Score, "--port", port]
+        if !expect(args[..], 2, "cicada: invalid arguments.") {
+            return 6
+        }
+    }
+    // The maximum start frame parses but exceeds this recording. The
+    // edit is rejected before Studio can listen, even with a valid port.
+    var clip: [6]str = ["studio", "circuit-kit.wav", "--port", "1024", "--start", "67108864"]
+    let invalidEdit = "cicada: select a nonempty frame range"
+    if !expect(clip[..], 2, invalidEdit) {
+        return 7
+    }
+    clip[3] = "65535"
+    if !expect(clip[..], 2, invalidEdit) {
+        return 8
+    }
+    clip[5] = "67108865"
+    if !expect(clip[..], 2, "cicada: invalid arguments.") {
+        return 9
+    }
+    println("PASS CLI numeric limits and whole-input parsing")
+    return 0
+}

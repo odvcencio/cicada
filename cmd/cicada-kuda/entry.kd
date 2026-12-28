@@ -83,13 +83,14 @@ func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses
             } else if opt == "--port" && i < os.argc() && !seen_port {
                 seen_port = true
                 let arg = os.argv(i)
-                let p_opt = text.ParseU64(arg.bytes())
-                if p_opt.is_none() { return usage() }
-                let p = p_opt.val
-                if p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
+                let p = match text.ParseUint(arg.bytes()) {
+                    Result.Ok(number) => number,
+                    _ => { return usage() }
+                }
+                if p < 1024 || p > 65535 {
                     return usage()
                 }
-                port = p.val as u16
+                port = p as u16
                 i += 1
             } else {
                 return usage()
