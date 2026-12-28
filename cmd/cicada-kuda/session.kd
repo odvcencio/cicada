@@ -25,7 +25,7 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
     if linked_ok {
         let linked = assembled[..assembled_len]
         root = kudac.GtsParse(blob, linked)
-        reason = compile_score(linked, blob, root, opts.Rate)
+        reason = compile_score(linked, blob, root, opts.Rate, path)
         if reason == "" {
             size = engine.Layout(&opts)
             if size == 0 {

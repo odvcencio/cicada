@@ -1,0 +1,91 @@
+// Resolve a project root without changing the process working directory.
+// Explicit score names are kept for the snapshot walk, including library
+// members. Directory arguments use the declared entry or main.cicada.
+pkg cicada
+
+import std.text
+
+func directory_prefix(spec: str, dst: []mut u8) -> usize {
+    if spec == "" || spec == "." {
+        return 0
+    }
+    if spec == "cicada.mod" {
+        return 0
+    }
+    if spec.ends_with("/cicada.mod") {
+        return text.Put(dst, 0, spec.bytes()[..spec.len - 10])
+    }
+    let n = text.Put(dst, 0, spec.bytes())
+    if spec.ends_with("/") || n >= dst.len {
+        return n
+    }
+    return text.Byte(dst, n, 47)
+}
+
+func entry_path(spec: str, dst: []mut u8) -> !usize uses /fs:ro {
+    if spec.ends_with(".cicada") {
+        return text.Put(dst, 0, spec.bytes())
+    }
+    let prefix = directory_prefix(spec, dst)
+    if prefix >= dst.len {
+        return 0
+    }
+    var name: [4096]u8
+    let n = file_name(dst[..prefix].as_str(), "cicada.mod", name[..])
+    if n == 0 || n >= name.len {
+        return 0
+    }
+    let path = name[..n].as_str()
+    if fs.exists(path) {
+        let raw = fs.mmap_ro(path)?
+        defer fs.munmap(raw)
+        var m: manifest
+        if !parse_manifest(raw, &mut m) || m.Library {
+            return 0
+        }
+        if m.Count > 0 {
+            var entry = 0usize
+            if m.Entry > 0 {
+                entry = m.Entry - 1
+            }
+            return text.Put(dst, prefix, raw[m.Starts[entry]..m.Ends[entry]])
+        }
+    } else if spec == "cicada.mod" || spec.ends_with("/cicada.mod") {
+        return 0
+    }
+    return text.Put(dst, prefix, b"main.cicada")
+}
+
+// args is the index of the first option, even when no path was given.
+func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses /fs:rw, /net:rw, /io/stdout:wo, /io/stderr:wo {
+    if command == "parse" {
+        if args == os.argc() {
+            return parse_score(data, path, false)
+        }
+        if args + 1 == os.argc() && os.argv(args) == "--json" {
+            return parse_score(data, path, true)
+        }
+        return usage()
+    }
+    if !(snapshot(path, data) ?? false) {
+        return failure("score", "invalid project or unreadable score member", 1)
+    }
+    if command == "studio" {
+        var port = 8461u16
+        if args + 2 == os.argc() && os.argv(args) == "--port" {
+            let arg = os.argv(args + 1)
+            let p = text.ParseU64(arg.bytes())
+            if !p.ok || p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
+                return usage()
+            }
+            port = p.val as u16
+        } else if args != os.argc() {
+            return usage()
+        }
+        return open_score(assembled[..assembled_len], path, port)
+    }
+    if !link_score(path) {
+        return failure("score", "invalid or unavailable library import", 1)
+    }
+    return score_command(assembled[..assembled_len], command == "check", path, args)
+}

@@ -19,17 +19,24 @@ func usage() -> i32 uses /io/stdout:wo, /io/stderr:wo {
     if wants_json() {
         return failure("usage", "invalid command or arguments", 2)
     }
-    eprintln("usage: cicada-kuda parse <score.cicada> [--json]")
-    eprintln("       cicada-kuda check <score.cicada> [--rate N] [--json]")
-    eprintln(
-        "       cicada-kuda render <score.cicada> -o <output.wav> [--rate N] [--bits 16|24|32] [--from N] [--bars N] [--tail 3s] [--dither=false] [--json]",
-    )
-    eprintln("       cicada-kuda inspect <input.wav> [--json]")
-    eprintln("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
-    eprintln("       cicada-kuda studio <score.cicada> [--port N]")
-    eprintln("       cicada-kuda studio <input.wav> [--port N] [edits]")
-    eprintln("edits: --start N --end N --fade-in N --fade-out N --gain PERCENT --reverse")
+    eprintln("cicada: invalid arguments. Run cicada-kuda help for usage.")
     return 2
+}
+
+func show_help() -> i32 uses /io/stdout:wo {
+    println("usage: cicada-kuda new <directory> [--json]")
+    println("       cicada-kuda parse [score.cicada|project] [--json]")
+    println("       cicada-kuda check [score.cicada|project] [--rate N] [--json]")
+    println(
+        "       cicada-kuda render [score.cicada|project] -o <output.wav> [--rate N] [--bits 16|24|32] [--from N] [--bars N] [--tail 3s] [--dither=false] [--json]",
+    )
+    println("       cicada-kuda inspect <input.wav> [--json]")
+    println("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
+    println("       cicada-kuda studio [score.cicada|project] [--port N]")
+    println("       cicada-kuda studio <input.wav> [--port N] [edits]")
+    println("edits: --start N --end N --fade-in N --fade-out N --gain PERCENT --reverse")
+    println("The default score is the project entry or main.cicada in the current directory.")
+    return 0
 }
 
 func read_input(path: str) -> !usize uses /fs:ro {
@@ -87,25 +94,50 @@ func basename(path: str) -> str {
 
 func main() -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
     let argc = os.argc()
-    if argc < 3 {
+    if argc < 2 {
         return usage()
     }
     let command = os.argv(1)
+    if command == "help" || command == "--help" || command == "-h" {
+        if argc != 2 {
+            return usage()
+        }
+        return show_help()
+    }
+    if command == "new" {
+        return new_command()
+    }
     if command != "parse" && command != "check" && command != "inspect" && command != "studio" && command != "render" {
         return usage()
     }
-    if command == "inspect" && argc != 3 && !(argc == 4 && os.argv(3) == "--json") {
+    var args = 2usize
+    var spec = "."
+    if argc > args && !os.argv(args).starts_with("-") {
+        spec = os.argv(args)
+        args += 1
+    }
+    if spec == "" {
         return usage()
     }
-    if command == "parse" && argc != 3 && !(argc == 4 && os.argv(3) == "--json") {
-        return usage()
-    }
-    let path = os.argv(2)
-    if path == "--json" {
-        return usage()
-    }
-    if command == "render" && !path.ends_with(".cicada") && (argc < 4 || os.argv(3).starts_with("--")) {
-        return usage()
+    let clip_input = command == "inspect" || ((command == "studio" || command == "render") && (spec.ends_with(".wav") || spec.ends_with(".WAV")))
+    var resolved: [4096]u8
+    var path = spec
+    if !clip_input {
+        let len = entry_path(spec, resolved[..]) ?? 0usize
+        if len == 0 || len >= resolved.len {
+            return failure("project", "invalid project manifest or entry path", 1)
+        }
+        path = resolved[..len].as_str()
+    } else {
+        if args != 3 {
+            return usage()
+        }
+        if command == "inspect" && argc != 3 && !(argc == 4 && os.argv(3) == "--json") {
+            return usage()
+        }
+        if command == "render" && (argc < 4 || os.argv(3).starts_with("--")) {
+            return usage()
+        }
     }
     let n = read_input(path) ?? 0usize
     if n == 0 || n > source.len {
@@ -116,33 +148,8 @@ func main() -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
         return 1
     }
     let data = source[0..n]
-    if command == "parse" {
-        return parse_score(data, path, argc == 4)
-    }
-    if command == "check" || ((command == "render" || command == "studio") && path.ends_with(".cicada")) {
-        if !(snapshot(path, data) ?? false) {
-            return failure("score", "invalid project or unreadable score member", 1)
-        }
-        if command != "studio" {
-            if !link_score(path) {
-                return failure("score", "invalid or unavailable library import", 1)
-            }
-            return score_command(assembled[..assembled_len], command == "check")
-        }
-    }
-    if command == "studio" && path.ends_with(".cicada") {
-        var score_port = 8461u16
-        if argc == 5 && os.argv(3) == "--port" {
-            let arg = os.argv(4)
-            let p = text.ParseU64(arg.bytes())
-            if !p.ok || p.consumed != arg.len || p.val < 1024 || p.val > 65535 {
-                return usage()
-            }
-            score_port = p.val as u16
-        } else if argc != 3 {
-            return usage()
-        }
-        return open_score(assembled[..assembled_len], path, score_port)
+    if !clip_input {
+        return score_options(args, command, path, data)
     }
     let wave = audio.Parse(data)
     if wave.Frames == 0 {

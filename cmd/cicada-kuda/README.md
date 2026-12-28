@@ -15,8 +15,24 @@ and uses its WAV and HTTP modules from `feat/cicada-shimu-audio`.
 
 ```sh
 make build-kuda
-./build/cicada-kuda studio examples/first-song/main.cicada
+app="$PWD/build/cicada-kuda"
+"$app" new night-circuit
+cd night-circuit
+"$app" check
+"$app" render -o mix.wav
+"$app" studio
 ```
+
+`new` creates an edition 2 project using the bundled First Song score and
+the directory name as the title. It refuses existing destinations. Create
+each project in a fresh location with one writer. A failed write can leave
+a partial directory. Add `--json` for the `cicada.kuda_new.v1` file list.
+
+`parse`, `check`, `render` and `studio` accept a score path, project directory
+or `cicada.mod`. Omit the path to use the current directory. Studio and the CLI
+read the declared entry, or `main.cicada` when no entry or source is listed.
+To explore without creating a project, run
+`./build/cicada-kuda studio examples/first-song` from the repository root.
 
 Open [Cicada Studio](http://127.0.0.1:8461/) when the address appears.
 Studio listens on loopback. Select an index entry to find its declaration.

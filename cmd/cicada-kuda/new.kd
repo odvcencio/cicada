@@ -1,0 +1,153 @@
+pkg cicada
+
+import (
+    libraries
+    std.json
+    std.text
+)
+
+// The directory's final component becomes both an edition-2 project
+// identifier and the title. Parents need only be safe path components.
+func starter_name(dir: str) -> str {
+    if dir.len == 0 || dir.len > 4095 - b"/main.cicada".len || !text.ValidUTF8(dir.bytes()) {
+        return ""
+    }
+    var start = 0usize
+    if dir.starts_with("/") {
+        start = 1
+    }
+    if dir.starts_with("./") {
+        start = 2
+    }
+    while start < dir.len {
+        let end = text.SplitNextEnd(dir.bytes(), start, 47)
+        let part = str.slice(dir, start, end)
+        if part.len == 0 || part.len > 255 || part == "." || part == ".." {
+            return ""
+        }
+        for i in 0..part.len {
+            let b = part[i]
+            if b < 32 || b == 127 {
+                return ""
+            }
+            if end == dir.len {
+                let letter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+                let digit = b >= 48 && b <= 57
+                if !letter && !digit && !(i > 0 && (b == 45 || b == 95)) {
+                    return ""
+                }
+            }
+        }
+        if end == dir.len {
+            return part
+        }
+        start = end + 1
+    }
+    return ""
+}
+
+// Keep the checked-in, formatted example as the only starter. Only
+// replace its title, preserving every other byte including the newline.
+func starter_score(name: str, out: []mut u8) -> usize {
+    let example = libraries.Asset("starter/first-song")
+    let title = b"title \"first-song\"\n"
+    if example.len <= title.len || !text.Equal(example[..title.len], title) {
+        return 0
+    }
+    var n = text.Put(out, 0, b"title \"")
+    n = text.Put(out, n, name.bytes())
+    n = text.Put(out, n, b"\"\n")
+    return text.Put(out, n, example[title.len..])
+}
+
+func starter_report(dir: str, score: []u8, module: []u8, out: []mut u8) -> usize {
+    var w = json.JsonInit(out.len)
+    json.ObjBegin(&mut w, out)
+    json.Key(&mut w, out, b"schema")
+    json.StrVal(&mut w, out, schema().bytes())
+    json.Key(&mut w, out, b"version")
+    json.U64Val(&mut w, out, 1)
+    json.Key(&mut w, out, b"project")
+    json.StrVal(&mut w, out, dir.bytes())
+    json.Key(&mut w, out, b"score")
+    json.StrVal(&mut w, out, score)
+    json.Key(&mut w, out, b"files")
+    json.ArrBegin(&mut w, out)
+    json.StrVal(&mut w, out, module)
+    json.StrVal(&mut w, out, score)
+    json.ArrEnd(&mut w, out)
+    json.ObjEnd(&mut w, out)
+    if w.overflow {
+        return 0
+    }
+    return w.pos
+}
+
+func new_command() -> i32 uses /fs:rw, /io/stdout:wo, /io/stderr:wo {
+    let argc = os.argc()
+    let as_json = wants_json()
+    if argc != 3 && !(argc == 4 && as_json) {
+        return usage()
+    }
+    var dir = os.argv(2)
+    if dir == "--json" && argc == 4 {
+        dir = os.argv(3)
+    }
+    if dir.starts_with("-") {
+        return usage()
+    }
+    let name = starter_name(dir)
+    if name.len == 0 {
+        return failure(
+            "invalid_name",
+            "invalid directory or project name, use letters, digits, hyphen or underscore and start with a letter or digit",
+            1,
+        )
+    }
+    if fs.exists(dir) {
+        return failure("destination_exists", "project destination already exists", 1)
+    }
+    var score: [4096]u8
+    var module: [4096]u8
+    let s = file_name(dir, "/main.cicada", score[..])
+    let m = file_name(dir, "/cicada.mod", module[..])
+    let size = starter_score(name, source[..])
+    if size == 0 || size > source.len {
+        return failure("starter", "missing or invalid first-song starter", 1)
+    }
+    var manifest_text: [288]u8
+    var n = text.Put(manifest_text[..], 0, b"project ")
+    n = text.Put(manifest_text[..], n, name.bytes())
+    n = text.Put(manifest_text[..], n, b"\ncicada 2\n")
+    var length = 0usize
+    if as_json {
+        length = starter_report(dir, score[..s], module[..m], result[..])
+        if length == 0 {
+            return failure("starter", "project report too large", 1)
+        }
+    }
+    // mkdir_all also accepts existing directories. Refuse existing paths
+    // before it runs and check each file again immediately before writing.
+    let created = fs.mkdir_all(dir)
+    if created.err != 0 {
+        return failure("write", "could not create project directory", 1)
+    }
+    let mod_path = module[..m].as_str()
+    let path = score[..s].as_str()
+    if fs.exists(mod_path) || fs.exists(path) {
+        return failure("destination_exists", "project files already exist", 1)
+    }
+    if (fs.write_file(mod_path, manifest_text[..n]) ?? 0usize) != n {
+        return failure("write", "could not write cicada.mod", 1)
+    }
+    if fs.exists(path) || (fs.write_file(path, source[..size]) ?? 0usize) != size {
+        return failure("write", "could not create main.cicada", 1)
+    }
+    if as_json {
+        print(result[..length])
+        print("\n")
+    } else {
+        println("{}", path)
+    }
+    return 0
+}

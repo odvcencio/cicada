@@ -172,6 +172,7 @@ kuda-dsp: kuda-grammar
 	./build/kuda-pack build/kuda.gtsv3raw --self-test
 	mkdir -p build/kuda-libraries
 	./build/kuda-pack --embed libraries \
+		starter/first-song examples/first-song/main.cicada \
 		std/keys/cicada.mod project/std/keys/cicada.mod \
 		std/keys project/std/keys/keys.cicada \
 		std/synth/cicada.mod project/std/synth/cicada.mod \
@@ -330,7 +331,23 @@ SCORE ?= examples/first-song/main.cicada
 bench-kuda-playback: kuda-dsp
 	"$(KUDA)" run cmd/cicada-kuda/tests/playback -- "$(SCORE)"
 
-test-kuda: build-kuda
+.PHONY: test-kuda-project
+test-kuda-project: build-kuda
+	@set -eu; tmp=$$(mktemp -d); app="$$PWD/build/cicada-kuda"; \
+	trap 'rm -f "$$tmp/first-song/main.cicada" "$$tmp/first-song/cicada.mod" "$$tmp/song.wav"; rmdir "$$tmp/first-song" "$$tmp"' EXIT; \
+	"$$app" new "$$tmp/first-song" --json | grep -F '"schema":"cicada.kuda_new.v1"'; \
+	if "$$app" new "$$tmp/first-song" 2>/dev/null; then exit 1; fi; \
+	cmp examples/first-song/cicada.mod "$$tmp/first-song/cicada.mod"; \
+	cmp examples/first-song/main.cicada "$$tmp/first-song/main.cicada"; \
+	"$$app" check examples/multifile --json | grep -F '"bars":2'; \
+	"$$app" check "$$tmp/first-song/cicada.mod" --json | grep -F '"tracks":3'; \
+	cd "$$tmp/first-song"; \
+	"$$app" parse --json >/dev/null; \
+	"$$app" check --json | grep -F '"frames":768000'; \
+	"$$app" render -o "$$tmp/song.wav" --json | grep -F '"frames":912000'; \
+	"$$app" inspect "$$tmp/song.wav" --json | grep -F '"frames":912000'
+
+test-kuda: build-kuda test-kuda-project
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
 	"$(KUDA)" run cmd/cicada-kuda/tests/recording

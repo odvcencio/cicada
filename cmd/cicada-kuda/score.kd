@@ -10,7 +10,7 @@ import (
     std.text
 )
 
-func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs:ro {
+func compile_score(data: []u8, blob: []u8, root: u32, rate: u32, path: str) -> str uses /fs:ro {
     if root == 0 {
         return "invalid score syntax or parser limit reached"
     }
@@ -18,7 +18,7 @@ func compile_score(data: []u8, blob: []u8, root: u32, rate: u32) -> str uses /fs
         return schedule.Error()
     }
     sampler.ResetBanks()
-    let dir = str.slice(os.argv(2), 0, pack_dir_len)
+    let dir = str.slice(path, 0, pack_dir_len)
     for i in 0..schedule.Tracks() {
         if schedule.Kind(i) == 42 {
             let pack = schedule.Sampler(i)
@@ -83,12 +83,12 @@ func score_duration(value: str) -> f64 {
     return n.val
 }
 
-func score_command(data: []u8, check: bool) -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw {
+func score_command(data: []u8, check: bool, path: str, args: usize) -> i32 uses /io/stdout:wo, /io/stderr:wo, /fs:rw {
     var opts = engine.Defaults()
     var tail = 3.0
     var bars = 0u32
     var json = false
-    var i = 3usize
+    var i = args
     var output: str = ""
     let argc = os.argc()
     while i < argc {
@@ -152,7 +152,7 @@ func score_command(data: []u8, check: bool) -> i32 uses /io/stdout:wo, /io/stder
     opts.Tail = math.CeilF64(tail * (opts.Rate as f64)) as usize
     let blob = kudac.GrammarTables()
     let root = kudac.GtsParse(blob, data)
-    let problem = compile_score(data, blob, root, opts.Rate)
+    let problem = compile_score(data, blob, root, opts.Rate, path)
     if problem != "" {
         return failure("score", problem, 1)
     }
