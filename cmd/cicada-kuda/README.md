@@ -24,10 +24,11 @@ git -C ../shimu fetch origin feat/cicada-shimu-audio
 
 The Shimu revision comes from `cmd/cicada-kuda/kuda.toml`. Its local
 replacement includes the WAV, FLAC, level meter, playback and Web Audio
-modules. Studio uses Kuda's `std.http`. The build compiles
-`shimu.audio.playback` for Wasm and embeds the module in the native
-executable with `--embed`. You can move the executable without copying
-browser assets. For local development, set `SHIMU_ROOT` to the
+modules. Studio uses Kuda's `std.http`. The build compiles the Shimu
+host and worklet with `--target=browser` and the `shimu.audio.playback`
+kernel with `--target=wasm32`. All three come from Kuda source. The native
+build uses `--embed` for each output, so you can move the executable
+without copying browser assets. For local development, set `SHIMU_ROOT` to the
 Shimu source directory, `KUDA_ROOT` to the grammar and library sources,
 or `KUDA` to an already built compiler. Run these commands from Cicada's root.
 
@@ -75,17 +76,22 @@ Vertical lines mark bars. The dark area at the end allows notes and effects
 to decay. Dense tracks show the highest active pitch in each interval
 when drawing every note would exceed the page's 4,096-mark budget.
 
+Click a track lane to seek. The white playhead follows the player across
+all tracks, including when you loop a selection. Clicking outside a
+selection seeks to its nearest edge. You can also use the player's
+keyboard controls. Seeking works before you enable the monitor.
+
 In either the score or clip editor, select **Enable monitor** and press
 Play. Drag **Gain** to lower the level or select **Mute** to silence the
 output while playback continues. The left and right meters show the
 post-gain peak and root mean square (RMS) of a recent audio block.
-These controls affect only this page. Exports and mix measurements use the
-original render settings.
+These monitor controls affect only this page. Exports and measurements
+use the track mix before monitor gain and mute.
 
-Studio serves the monitor locally. Shimu supplies two JavaScript bindings
-for the browser's media element and AudioWorklet. Kuda runs gain, mute
-and metering in WebAssembly on the audio thread. Standard playback,
-range selection and export also work with scripts disabled.
+Studio serves two JavaScript modules that Kuda generates from Shimu's
+player and AudioWorklet bindings. Gain, mute and metering run in WebAssembly
+on the audio thread. Standard playback, the track mixer, range selection
+and export also work with scripts disabled.
 
 ### Measure a mix
 
@@ -339,6 +345,7 @@ runtime. You can redirect `fmt` to a **different** file.
 
 Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`
 to exercise a fresh listener, including rejected edits and sample-exact undo.
+It checks the embedded monitor, timeline and mixer in live sessions.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each
