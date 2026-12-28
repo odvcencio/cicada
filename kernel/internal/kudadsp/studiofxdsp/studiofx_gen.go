@@ -668,6 +668,14 @@ func AsBytesStudioEcho(v *StudioEcho) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(v)), 312)
 }
 
+type kdSliceIndex interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+func kdSliceRange[T any, L, H kdSliceIndex](v []T, lo L, hi H) []T {
+	return v[:len(v):len(v)][lo:hi:hi]
+}
+
 func lcHelper_std_math__IsFiniteF32(x float32) bool {
 	return ((math.Float32bits(float32(x)) & uint32(0x7fffffff)) < uint32(0x7f800000))
 }
@@ -1257,50 +1265,59 @@ func lcHelper_motion(table []int32, a uint32, b uint32, u float64, v float64, sp
 	return StereoSample{Left: mono_16, Right: float64(float64(mono_16*float64(float64(1)-spread)) + float64(wide_17*spread))}
 }
 
-func lcHelper_cubic(ring [][2]float64, head uint32, frames float64, ch uintptr) float64 {
-	var size_4 uint32
-	var delay_5 float64
-	var pos_6 float64
-	var i_7 uint32
-	var t_8 float64
-	var h_9 uint32
-	var j_10 uint32
-	var k_11 uint32
-	var a_12 float64
-	var b_13 float64
-	var c_14 float64
-	var d_15 float64
+func lcHelper_cubic(ring [][2]float64, samples []float64, size uint32, head uint32, frames float64, ch uintptr) float64 {
+	var delay_6 float64
+	var pos_7 float64
+	var i_8 uint32
+	var t_9 float64
+	var h_10 uint32
+	var j_11 uint32
+	var k_12 uint32
+	var a_13 float64
+	var b_14 float64
+	var c_15 float64
+	var d_16 float64
 	if !(ch < uintptr(0x2)) {
 		panic("kuda: assertion failed")
 	}
-	size_4 = uint32(uintptr(len(ring)))
-	delay_5 = min(float64((size_4 - uint32(0x4))), max(float64(3), frames))
-	pos_6 = float64(float64(head) - delay_5)
-	if pos_6 < float64(0) {
-		pos_6 = float64(pos_6 + float64(size_4))
-		if pos_6 >= float64(size_4) {
-			pos_6 = float64(0)
+	delay_6 = min(float64((size - uint32(0x4))), max(float64(3), frames))
+	pos_7 = float64(float64(head) - delay_6)
+	if pos_7 < float64(0) {
+		pos_7 = float64(pos_7 + float64(size))
+		if pos_7 >= float64(size) {
+			pos_7 = float64(0)
 		}
 	}
-	i_7 = uint32(pos_6)
-	t_8 = float64(pos_6 - float64(i_7))
-	h_9 = i_7
-	if h_9 == uint32(0x0) {
-		h_9 = size_4
+	i_8 = uint32(pos_7)
+	t_9 = float64(pos_7 - float64(i_8))
+	h_10 = i_8
+	if h_10 == uint32(0x0) {
+		h_10 = size
 	}
-	j_10 = (i_7 + uint32(0x1))
-	if j_10 == size_4 {
-		j_10 = uint32(0x0)
+	j_11 = (i_8 + uint32(0x1))
+	if j_11 == size {
+		j_11 = uint32(0x0)
 	}
-	k_11 = (j_10 + uint32(0x1))
-	if k_11 == size_4 {
-		k_11 = uint32(0x0)
+	k_12 = (j_11 + uint32(0x1))
+	if k_12 == size {
+		k_12 = uint32(0x0)
 	}
-	a_12 = (ring[uintptr((h_9 - uint32(0x1)))])[ch]
-	b_13 = (ring[uintptr(i_7)])[ch]
-	c_14 = (ring[uintptr(j_10)])[ch]
-	d_15 = (ring[uintptr(k_11)])[ch]
-	return float64(b_13 + float64(t_8*float64(float64(float64(0.5)*float64(c_14-a_12))+float64(t_8*float64(float64(float64(float64(a_12-float64(float64(2.5)*b_13))+float64(float64(2)*c_14))-float64(float64(0.5)*d_15))+float64(t_8*float64(float64(float64(0.5)*float64(d_15-a_12))+float64(float64(1.5)*float64(b_13-c_14)))))))))
+	a_13 = float64(0)
+	b_14 = float64(0)
+	c_15 = float64(0)
+	d_16 = float64(0)
+	if uintptr(len(samples)) != uintptr(0x0) {
+		a_13 = samples[((uintptr(0x2) * uintptr((h_10 - uint32(0x1)))) + ch)]
+		b_14 = samples[((uintptr(0x2) * uintptr(i_8)) + ch)]
+		c_15 = samples[((uintptr(0x2) * uintptr(j_11)) + ch)]
+		d_16 = samples[((uintptr(0x2) * uintptr(k_12)) + ch)]
+	} else {
+		a_13 = (ring[uintptr((h_10 - uint32(0x1)))])[ch]
+		b_14 = (ring[uintptr(i_8)])[ch]
+		c_15 = (ring[uintptr(j_11)])[ch]
+		d_16 = (ring[uintptr(k_12)])[ch]
+	}
+	return float64(b_14 + float64(t_9*float64(float64(float64(0.5)*float64(c_15-a_13))+float64(t_9*float64(float64(float64(float64(a_13-float64(float64(2.5)*b_14))+float64(float64(2)*c_15))-float64(float64(0.5)*d_16))+float64(t_9*float64(float64(float64(0.5)*float64(d_16-a_13))+float64(float64(1.5)*float64(b_14-c_15)))))))))
 }
 
 func lcHelper_saturate(l float64, r float64, drive float64, bias float64) StereoSample {
@@ -1314,259 +1331,299 @@ func lcHelper_saturate(l float64, r float64, drive float64, bias float64) Stereo
 
 // PureGoStudioDelayBlock is the pure-Go Typed MIR implementation of StudioDelayBlock.
 func PureGoStudioDelayBlock(left []float32, right []float32, ring [][2]float64, table []int32, grain_l []float64, grain_r []float64, hann []float64, s *StudioDelay, p *StudioEcho) uintptr {
-	var max_new_9 float64 = min(float64((p).New*float64(0.06)), float64(float64(0.009)*(p).Rate))
-	var max_old_10 float64 = min(float64((p).Old*float64(0.06)), float64(float64(0.009)*(p).Rate))
-	var scale_new_11 float64 = min(float64(1), float64((p).New/float64(float64(0.012)*(p).Rate)))
-	var scale_old_12 float64 = min(float64(1), float64((p).Old/float64(float64(0.012)*(p).Rate)))
-	var v_13 *EchoControls
-	var t_14 *EchoControls
-	var a_15 float64
-	var i_16 uintptr
-	var x_17 float64
-	var y_18 float64
-	var head_19 uint32
-	var w0_20 uint32
-	var w1_21 uint32
-	var f0_22 uint32
-	var f1_23 uint32
-	var j_24 uintptr
-	var ml_25 float64
-	var mr_26 float64
-	var wow_27 StereoSample
-	var fast_28 StereoSample
-	var offset_29 float64
-	var l_30 float64
-	var r_31 float64
-	var old_32 float64
-	var old_l_33 float64
-	var old_r_34 float64
-	var f_35 *TapeFilter
-	var k_36 uintptr
-	var sh_l_37 float64
-	var sh_r_38 float64
-	var spread_39 float64
-	var fl_40 float64
-	var fr_41 float64
-	var keep_42 float64
-	var add_43 float64
-	var bias_44 float64
-	var sat_45 StereoSample
-	var mono_46 float64
-	var il_47 float64
-	var ir_48 float64
-	var point_49 StereoSample
-	var trim_50 float64
-	var sheen_51 float64
-	var bump_52 *TapeFilter
-	var dry_53 float64
-	var alpha_54 float64
-	var over_55 float64
-	var gain_56 float64
-	var mid_57 float64
-	var side_58 float64
-	var out_l_59 float64
-	var out_r_60 float64
-	v_13 = (&(s).Values)
-	t_14 = (&(p).Target)
-	a_15 = (p).Smooth
-	for i_16 = 0; i_16 < uintptr(len(left)); i_16++ {
-		if (!lcHelper_std_math__IsFiniteF32(left[i_16])) || (!lcHelper_std_math__IsFiniteF32(right[i_16])) {
-			return i_16
+	var empty_9 [1]float64
+	empty_9 = [1]float64{}
+	return lcHelper_delay_span(left, right, ring, kdSliceRange((empty_9)[:], 0, 0), table, grain_l, grain_r, hann, s, p)
+}
+
+// PureGoStudioDelayInterleaved is the pure-Go Typed MIR implementation of StudioDelayInterleaved.
+func PureGoStudioDelayInterleaved(left []float32, right []float32, samples []float64, table []int32, grain_l []float64, grain_r []float64, hann []float64, s *StudioDelay, p *StudioEcho) uintptr {
+	var frames_9 uintptr = (uintptr(len(samples)) / uintptr(0x2))
+	var empty_10 [1][2]float64
+	if (((uintptr(len(left)) != uintptr(len(right))) || ((uintptr(len(samples)) % uintptr(0x2)) != uintptr(0x0))) || (frames_9 < uintptr(0x7))) || (uintptr((s).Head) >= frames_9) {
+		return uintptr(0x0)
+	}
+	if !(((uintptr(uint32(frames_9)) == frames_9) && (uintptr(len(table)) >= uintptr(0x401))) && (uintptr(len(hann)) >= uintptr(0x401))) {
+		return uintptr(0x0)
+	}
+	if !((uintptr(len(grain_l)) == uintptr(len(grain_r))) && (uintptr(((s).Grain).Head) < uintptr(len(grain_l)))) {
+		return uintptr(0x0)
+	}
+	if !(((((s).Grain).Length >= float64(0)) && ((p).Rate > float64(0))) && (float64(float64(((s).Grain).Length+float64(4))+float64(float64(0.0045)*(p).Rate)) <= float64(uintptr(len(grain_l))))) {
+		return uintptr(0x0)
+	}
+	empty_10 = [1][2]float64{}
+	return lcHelper_delay_span(left, right, kdSliceRange((empty_10)[:], 0, 0), samples, table, grain_l, grain_r, hann, s, p)
+}
+
+func lcHelper_delay_span(left []float32, right []float32, ring [][2]float64, samples []float64, table []int32, grain_l []float64, grain_r []float64, hann []float64, s *StudioDelay, p *StudioEcho) uintptr {
+	var frames_10 uint32
+	var max_new_11 float64
+	var max_old_12 float64
+	var scale_new_13 float64
+	var scale_old_14 float64
+	var v_15 *EchoControls
+	var t_16 *EchoControls
+	var a_17 float64
+	var i_18 uintptr
+	var x_19 float64
+	var y_20 float64
+	var head_21 uint32
+	var w0_22 uint32
+	var w1_23 uint32
+	var f0_24 uint32
+	var f1_25 uint32
+	var j_26 uintptr
+	var ml_27 float64
+	var mr_28 float64
+	var wow_29 StereoSample
+	var fast_30 StereoSample
+	var offset_31 float64
+	var l_32 float64
+	var r_33 float64
+	var old_34 float64
+	var old_l_35 float64
+	var old_r_36 float64
+	var f_37 *TapeFilter
+	var k_38 uintptr
+	var sh_l_39 float64
+	var sh_r_40 float64
+	var spread_41 float64
+	var fl_42 float64
+	var fr_43 float64
+	var keep_44 float64
+	var add_45 float64
+	var bias_46 float64
+	var sat_47 StereoSample
+	var mono_48 float64
+	var il_49 float64
+	var ir_50 float64
+	var point_51 StereoSample
+	var trim_52 float64
+	var sheen_53 float64
+	var bump_54 *TapeFilter
+	var dry_55 float64
+	var alpha_56 float64
+	var over_57 float64
+	var gain_58 float64
+	var mid_59 float64
+	var side_60 float64
+	var out_l_61 float64
+	var out_r_62 float64
+	frames_10 = uint32(uintptr(len(ring)))
+	if uintptr(len(samples)) != uintptr(0x0) {
+		frames_10 = uint32((uintptr(len(samples)) / uintptr(0x2)))
+	}
+	max_new_11 = min(float64((p).New*float64(0.06)), float64(float64(0.009)*(p).Rate))
+	max_old_12 = min(float64((p).Old*float64(0.06)), float64(float64(0.009)*(p).Rate))
+	scale_new_13 = min(float64(1), float64((p).New/float64(float64(0.012)*(p).Rate)))
+	scale_old_14 = min(float64(1), float64((p).Old/float64(float64(0.012)*(p).Rate)))
+	v_15 = (&(s).Values)
+	t_16 = (&(p).Target)
+	a_17 = (p).Smooth
+	for i_18 = 0; i_18 < uintptr(len(left)); i_18++ {
+		if (!lcHelper_std_math__IsFiniteF32(left[i_18])) || (!lcHelper_std_math__IsFiniteF32(right[i_18])) {
+			return i_18
 		}
-		x_17 = float64(left[i_16])
-		y_18 = float64(right[i_16])
-		(v_13).Feedback = float64((v_13).Feedback + float64(float64((t_14).Feedback-(v_13).Feedback)*a_15))
-		(v_13).Damp = float64((v_13).Damp + float64(float64((t_14).Damp-(v_13).Damp)*a_15))
-		(v_13).Ping = float64((v_13).Ping + float64(float64((t_14).Ping-(v_13).Ping)*a_15))
-		(v_13).Width = float64((v_13).Width + float64(float64((t_14).Width-(v_13).Width)*a_15))
-		(v_13).Mix = float64((v_13).Mix + float64(float64((t_14).Mix-(v_13).Mix)*a_15))
+		x_19 = float64(left[i_18])
+		y_20 = float64(right[i_18])
+		(v_15).Feedback = float64((v_15).Feedback + float64(float64((t_16).Feedback-(v_15).Feedback)*a_17))
+		(v_15).Damp = float64((v_15).Damp + float64(float64((t_16).Damp-(v_15).Damp)*a_17))
+		(v_15).Ping = float64((v_15).Ping + float64(float64((t_16).Ping-(v_15).Ping)*a_17))
+		(v_15).Width = float64((v_15).Width + float64(float64((t_16).Width-(v_15).Width)*a_17))
+		(v_15).Mix = float64((v_15).Mix + float64(float64((t_16).Mix-(v_15).Mix)*a_17))
 		if (s).Highpass {
-			(v_13).Coef = float64((v_13).Coef + float64(float64((t_14).Coef-(v_13).Coef)*a_15))
-			(v_13).Amount = float64((v_13).Amount + float64(float64((t_14).Amount-(v_13).Amount)*a_15))
-			if ((t_14).Amount == float64(0)) && ((v_13).Amount < float64(1e-09)) {
-				(v_13).Amount = float64(0)
+			(v_15).Coef = float64((v_15).Coef + float64(float64((t_16).Coef-(v_15).Coef)*a_17))
+			(v_15).Amount = float64((v_15).Amount + float64(float64((t_16).Amount-(v_15).Amount)*a_17))
+			if ((t_16).Amount == float64(0)) && ((v_15).Amount < float64(1e-09)) {
+				(v_15).Amount = float64(0)
 				((s).Filter).Left = float64(0)
 				((s).Filter).Right = float64(0)
 				(s).Highpass = false
 			}
 		}
-		(v_13).Spread = float64((v_13).Spread + float64(float64((t_14).Spread-(v_13).Spread)*a_15))
-		(v_13).Duck = float64((v_13).Duck + float64(float64((t_14).Duck-(v_13).Duck)*a_15))
-		(v_13).Drive = float64((v_13).Drive + float64(float64((t_14).Drive-(v_13).Drive)*a_15))
-		(v_13).Bias = float64((v_13).Bias + float64(float64((t_14).Bias-(v_13).Bias)*a_15))
-		(v_13).Wow = float64((v_13).Wow + float64(float64((t_14).Wow-(v_13).Wow)*a_15))
-		(v_13).Flutter = float64((v_13).Flutter + float64(float64((t_14).Flutter-(v_13).Flutter)*a_15))
-		(v_13).Bump = float64((v_13).Bump + float64(float64((t_14).Bump-(v_13).Bump)*a_15))
-		(v_13).Tape = float64((v_13).Tape + float64(float64((t_14).Tape-(v_13).Tape)*a_15))
-		(v_13).BBD = float64((v_13).BBD + float64(float64((t_14).BBD-(v_13).BBD)*a_15))
-		(v_13).Shimmer = float64((v_13).Shimmer + float64(float64((t_14).Shimmer-(v_13).Shimmer)*a_15))
-		((s).Grain).Lowpass = float64(((s).Grain).Lowpass + float64(float64((p).Lowpass-((s).Grain).Lowpass)*a_15))
+		(v_15).Spread = float64((v_15).Spread + float64(float64((t_16).Spread-(v_15).Spread)*a_17))
+		(v_15).Duck = float64((v_15).Duck + float64(float64((t_16).Duck-(v_15).Duck)*a_17))
+		(v_15).Drive = float64((v_15).Drive + float64(float64((t_16).Drive-(v_15).Drive)*a_17))
+		(v_15).Bias = float64((v_15).Bias + float64(float64((t_16).Bias-(v_15).Bias)*a_17))
+		(v_15).Wow = float64((v_15).Wow + float64(float64((t_16).Wow-(v_15).Wow)*a_17))
+		(v_15).Flutter = float64((v_15).Flutter + float64(float64((t_16).Flutter-(v_15).Flutter)*a_17))
+		(v_15).Bump = float64((v_15).Bump + float64(float64((t_16).Bump-(v_15).Bump)*a_17))
+		(v_15).Tape = float64((v_15).Tape + float64(float64((t_16).Tape-(v_15).Tape)*a_17))
+		(v_15).BBD = float64((v_15).BBD + float64(float64((t_16).BBD-(v_15).BBD)*a_17))
+		(v_15).Shimmer = float64((v_15).Shimmer + float64(float64((t_16).Shimmer-(v_15).Shimmer)*a_17))
+		((s).Grain).Lowpass = float64(((s).Grain).Lowpass + float64(float64((p).Lowpass-((s).Grain).Lowpass)*a_17))
 		(s).Frames = ((s).Frames + uint32(0x1))
-		head_19 = (s).Head
+		head_21 = (s).Head
 		(s).Head = ((s).Head + uint32(0x1))
-		if uintptr((s).Head) == uintptr(len(ring)) {
+		if (s).Head == frames_10 {
 			(s).Head = uint32(0x0)
 		}
-		w0_20 = ((s).Wow)[0]
-		w1_21 = ((s).Wow)[1]
-		f0_22 = ((s).Flutter)[0]
-		f1_23 = ((s).Flutter)[1]
-		for j_24 = 0; j_24 < uintptr(0x2); j_24++ {
-			(s).Wow[j_24] = (((s).Wow)[j_24] + ((p).WowStep)[j_24])
-			(s).Flutter[j_24] = (((s).Flutter)[j_24] + ((p).FlutterStep)[j_24])
+		w0_22 = ((s).Wow)[0]
+		w1_23 = ((s).Wow)[1]
+		f0_24 = ((s).Flutter)[0]
+		f1_25 = ((s).Flutter)[1]
+		for j_26 = 0; j_26 < uintptr(0x2); j_26++ {
+			(s).Wow[j_26] = (((s).Wow)[j_26] + ((p).WowStep)[j_26])
+			(s).Flutter[j_26] = (((s).Flutter)[j_26] + ((p).FlutterStep)[j_26])
 		}
-		if ((x_17 == float64(0)) && (y_18 == float64(0))) && (!(s).Excited) {
+		if ((x_19 == float64(0)) && (y_20 == float64(0))) && (!(s).Excited) {
 			if (s).Fade < float64(1) {
 				(s).Fade = min(float64(1), float64((s).Fade+(p).FadeStep))
 			}
 			lcHelper_advance_grain((&(s).Grain), uintptr(len(grain_l)))
-			left[i_16] = float32(0)
-			right[i_16] = float32(0)
+			left[i_18] = float32(0)
+			right[i_18] = float32(0)
 			continue
 		}
 		(s).Excited = true
-		ml_25 = float64(0)
-		mr_26 = float64(0)
-		if ((v_13).Wow > float64(0)) || ((v_13).Flutter > float64(0)) {
-			wow_27 = lcHelper_motion(table, w0_20, w1_21, float64(0.65), float64(0.35), (v_13).Spread)
-			ml_25 = float64((v_13).Wow * (wow_27).Left)
-			mr_26 = float64((v_13).Wow * (wow_27).Right)
-			if (v_13).Flutter > float64(0) {
-				fast_28 = lcHelper_motion(table, f0_22, f1_23, float64(0.6), float64(0.4), (v_13).Spread)
-				ml_25 = float64(ml_25 + float64((v_13).Flutter*(fast_28).Left))
-				mr_26 = float64(mr_26 + float64((v_13).Flutter*(fast_28).Right))
+		ml_27 = float64(0)
+		mr_28 = float64(0)
+		if ((v_15).Wow > float64(0)) || ((v_15).Flutter > float64(0)) {
+			wow_29 = lcHelper_motion(table, w0_22, w1_23, float64(0.65), float64(0.35), (v_15).Spread)
+			ml_27 = float64((v_15).Wow * (wow_29).Left)
+			mr_28 = float64((v_15).Wow * (wow_29).Right)
+			if (v_15).Flutter > float64(0) {
+				fast_30 = lcHelper_motion(table, f0_24, f1_25, float64(0.6), float64(0.4), (v_15).Spread)
+				ml_27 = float64(ml_27 + float64((v_15).Flutter*(fast_30).Left))
+				mr_28 = float64(mr_28 + float64((v_15).Flutter*(fast_30).Right))
 			}
 		}
-		offset_29 = float64(float64(0.5) * float64(float64(max_new_9*(v_13).Spread)*float64(float64(1)-(v_13).Ping)))
-		l_30 = lcHelper_cubic(ring, head_19, float64(float64((p).New-offset_29)+float64(ml_25*scale_new_11)), uintptr(0x0))
-		r_31 = lcHelper_cubic(ring, head_19, float64(float64((p).New+offset_29)+float64(mr_26*scale_new_11)), uintptr(0x1))
+		offset_31 = float64(float64(0.5) * float64(float64(max_new_11*(v_15).Spread)*float64(float64(1)-(v_15).Ping)))
+		l_32 = lcHelper_cubic(ring, samples, frames_10, head_21, float64(float64((p).New-offset_31)+float64(ml_27*scale_new_13)), uintptr(0x0))
+		r_33 = lcHelper_cubic(ring, samples, frames_10, head_21, float64(float64((p).New+offset_31)+float64(mr_28*scale_new_13)), uintptr(0x1))
 		if (s).Fade < float64(1) {
-			old_32 = float64(float64(0.5) * float64(float64(max_old_10*(v_13).Spread)*float64(float64(1)-(v_13).Ping)))
-			old_l_33 = lcHelper_cubic(ring, head_19, float64(float64((p).Old-old_32)+float64(ml_25*scale_old_12)), uintptr(0x0))
-			old_r_34 = lcHelper_cubic(ring, head_19, float64(float64((p).Old+old_32)+float64(mr_26*scale_old_12)), uintptr(0x1))
-			l_30 = float64(float64(old_l_33*float64(float64(1)-(s).Fade)) + float64(l_30*(s).Fade))
-			r_31 = float64(float64(old_r_34*float64(float64(1)-(s).Fade)) + float64(r_31*(s).Fade))
+			old_34 = float64(float64(0.5) * float64(float64(max_old_12*(v_15).Spread)*float64(float64(1)-(v_15).Ping)))
+			old_l_35 = lcHelper_cubic(ring, samples, frames_10, head_21, float64(float64((p).Old-old_34)+float64(ml_27*scale_old_14)), uintptr(0x0))
+			old_r_36 = lcHelper_cubic(ring, samples, frames_10, head_21, float64(float64((p).Old+old_34)+float64(mr_28*scale_old_14)), uintptr(0x1))
+			l_32 = float64(float64(old_l_35*float64(float64(1)-(s).Fade)) + float64(l_32*(s).Fade))
+			r_33 = float64(float64(old_r_36*float64(float64(1)-(s).Fade)) + float64(r_33*(s).Fade))
 			(s).Fade = min(float64(1), float64((s).Fade+(p).FadeStep))
 		}
-		if ((v_13).BBD > float64(0)) || ((t_14).BBD > float64(0)) {
-			f_35 = (&(s).BBD)
-			(f_35).B0 = float64((f_35).B0 + float64(float64(((p).BBD).B0-(f_35).B0)*a_15))
-			(f_35).B1 = float64((f_35).B1 + float64(float64(((p).BBD).B1-(f_35).B1)*a_15))
-			(f_35).B2 = float64((f_35).B2 + float64(float64(((p).BBD).B2-(f_35).B2)*a_15))
-			(f_35).A1 = float64((f_35).A1 + float64(float64(((p).BBD).A1-(f_35).A1)*a_15))
-			(f_35).A2 = float64((f_35).A2 + float64(float64(((p).BBD).A2-(f_35).A2)*a_15))
-			l_30 = float64(float64(l_30*float64(float64(1)-(v_13).BBD)) + float64(lcHelper_filter(f_35, l_30, uintptr(0x0))*(v_13).BBD))
-			r_31 = float64(float64(r_31*float64(float64(1)-(v_13).BBD)) + float64(lcHelper_filter(f_35, r_31, uintptr(0x1))*(v_13).BBD))
-			if ((t_14).BBD == float64(0)) && ((v_13).BBD < float64(1e-09)) {
-				(v_13).BBD = float64(0)
-				for k_36 = 0; k_36 < uintptr(0x2); k_36++ {
-					(f_35).Z1[k_36] = float64(0)
-					(f_35).Z2[k_36] = float64(0)
+		if ((v_15).BBD > float64(0)) || ((t_16).BBD > float64(0)) {
+			f_37 = (&(s).BBD)
+			(f_37).B0 = float64((f_37).B0 + float64(float64(((p).BBD).B0-(f_37).B0)*a_17))
+			(f_37).B1 = float64((f_37).B1 + float64(float64(((p).BBD).B1-(f_37).B1)*a_17))
+			(f_37).B2 = float64((f_37).B2 + float64(float64(((p).BBD).B2-(f_37).B2)*a_17))
+			(f_37).A1 = float64((f_37).A1 + float64(float64(((p).BBD).A1-(f_37).A1)*a_17))
+			(f_37).A2 = float64((f_37).A2 + float64(float64(((p).BBD).A2-(f_37).A2)*a_17))
+			l_32 = float64(float64(l_32*float64(float64(1)-(v_15).BBD)) + float64(lcHelper_filter(f_37, l_32, uintptr(0x0))*(v_15).BBD))
+			r_33 = float64(float64(r_33*float64(float64(1)-(v_15).BBD)) + float64(lcHelper_filter(f_37, r_33, uintptr(0x1))*(v_15).BBD))
+			if ((t_16).BBD == float64(0)) && ((v_15).BBD < float64(1e-09)) {
+				(v_15).BBD = float64(0)
+				for k_38 = 0; k_38 < uintptr(0x2); k_38++ {
+					(f_37).Z1[k_38] = float64(0)
+					(f_37).Z2[k_38] = float64(0)
 				}
 			}
 		}
-		sh_l_37 = float64(0)
-		sh_r_38 = float64(0)
-		if ((v_13).Shimmer > float64(1e-06)) || ((t_14).Shimmer > float64(1e-06)) {
-			lcHelper_octave((&(s).Grain), hann, grain_l, grain_r, l_30, r_31, float64(4), float64(float64(float64(0.0045)*(p).Rate)*(v_13).Spread))
-			spread_39 = float64(float64(0.35) * (v_13).Spread)
-			sh_l_37 = float64(float64((((s).Grain).Output)[0]*float64(float64(1)-spread_39)) + float64((((s).Grain).Output)[1]*spread_39))
-			sh_r_38 = float64(float64((((s).Grain).Output)[1]*float64(float64(1)-spread_39)) + float64((((s).Grain).Output)[0]*spread_39))
+		sh_l_39 = float64(0)
+		sh_r_40 = float64(0)
+		if ((v_15).Shimmer > float64(1e-06)) || ((t_16).Shimmer > float64(1e-06)) {
+			lcHelper_octave((&(s).Grain), hann, grain_l, grain_r, l_32, r_33, float64(4), float64(float64(float64(0.0045)*(p).Rate)*(v_15).Spread))
+			spread_41 = float64(float64(0.35) * (v_15).Spread)
+			sh_l_39 = float64(float64((((s).Grain).Output)[0]*float64(float64(1)-spread_41)) + float64((((s).Grain).Output)[1]*spread_41))
+			sh_r_40 = float64(float64((((s).Grain).Output)[1]*float64(float64(1)-spread_41)) + float64((((s).Grain).Output)[0]*spread_41))
 		}
-		fl_40 = float64(float64(l_30*float64(float64(1)-(v_13).Ping)) + float64(r_31*(v_13).Ping))
-		fr_41 = float64(float64(r_31*float64(float64(1)-(v_13).Ping)) + float64(l_30*(v_13).Ping))
-		if (v_13).Shimmer > float64(1e-06) {
-			keep_42 = float64(float64(1) - float64(float64(0.48)*(v_13).Shimmer))
-			add_43 = float64(float64(0.46) * (v_13).Shimmer)
-			fl_40 = float64(float64(fl_40*keep_42) + float64(sh_l_37*add_43))
-			fr_41 = float64(float64(fr_41*keep_42) + float64(sh_r_38*add_43))
+		fl_42 = float64(float64(l_32*float64(float64(1)-(v_15).Ping)) + float64(r_33*(v_15).Ping))
+		fr_43 = float64(float64(r_33*float64(float64(1)-(v_15).Ping)) + float64(l_32*(v_15).Ping))
+		if (v_15).Shimmer > float64(1e-06) {
+			keep_44 = float64(float64(1) - float64(float64(0.48)*(v_15).Shimmer))
+			add_45 = float64(float64(0.46) * (v_15).Shimmer)
+			fl_42 = float64(float64(fl_42*keep_44) + float64(sh_l_39*add_45))
+			fr_43 = float64(float64(fr_43*keep_44) + float64(sh_r_40*add_45))
 		}
-		((s).Low).Left = float64(((s).Low).Left + float64(float64(fl_40-((s).Low).Left)*(v_13).Damp))
-		((s).Low).Right = float64(((s).Low).Right + float64(float64(fr_41-((s).Low).Right)*(v_13).Damp))
-		fl_40 = ((s).Low).Left
-		fr_41 = ((s).Low).Right
-		if ((v_13).Tape > float64(0)) || ((t_14).Tape > float64(0)) {
-			((s).TapeLP).Left = float64(((s).TapeLP).Left + float64(float64(fl_40-((s).TapeLP).Left)*(p).HeadCoeff))
-			((s).TapeLP).Right = float64(((s).TapeLP).Right + float64(float64(fr_41-((s).TapeLP).Right)*(p).HeadCoeff))
-			fl_40 = float64(float64(fl_40*float64(float64(1)-(v_13).Tape)) + float64(((s).TapeLP).Left*(v_13).Tape))
-			fr_41 = float64(float64(fr_41*float64(float64(1)-(v_13).Tape)) + float64(((s).TapeLP).Right*(v_13).Tape))
-			if ((t_14).Tape == float64(0)) && ((v_13).Tape < float64(1e-09)) {
-				(v_13).Tape = float64(0)
+		((s).Low).Left = float64(((s).Low).Left + float64(float64(fl_42-((s).Low).Left)*(v_15).Damp))
+		((s).Low).Right = float64(((s).Low).Right + float64(float64(fr_43-((s).Low).Right)*(v_15).Damp))
+		fl_42 = ((s).Low).Left
+		fr_43 = ((s).Low).Right
+		if ((v_15).Tape > float64(0)) || ((t_16).Tape > float64(0)) {
+			((s).TapeLP).Left = float64(((s).TapeLP).Left + float64(float64(fl_42-((s).TapeLP).Left)*(p).HeadCoeff))
+			((s).TapeLP).Right = float64(((s).TapeLP).Right + float64(float64(fr_43-((s).TapeLP).Right)*(p).HeadCoeff))
+			fl_42 = float64(float64(fl_42*float64(float64(1)-(v_15).Tape)) + float64(((s).TapeLP).Left*(v_15).Tape))
+			fr_43 = float64(float64(fr_43*float64(float64(1)-(v_15).Tape)) + float64(((s).TapeLP).Right*(v_15).Tape))
+			if ((t_16).Tape == float64(0)) && ((v_15).Tape < float64(1e-09)) {
+				(v_15).Tape = float64(0)
 				((s).TapeLP).Left = float64(0)
 				((s).TapeLP).Right = float64(0)
 			}
 		}
-		bias_44 = float64(float64(0.1) * (v_13).Bias)
-		sat_45 = lcHelper_saturate(float64(fl_40*(v_13).Feedback), float64(fr_41*(v_13).Feedback), float64(float64(1)+float64(float64(2)*(v_13).Drive)), bias_44)
-		((s).DcOut).Left = float64(float64((sat_45).Left-((s).DcIn).Left) + float64((p).DC*((s).DcOut).Left))
-		((s).DcOut).Right = float64(float64((sat_45).Right-((s).DcIn).Right) + float64((p).DC*((s).DcOut).Right))
-		(s).DcIn = sat_45
-		mono_46 = float64(float64(x_17+y_18) * float64(0.5))
-		il_47 = float64(x_17 + float64(float64(mono_46-x_17)*(v_13).Ping))
-		ir_48 = float64(y_18 * float64(float64(1)-(v_13).Ping))
-		if (v_13).Drive > float64(0) {
-			point_49 = lcHelper_saturate(il_47, ir_48, float64(float64(1)+float64(float64(1.2)*(v_13).Drive)), bias_44)
-			il_47 = float64(float64(il_47*float64(float64(1)-(v_13).Drive)) + float64((point_49).Left*(v_13).Drive))
-			ir_48 = float64(float64(ir_48*float64(float64(1)-(v_13).Drive)) + float64((point_49).Right*(v_13).Drive))
+		bias_46 = float64(float64(0.1) * (v_15).Bias)
+		sat_47 = lcHelper_saturate(float64(fl_42*(v_15).Feedback), float64(fr_43*(v_15).Feedback), float64(float64(1)+float64(float64(2)*(v_15).Drive)), bias_46)
+		((s).DcOut).Left = float64(float64((sat_47).Left-((s).DcIn).Left) + float64((p).DC*((s).DcOut).Left))
+		((s).DcOut).Right = float64(float64((sat_47).Right-((s).DcIn).Right) + float64((p).DC*((s).DcOut).Right))
+		(s).DcIn = sat_47
+		mono_48 = float64(float64(x_19+y_20) * float64(0.5))
+		il_49 = float64(x_19 + float64(float64(mono_48-x_19)*(v_15).Ping))
+		ir_50 = float64(y_20 * float64(float64(1)-(v_15).Ping))
+		if (v_15).Drive > float64(0) {
+			point_51 = lcHelper_saturate(il_49, ir_50, float64(float64(1)+float64(float64(1.2)*(v_15).Drive)), bias_46)
+			il_49 = float64(float64(il_49*float64(float64(1)-(v_15).Drive)) + float64((point_51).Left*(v_15).Drive))
+			ir_50 = float64(float64(ir_50*float64(float64(1)-(v_15).Drive)) + float64((point_51).Right*(v_15).Drive))
 		}
-		il_47 = float64(il_47 + ((s).DcOut).Left)
-		ir_48 = float64(ir_48 + ((s).DcOut).Right)
+		il_49 = float64(il_49 + ((s).DcOut).Left)
+		ir_50 = float64(ir_50 + ((s).DcOut).Right)
 		if (s).Highpass {
-			((s).Filter).Left = float64(((s).Filter).Left + float64(float64(il_47-((s).Filter).Left)*(v_13).Coef))
-			((s).Filter).Right = float64(((s).Filter).Right + float64(float64(ir_48-((s).Filter).Right)*(v_13).Coef))
-			il_47 = float64(il_47 - float64(((s).Filter).Left*(v_13).Amount))
-			ir_48 = float64(ir_48 - float64(((s).Filter).Right*(v_13).Amount))
+			((s).Filter).Left = float64(((s).Filter).Left + float64(float64(il_49-((s).Filter).Left)*(v_15).Coef))
+			((s).Filter).Right = float64(((s).Filter).Right + float64(float64(ir_50-((s).Filter).Right)*(v_15).Coef))
+			il_49 = float64(il_49 - float64(((s).Filter).Left*(v_15).Amount))
+			ir_50 = float64(ir_50 - float64(((s).Filter).Right*(v_15).Amount))
 		}
-		ring[uintptr(head_19)][0] = il_47
-		ring[uintptr(head_19)][1] = ir_48
-		trim_50 = float64(float64(1) + float64(float64(0.16)*(v_13).Drive))
-		l_30 = float64(l_30 * trim_50)
-		r_31 = float64(r_31 * trim_50)
-		if (v_13).Shimmer > float64(1e-06) {
-			sheen_51 = float64(float64(0.32) * (v_13).Shimmer)
-			l_30 = float64(l_30 + float64(sh_l_37*sheen_51))
-			r_31 = float64(r_31 + float64(sh_r_38*sheen_51))
+		if uintptr(len(samples)) != uintptr(0x0) {
+			samples[(uintptr(0x2) * uintptr(head_21))] = il_49
+			samples[((uintptr(0x2) * uintptr(head_21)) + uintptr(0x1))] = ir_50
+		} else {
+			ring[uintptr(head_21)][0] = il_49
+			ring[uintptr(head_21)][1] = ir_50
 		}
-		bump_52 = (&(s).Bump)
-		if (((((v_13).Bump > float64(0)) || (((bump_52).Z1)[0] != float64(0))) || (((bump_52).Z1)[1] != float64(0))) || (((bump_52).Z2)[0] != float64(0))) || (((bump_52).Z2)[1] != float64(0)) {
-			l_30 = float64(l_30 + float64(lcHelper_filter(bump_52, l_30, uintptr(0x0))*(v_13).Bump))
-			r_31 = float64(r_31 + float64(lcHelper_filter(bump_52, r_31, uintptr(0x1))*(v_13).Bump))
+		trim_52 = float64(float64(1) + float64(float64(0.16)*(v_15).Drive))
+		l_32 = float64(l_32 * trim_52)
+		r_33 = float64(r_33 * trim_52)
+		if (v_15).Shimmer > float64(1e-06) {
+			sheen_53 = float64(float64(0.32) * (v_15).Shimmer)
+			l_32 = float64(l_32 + float64(sh_l_39*sheen_53))
+			r_33 = float64(r_33 + float64(sh_r_40*sheen_53))
 		}
-		if (((((v_13).Bias > float64(0)) || (((s).WetIn).Left != float64(0))) || (((s).WetIn).Right != float64(0))) || (((s).WetOut).Left != float64(0))) || (((s).WetOut).Right != float64(0)) {
-			((s).WetOut).Left = float64(float64(l_30-((s).WetIn).Left) + float64((p).DC*((s).WetOut).Left))
-			((s).WetOut).Right = float64(float64(r_31-((s).WetIn).Right) + float64((p).DC*((s).WetOut).Right))
-			((s).WetIn).Left = l_30
-			((s).WetIn).Right = r_31
-			l_30 = ((s).WetOut).Left
-			r_31 = ((s).WetOut).Right
+		bump_54 = (&(s).Bump)
+		if (((((v_15).Bump > float64(0)) || (((bump_54).Z1)[0] != float64(0))) || (((bump_54).Z1)[1] != float64(0))) || (((bump_54).Z2)[0] != float64(0))) || (((bump_54).Z2)[1] != float64(0)) {
+			l_32 = float64(l_32 + float64(lcHelper_filter(bump_54, l_32, uintptr(0x0))*(v_15).Bump))
+			r_33 = float64(r_33 + float64(lcHelper_filter(bump_54, r_33, uintptr(0x1))*(v_15).Bump))
 		}
-		if (((v_13).Duck > float64(0)) || ((t_14).Duck > float64(0))) || ((s).Envelope != float64(0)) {
-			dry_53 = max(math.Abs(float64(x_17)), math.Abs(float64(y_18)))
-			alpha_54 = (p).Release
-			if dry_53 > (s).Envelope {
-				alpha_54 = (p).Attack
+		if (((((v_15).Bias > float64(0)) || (((s).WetIn).Left != float64(0))) || (((s).WetIn).Right != float64(0))) || (((s).WetOut).Left != float64(0))) || (((s).WetOut).Right != float64(0)) {
+			((s).WetOut).Left = float64(float64(l_32-((s).WetIn).Left) + float64((p).DC*((s).WetOut).Left))
+			((s).WetOut).Right = float64(float64(r_33-((s).WetIn).Right) + float64((p).DC*((s).WetOut).Right))
+			((s).WetIn).Left = l_32
+			((s).WetIn).Right = r_33
+			l_32 = ((s).WetOut).Left
+			r_33 = ((s).WetOut).Right
+		}
+		if (((v_15).Duck > float64(0)) || ((t_16).Duck > float64(0))) || ((s).Envelope != float64(0)) {
+			dry_55 = max(math.Abs(float64(x_19)), math.Abs(float64(y_20)))
+			alpha_56 = (p).Release
+			if dry_55 > (s).Envelope {
+				alpha_56 = (p).Attack
 			}
-			(s).Envelope = float64((s).Envelope + float64(float64(dry_53-(s).Envelope)*alpha_54))
-			if (v_13).Duck > float64(0) {
-				over_55 = max(float64(0), float64((s).Envelope-float64(0.04)))
-				gain_56 = float64(float64(1) / float64(float64(1)+float64((v_13).Duck*float64(over_55*float64(14)))))
-				l_30 = float64(l_30 * gain_56)
-				r_31 = float64(r_31 * gain_56)
+			(s).Envelope = float64((s).Envelope + float64(float64(dry_55-(s).Envelope)*alpha_56))
+			if (v_15).Duck > float64(0) {
+				over_57 = max(float64(0), float64((s).Envelope-float64(0.04)))
+				gain_58 = float64(float64(1) / float64(float64(1)+float64((v_15).Duck*float64(over_57*float64(14)))))
+				l_32 = float64(l_32 * gain_58)
+				r_33 = float64(r_33 * gain_58)
 			}
 		}
-		mid_57 = float64(float64(l_30+r_31) * float64(0.5))
-		side_58 = float64(float64(float64(l_30-r_31)*float64(0.5)) * float64((v_13).Width*(v_13).Spread))
-		out_l_59 = float64(float64(x_17*float64(float64(1)-(v_13).Mix)) + float64(float64(mid_57+side_58)*(v_13).Mix))
-		out_r_60 = float64(float64(y_18*float64(float64(1)-(v_13).Mix)) + float64(float64(mid_57-side_58)*(v_13).Mix))
-		if !((math.Abs(float64(out_l_59)) <= float64(3.4028234663852886e+38)) && (math.Abs(float64(out_r_60)) <= float64(3.4028234663852886e+38))) {
-			return i_16
+		mid_59 = float64(float64(l_32+r_33) * float64(0.5))
+		side_60 = float64(float64(float64(l_32-r_33)*float64(0.5)) * float64((v_15).Width*(v_15).Spread))
+		out_l_61 = float64(float64(x_19*float64(float64(1)-(v_15).Mix)) + float64(float64(mid_59+side_60)*(v_15).Mix))
+		out_r_62 = float64(float64(y_20*float64(float64(1)-(v_15).Mix)) + float64(float64(mid_59-side_60)*(v_15).Mix))
+		if !((math.Abs(float64(out_l_61)) <= float64(3.4028234663852886e+38)) && (math.Abs(float64(out_r_62)) <= float64(3.4028234663852886e+38))) {
+			return i_18
 		}
 		if (p).Flush {
-			left[i_16] = lcHelper_std_math__FlushSubnormalF32(float32(out_l_59))
-			right[i_16] = lcHelper_std_math__FlushSubnormalF32(float32(out_r_60))
+			left[i_18] = lcHelper_std_math__FlushSubnormalF32(float32(out_l_61))
+			right[i_18] = lcHelper_std_math__FlushSubnormalF32(float32(out_r_62))
 		} else {
-			left[i_16] = float32(out_l_59)
-			right[i_16] = float32(out_r_60)
+			left[i_18] = float32(out_l_61)
+			right[i_18] = float32(out_r_62)
 		}
 	}
 	return uintptr(len(left))
@@ -1579,4 +1636,4 @@ func lcHelper___kd_num_f64_trunc(x float64) float64 {
 	return math.Trunc(float64(x))
 }
 
-// Kuda source 42e07754e3125935c1032f9760d45b99da0dfa26e7de684a2d25b19b44689ece, generated Go fddc24d2c1620629fce720aca317f2ae84f09723a7947988a712ed4fd9e3f205
+// Kuda source 535fad0093203ed48b58d0421c9244075de61906732b780eae242bd1aeb0b080, generated Go f9d508809527edd3e7d508197245ae3ad00c95e3fa1b4ea078bea84c4a1c8df2

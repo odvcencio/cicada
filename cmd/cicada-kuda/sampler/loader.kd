@@ -1,0 +1,141 @@
+pkg cicada.sampler
+
+import (
+    gzip
+    shimu.audio.wav
+    std.crypto
+    std.json
+)
+
+// The sampled-key catalog uses one bank per modeled instrument. Tracks
+// with the same pinned path share decoded audio, never a playback cursor.
+struct identity {
+    Path: [4096]u8,
+    Hash: [64]u8,
+    Size: usize,
+}
+
+var loaded: [16]identity
+var decoded: [16777216]u8
+
+func ResetBanks() {
+    for i in 0..bank_count { loaded[i].Size = 0 }
+    asset_count = 0
+    zone_count = 0
+    bank_count = 0
+    used = 0
+}
+
+func matches(data: []u8, expected: str) -> bool {
+    if expected.len != 64 { return false }
+    var digest: crypto.Sha256Digest
+    crypto.Sha256Oneshot(data, &mut digest)
+    let hex = "0123456789abcdef"
+    for i in 0..digest.bytes.len {
+        let b = digest.bytes[i]
+        if hex[(b >> 4) as usize] != expected[2 * i] || hex[(b & 15) as usize] != expected[2 * i + 1] { return false }
+    }
+    return true
+}
+
+func asset_path(dir: str, path: str, out: []mut u8) -> usize {
+    if dir.len + path.len > out.len || path.len == 0 || path[0] == 47 || path.contains("..") || !path.ends_with(".wav.gz") { return 0 }
+    for i in 0..dir.len { out[i] = dir[i] }
+    for i in 0..path.len {
+        let b = path[i]
+        if b < 32 || b == 92 || b == 58 { return 0 }
+        out[dir.len + i] = b
+    }
+    return dir.len + path.len
+}
+
+func read_asset(dir: str, src: []u8, first: usize) ! uses /fs:ro {
+    let id = string_field(src, "id")
+    if asset_count == assets.len || id.len == 0 || id.len > 128 || lookup_asset(first, id) != asset_count { fail 1 }
+    var path: [4096]u8
+    let n = asset_path(dir, string_field(src, "path"), path[..])
+    if n == 0 { fail 1 }
+    let size = integer(src, "bytes", decoded.len)?
+    let length = integer(src, "wav_bytes", decoded.len)?
+    let count = integer(src, "frames", samples.len)?
+    let channels = integer(src, "channels", 2)?
+    let rate = integer(src, "rate", 384000)?
+    if count == 0 || channels == 0 || count * channels > samples.len - used { fail 1 }
+    let data = fs.mmap_ro(path[..n].as_str())?
+    defer fs.munmap(data)
+    if data.len != size || !matches(data, string_field(src, "sha256")) { fail 1 }
+    let pcm = decoded[..length]
+    if gzip.Decode(data, pcm)? != length || !matches(pcm, string_field(src, "wav_sha256")) { fail 1 }
+    let w = wav.Parse(pcm)
+    if !wav.Valid(pcm, &w) || w.Encoding != 1 || w.Frames != count ||
+        w.Channels as usize != channels || w.Rate as usize != rate { fail 1 }
+    var right = used
+    if channels == 2 { right += count }
+    for i in 0..count {
+        samples[used + i] = wav.ReadSample(pcm, &w, i, 0)
+        if channels == 2 { samples[right + i] = wav.ReadSample(pcm, &w, i, 1) }
+    }
+    names[asset_count].Size = id.len
+    for i in 0..id.len { names[asset_count].Data[i] = id[i] }
+    assets[asset_count] = asset.{ Offset: used, Frames: count, Right: right, Rate: w.Rate }
+    used += count * channels
+    asset_count += 1
+}
+
+func decode_bank(src: []u8, dir: str) -> !bank uses /fs:ro {
+    if json.SkipWs(src, json.SkipValue(src, 0)) != src.len || string_field(src, "format") != "cicada.instrument-pack/1" { fail 1 }
+    var result: bank
+    result.Options = options(field(src, "config"))?
+    result.Start = zone_count
+    let first = asset_count
+    let files = field(src, "assets")
+    var items = list_begin(files)?
+    while !items.Done {
+        let entry = list_next(files, &mut items)?
+        read_asset(dir, entry, first)?
+    }
+    let mapping = field(src, "zones")
+    var rows = list_begin(mapping)?
+    while !rows.Done {
+        if zone_count >= zones.len { fail 1 }
+        let item = list_next(mapping, &mut rows)?
+        zones[zone_count] = read_zone(item, first)?
+        zone_count += 1
+    }
+    result.Stop = zone_count
+    return result
+}
+
+// Publish the bank only after every asset and zone has passed validation.
+func Load(path: str, expected: str) -> !usize uses /fs:ro {
+    if path.len == 0 || path.len > 4096 || expected.len != 64 { fail 1 }
+    for i in 0..bank_count {
+        if loaded[i].Size == path.len && loaded[i].Path[..path.len].as_str() == path {
+            if loaded[i].Hash[..].as_str() != expected { fail 1 }
+            return i
+        }
+    }
+    if bank_count >= banks.len { fail 1 }
+    let src = fs.mmap_ro(path)?
+    defer fs.munmap(src)
+    if src.len > 16777216 || !matches(src, expected) { fail 1 }
+    var end = path.len
+    while end > 0 && path[end - 1] != 47 { end -= 1 }
+    let prior_assets = asset_count
+    let prior_zones = zone_count
+    let prior_samples = used
+    let result = decode_bank(src, str.slice(path, 0, end)) ?? bank.{}
+    if result.Stop == 0 {
+        asset_count = prior_assets
+        zone_count = prior_zones
+        used = prior_samples
+        fail 1
+    }
+    let index = bank_count
+    for i in 0..path.len { loaded[index].Path[i] = path[i] }
+    for i in 0..expected.len { loaded[index].Hash[i] = expected[i] }
+    loaded[index].Size = path.len
+    banks[index] = result
+    bank_count += 1
+    return index
+}

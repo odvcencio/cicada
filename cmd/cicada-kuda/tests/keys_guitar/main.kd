@@ -1,11 +1,14 @@
 pkg guitartest
 
 import (
+    cicada.engine
     cicada.schedule
     cicada.voices
     kudac
     lib.math
 )
+
+var buffer: [3168068]u8
 
 var left: [22000]f32
 
@@ -158,7 +161,24 @@ func controls() -> bool {
     return render(1024) && same(1024)
 }
 
-func main() -> i32 {
+func compatibility() -> !bool uses /fs:ro {
+    let src = fs.mmap_ro("examples/expressive-guitar.cicada")?
+    defer fs.munmap(src)
+    if !compile(src) {
+        return false
+    }
+    let opts = engine.Defaults()
+    if engine.Render(buffer[..], &opts) != buffer.len {
+        return false
+    }
+    var h = 14695981039346656037u64
+    for i in 0..buffer.len {
+        h = (h ^ (buffer[i] as u64)) * 1099511628211u64
+    }
+    return h == 0xb473e8446bcc58a9u64
+}
+
+func main() -> !i32 uses /fs:ro {
     if compile(b"track a guitar {} scene s { a = off } song { s }") {
         return 1
     }
@@ -185,6 +205,15 @@ func main() -> i32 {
     }
     if !controls() {
         return 14
+    }
+    if os.argc() == 1 {
+        return 0
+    }
+    if os.argc() != 2 || os.argv(1) != "--compat" {
+        return 2
+    }
+    if !compatibility()? {
+        return 15
     }
     return 0
 }

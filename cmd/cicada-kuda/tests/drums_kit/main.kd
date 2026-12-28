@@ -316,6 +316,12 @@ func main() -> !i32 uses /fs:ro {
     if os.argc() != 2 || os.argv(1) != "--compat" {
         return 2
     }
+    if !example("examples/authored-kit.cicada", 1395764, 0xcbfd46495f9286cau64)? {
+        return 19
+    }
+    if !example("testdata/std/drums-inline.cicada", 1944068, 0x8748c7106f284991u64)? {
+        return 20
+    }
     if !example("examples/modeled-kit/rock-before.cicada", 3332642, 0x85f9f21e1abdc65cu64)? {
         return 9
     }

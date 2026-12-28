@@ -1,0 +1,50 @@
+pkg banktest
+
+import cicada.sampler
+
+// A mono PCM16 impulse with four hand-specified values, wrapped in a
+// stored DEFLATE block. Both channels must expose the same samples.
+func pulse(path: str, file: str) -> !i32 uses /fs:rw {
+    if fs.exists(path) || fs.exists(file) { return 6 }
+    let bytes = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\xff\x01\x34\x00\xcb\xff\x52\x49\x46\x46\x2c\x00\x00\x00\x57\x41\x56\x45\x66\x6d\x74\x20\x10\x00\x00\x00\x01\x00\x01\x00\x80\xbb\x00\x00\x00\x77\x01\x00\x02\x00\x10\x00\x64\x61\x74\x61\x08\x00\x00\x00\x00\x80\x00\x00\x00\x40\x00\x00\x2d\x95\x58\x8d\x34\x00\x00\x00"
+    let manifest = b"{\"format\":\"cicada.instrument-pack/1\",\"config\":{\"Voices\":2,\"Amp\":{\"Attack\":0,\"Decay\":0,\"Sustain\":1,\"Release\":20},\"Gain\":1,\"TuneCents\":0,\"Humanize\":{\"DelayMS\":0,\"Velocity\":0,\"Cents\":0},\"Cutoff\":0,\"FilterDepth\":0},\"assets\":[{\"id\":\"pulse\",\"path\":\"pulse.wav.gz\",\"sha256\":\"dc3c1d6e8104bde7bf938e8873c6de42ace1fe5a0727146e4d9c5e518b71179e\",\"bytes\":75,\"wav_sha256\":\"22caedde0035b7fc2be0680e42239b6982778951ed43c69804f8c241b1e1c667\",\"wav_bytes\":52,\"frames\":4,\"rate\":48000,\"channels\":1}],\"zones\":[{\"asset\":\"pulse\",\"Root\":69,\"Start\":0,\"End\":4,\"KeyLow\":21,\"KeyHigh\":108,\"VelocityLow\":1,\"VelocityHigh\":127,\"Layer\":64,\"Group\":0,\"Position\":0,\"Count\":1,\"ChokeGroup\":0,\"Release\":false,\"OneShot\":false,\"Gain\":1,\"TuneCents\":0,\"Loop\":false}]}"
+    let expected = "99e3765a401a78f9b37f31efbb4d997c364cb2857d2545ae817ef38dd20382be"
+    if fs.write_file(path, manifest)? != manifest.len { return 7 }
+    if (sampler.Load(path, expected) ?? 16usize) != 16 { return 8 }
+    if fs.write_file(file, bytes)? != bytes.len { return 9 }
+    if (sampler.Load(path, "0000000000000000000000000000000000000000000000000000000000000000") ?? 16usize) != 16 { return 10 }
+    let index = sampler.Load(path, expected)?
+    if index != 0 || sampler.Zones(index).len != 1 || sampler.Settings(index).Voices != 2 { return 11 }
+    let zone = sampler.Zones(index)[0]
+    if zone.Root != 69 || zone.Asset != 0 || zone.End != 4 || zone.Rate != 48000 { return 12 }
+    for channel in 0..2 {
+        let data = sampler.PCM(zone.Asset, channel == 1)
+        if data.len != 4 || data[0] != -1.0 || data[1] != 0.0 || data[2] != 0.5 || data[3] != 0.0 { return 13 }
+    }
+    sampler.ResetBanks()
+    if sampler.PCM(0, false).len != 0 || sampler.Zones(0).len != 0 { return 14 }
+    var damaged: [75]u8
+    for i in 0..bytes.len { damaged[i] = bytes[i] }
+    damaged[20] = damaged[20] ^ 1
+    if fs.write_file(file, damaged[..])? != bytes.len { return 15 }
+    if (sampler.Load(path, expected) ?? 16usize) != 16 { return 16 }
+    return 0
+}
+
+func main() -> !i32 uses /fs:rw, /io/stdout:wo {
+    if os.argc() == 4 && os.argv(1) == "--pulse" { return pulse(os.argv(2), os.argv(3))? }
+    sampler.ResetBanks()
+    if os.argc() != 3 { return 2 }
+    let path = os.argv(1)
+    let pin = os.argv(2)
+    let index = sampler.Load(path, pin)?
+    let zones = sampler.Zones(index)
+    if zones.len == 0 || sampler.Settings(index).Voices == 0 { return 3 }
+    if sampler.Load(path, pin)? != index { return 4 }
+    for i in 0..zones.len {
+        let z = zones[i]
+        if z.Start >= z.End || sampler.PCM(z.Asset, false).len < z.End || sampler.PCM(z.Asset, true).len < z.End { return 5 }
+    }
+    println("verified {} zones", zones.len)
+    return 0
+}

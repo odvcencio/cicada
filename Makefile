@@ -207,7 +207,7 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KERNELS)/tape.kd,build/kuda-dsp/tapedsp/tape.kd,TapeInterleaved)
 	$(call pack_module,$(KERNELS)/modeled.kd,build/kuda-dsp/modeleddsp/modeled.kd,ModeledBlock)
 	mkdir -p build/kuda-dsp/studiofxdsp
-	$(call pack_module,$(KERNELS)/studiofx.kd,build/kuda-dsp/studiofxdsp/studiofx.kd,StudioReverbBlock)
+	$(call pack_module,$(KERNELS)/studiofx.kd,build/kuda-dsp/studiofxdsp/studiofx.kd,StudioReverbBlock StudioDelayInterleaved)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
@@ -218,7 +218,7 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KERNELS)/sendfx.kd,build/kuda-dsp/sendfxdsp/sendfx.kd,DelayInterleaved ReverbBlock)
 	$(call pack_module,$(KERNELS)/proeffects.kd,build/kuda-dsp/proeffectsdsp/proeffects.kd,GuardedWidth Gate Clip Clip2xInterleaved StereoEq MidSide StudioLimiterBank DynamicEq Multiband Phaser StudioEq StudioPhaser)
 	$(call pack_module,$(KUDA_ROOT)/stdlib/sci.kd,build/kuda-lib/sci/sci.kd,IFFTWithStageRoots KaiserHalfbandF64 LerpF64 BiquadStepF64 BilerpF64)
-	$(call pack_module,$(KUDA_ROOT)/stdlib/text.kd,build/kuda-lib/text/text.kd,ParseF64Prefix ParseF64Scaled ParseU64 ParseF32Prefix)
+	$(call pack_module,$(KUDA_ROOT)/stdlib/text.kd,build/kuda-lib/text/text.kd,ParseF64Prefix ParseF64Scaled ParseU64 ParseF32Prefix SplitNextEnd)
 	$(call pack_module,$(KERNELS)/graph.kd,build/kuda-dsp/graphdsp/graph.kd,AcidWave Add Subtract Divide Clamp Noise QualityAdsr QualitySvf Delay Comb WavePoints TableWave TableCurve GraphPitch Lfo ChorusInterleaved)
 	$(call pack_module,$(KERNELS)/dsp.kd,build/kuda-dsp/kudadsp/dsp.kd,Upsample64 Decimate64 AcidFilter AcidOutput Saturate Crush DriveShape DriveTone DriveRamp UpsamplePre Decimate StudioDrive Product Oscillator Blend RingPair Resonator GuitarBlock CabinetBlock)
 	$(call pack_module,$(KERNELS)/pcm.kd,build/kuda-dsp/pcmdsp/pcm.kd)
@@ -232,6 +232,7 @@ build-kuda: kuda-dsp
 test-kuda-compat: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/drums_kit -- --compat
+	"$(KUDA)" run cmd/cicada-kuda/tests/keys_guitar -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_extra -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_modal -- --compat
 	"$(KUDA)" run cmd/cicada-kuda/tests/keys_texture -- --compat
@@ -239,6 +240,9 @@ test-kuda-compat: build-kuda
 test-kuda: build-kuda
 	"$(KUDA)" lint --strict cmd/cicada-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/wav
+	@set -eu; tmp=$$(mktemp -d); \
+	trap 'rm -f "$$tmp/manifest.json" "$$tmp/pulse.wav.gz"; rmdir "$$tmp"' EXIT; \
+	"$(KUDA)" run cmd/cicada-kuda/tests/bank -- --pulse "$$tmp/manifest.json" "$$tmp/pulse.wav.gz"
 	"$(KUDA)" run cmd/cicada-kuda/tests/clip
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/score

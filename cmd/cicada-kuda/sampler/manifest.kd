@@ -1,0 +1,138 @@
+// Read instrument-pack/1 into bounded tables before the render thread runs.
+// Only plain relative filenames are accepted. The manifest digest covers
+// both hashes for each asset and every field used to select a zone.
+pkg cicada.sampler
+
+import (
+    lib.math
+    lib.text
+    std.json
+)
+
+struct list_cursor {
+    Pos: usize,
+    Stop: usize,
+    Done: bool,
+}
+
+func field(src: []u8, name: str) -> []u8 {
+    let span = json.FindFieldValue(src, name.bytes())
+    if !span.ok { return src[..0] }
+    return src[span.start..span.end]
+}
+
+func string_field(src: []u8, name: str) -> str {
+    let data = field(src, name)
+    if data.len < 2 || data[0] != 34 || data[data.len - 1] != 34 { return "" }
+    return data[1..data.len - 1].as_str()
+}
+
+func integer(src: []u8, name: str, limit: usize) -> !usize {
+    let data = field(src, name)
+    let number = text.ParseU64(data)
+    if !number.ok || number.consumed != data.len || number.val > limit as u64 { fail 1 }
+    return number.val as usize
+}
+
+func decimal(src: []u8, name: str, low: f64, high: f64) -> !f64 {
+    let data = field(src, name)
+    let number = text.ParseF64Prefix(data)
+    if !number.ok || number.consumed != data.len || !math.IsFiniteF64(number.val) || number.val < low || number.val > high { fail 1 }
+    return number.val
+}
+
+func flag(src: []u8, name: str) -> !bool {
+    let s = field(src, name).as_str()
+    if s == "false" { return false }
+    if s != "true" { fail 1 }
+    return true
+}
+
+func list_begin(src: []u8) -> !list_cursor {
+    if src.len < 3 || src[0] != 91 || src[src.len - 1] != 93 { fail 1 }
+    return list_cursor.{ Pos: json.SkipWs(src, 1), Stop: src.len - 1 }
+}
+
+func list_next(src: []u8, cur: &mut list_cursor) -> ![]u8 {
+    let i = cur.Pos
+    if i >= cur.Stop || src[i] != 123 { fail 1 }
+    let end = json.SkipValue(src, i)
+    if end <= i || end > cur.Stop { fail 1 }
+    let sep = json.SkipWs(src, end)
+    if sep == cur.Stop {
+        cur.Done = true
+    } else {
+        if sep > cur.Stop || src[sep] != 44 { fail 1 }
+        cur.Pos = json.SkipWs(src, sep + 1)
+    }
+    return src[i..end]
+}
+
+func options(src: []u8) -> !Config {
+    let amp = field(src, "Amp")
+    var c: Config
+    c.Voices = integer(src, "Voices", 64)?
+    if c.Voices == 0 { fail 1 }
+    c.Attack = decimal(amp, "Attack", 0.0, 60000.0)?
+    c.Decay = decimal(amp, "Decay", 0.0, 60000.0)?
+    c.Sustain = decimal(amp, "Sustain", 0.0, 1.0)?
+    c.Release = decimal(amp, "Release", 0.0, 60000.0)?
+    c.Gain = decimal(src, "Gain", 0.0, 128.0)?
+    c.TuneCents = decimal(src, "TuneCents", -9600.0, 9600.0)?
+    // Unsupported processing must never be silently dropped.
+    let h = field(src, "Humanize")
+    if decimal(h, "DelayMS", 0.0, 0.0)? != 0.0 || decimal(h, "Velocity", 0.0, 0.0)? != 0.0 ||
+        decimal(h, "Cents", 0.0, 0.0)? != 0.0 || decimal(src, "Cutoff", 0.0, 0.0)? != 0.0 ||
+        decimal(src, "FilterDepth", 0.0, 0.0)? != 0.0 { fail 1 }
+    return c
+}
+
+struct asset_name {
+    Data: [128]u8,
+    Size: usize,
+}
+
+var names: [4096]asset_name
+
+func lookup_asset(first: usize, id: str) -> usize {
+    for i in first..asset_count {
+        if names[i].Size == id.len && names[i].Data[..id.len].as_str() == id { return i }
+    }
+    return asset_count
+}
+
+func read_zone(src: []u8, first: usize) -> !Zone {
+    var z: Zone
+    z.Asset = lookup_asset(first, string_field(src, "asset"))
+    if z.Asset == asset_count { fail 1 }
+    let a = assets[z.Asset]
+    z.Rate = a.Rate
+    z.Start = integer(src, "Start", a.Frames)?
+    z.End = integer(src, "End", a.Frames)?
+    if z.End <= z.Start { fail 1 }
+    z.Root = (integer(src, "Root", 127)?) as u8
+    z.KeyLow = (integer(src, "KeyLow", 127)?) as u8
+    z.KeyHigh = (integer(src, "KeyHigh", 127)?) as u8
+    z.VelocityLow = (integer(src, "VelocityLow", 127)?) as u8
+    z.VelocityHigh = (integer(src, "VelocityHigh", 127)?) as u8
+    z.Layer = (integer(src, "Layer", 127)?) as u8
+    z.Group = (integer(src, "Group", 255)?) as u8
+    z.Position = (integer(src, "Position", 255)?) as u8
+    z.Count = (integer(src, "Count", 255)?) as u8
+    z.ChokeGroup = (integer(src, "ChokeGroup", 255)?) as u8
+    z.OneShot = flag(src, "OneShot")?
+    z.Release = flag(src, "Release")?
+    z.Gain = decimal(src, "Gain", 0.0, 128.0)?
+    z.TuneCents = decimal(src, "TuneCents", -9600.0, 9600.0)?
+    z.Loop = flag(src, "Loop")?
+    if z.KeyLow > z.KeyHigh || z.VelocityLow == 0 || z.VelocityLow > z.VelocityHigh ||
+        z.Count == 0 || z.Position >= z.Count { fail 1 }
+    if field(src, "ChokeSustain").len != 0 { z.ChokeSustain = flag(src, "ChokeSustain")? }
+    if z.Loop {
+        z.LoopStart = integer(src, "LoopStart", z.End)?
+        z.LoopEnd = integer(src, "LoopEnd", z.End)?
+        if z.LoopStart < z.Start || z.LoopEnd <= z.LoopStart { fail 1 }
+        z.Crossfade = integer(src, "Crossfade", (z.LoopEnd - z.LoopStart) / 2)?
+    }
+    return z
+}

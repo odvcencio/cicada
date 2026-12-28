@@ -1,0 +1,79 @@
+// The loader builds one immutable bank per manifest. Each track owns its
+// playback state and round-robin counters. PCM is planar and shared.
+pkg cicada.sampler
+
+struct Config {
+    Voices: usize,
+    Attack: f64,
+    Decay: f64,
+    Sustain: f64,
+    Release: f64,
+    Gain: f64,
+    TuneCents: f64,
+}
+
+struct Zone {
+    Asset: usize,
+    Start: usize,
+    End: usize,
+    LoopStart: usize,
+    LoopEnd: usize,
+    Crossfade: usize,
+    Gain: f64,
+    TuneCents: f64,
+    Rate: u32,
+    Root: u8,
+    KeyLow: u8,
+    KeyHigh: u8,
+    VelocityLow: u8,
+    VelocityHigh: u8,
+    Layer: u8,
+    Group: u8,
+    Position: u8,
+    Count: u8,
+    ChokeGroup: u8,
+    Release: bool,
+    OneShot: bool,
+    ChokeSustain: bool,
+    Loop: bool,
+}
+
+struct bank {
+    Options: Config,
+    Start: usize,
+    Stop: usize,
+}
+
+struct asset {
+    Offset: usize,
+    Frames: usize,
+    Right: usize,
+    Rate: u32,
+}
+
+var banks: [16]bank
+var bank_count: usize
+var asset_count: usize
+var zone_count: usize
+var assets: [4096]asset
+var zones: [8192]Zone
+var samples: [67108864]f32
+var used: usize
+
+func Settings(index: usize) -> Config {
+    if index >= bank_count { return Config.{} }
+    return banks[index].Options
+}
+
+func Zones(index: usize) -> []Zone {
+    if index >= bank_count { return zones[..0] }
+    return zones[banks[index].Start..banks[index].Stop]
+}
+
+func PCM(index: usize, right: bool) -> []f32 {
+    if index >= asset_count { return samples[..0] }
+    let a = assets[index]
+    var start = a.Offset
+    if right { start = a.Right }
+    return samples[start..start + a.Frames]
+}

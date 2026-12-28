@@ -487,8 +487,7 @@ func motion(table: []i32, a: u32, b: u32, u: f64, v: f64, spread: f64) -> Stereo
 }
 
 @requires("ch < 2")
-func cubic(ring: [][2]f64, head: u32, frames: f64, ch: usize) -> f64 {
-    let size = ring.len as u32
+func cubic(ring: [][2]f64, samples: []f64, size: u32, head: u32, frames: f64, ch: usize) -> f64 {
     let delay = math.min((size-4) as f64, math.max(3.0, frames))
     var pos = (head as f64) - delay
     if pos < 0.0 {
@@ -503,10 +502,21 @@ func cubic(ring: [][2]f64, head: u32, frames: f64, ch: usize) -> f64 {
     if j == size { j = 0 }
     var k = j+1
     if k == size { k = 0 }
-    let a = ring[h-1][ch]
-    let b = ring[i][ch]
-    let c = ring[j][ch]
-    let d = ring[k][ch]
+    var a = 0.0
+    var b = 0.0
+    var c = 0.0
+    var d = 0.0
+    if samples.len != 0 {
+        a = samples[2*((h-1) as usize)+ch]
+        b = samples[2*(i as usize)+ch]
+        c = samples[2*(j as usize)+ch]
+        d = samples[2*(k as usize)+ch]
+    } else {
+        a = ring[h-1][ch]
+        b = ring[i][ch]
+        c = ring[j][ch]
+        d = ring[k][ch]
+    }
     let c1 = 0.5*(c-a)
     let c2 = a - 2.5*b + 2.0*c - 0.5*d
     let c3 = 0.5*(d-a) + 1.5*(b-c)
@@ -531,6 +541,31 @@ func saturate(l: f64, r: f64, drive: f64, bias: f64) -> StereoSample {
 func StudioDelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64, table: []i32,
                       grain_l: []mut f64, grain_r: []mut f64, hann: []f64,
                       s: &mut StudioDelay, p: &StudioEcho) -> usize {
+    var empty: [1]f64
+    return delay_span(left, right, ring, empty[..0], table, grain_l, grain_r, hann, s, p)
+}
+
+// A flat ring holds alternating left and right samples. The cursor, cubic
+// tap positions and delay times are still expressed in stereo frames.
+@assert_fact(allocates == none)
+@export("studio_delay_interleaved")
+func StudioDelayInterleaved(left: []mut f32, right: []mut f32, samples: []mut f64, table: []i32,
+                            grain_l: []mut f64, grain_r: []mut f64, hann: []f64,
+                            s: &mut StudioDelay, p: &StudioEcho) -> usize {
+    let frames = samples.len / 2
+    if left.len != right.len || samples.len % 2 != 0 || frames < 7 || (s.Head as usize) >= frames { return 0 }
+    guard ((frames as u32) as usize) == frames && table.len >= 1025 && hann.len >= 1025 else { return 0 }
+    guard grain_l.len == grain_r.len && (s.Grain.Head as usize) < grain_l.len else { return 0 }
+    guard s.Grain.Length >= 0.0 && p.Rate > 0.0 && s.Grain.Length + 4.0 + 0.0045*p.Rate <= (grain_l.len as f64) else { return 0 }
+    var empty: [1][2]f64
+    return delay_span(left, right, empty[..0], samples, table, grain_l, grain_r, hann, s, p)
+}
+
+func delay_span(left: []mut f32, right: []mut f32, ring: []mut [2]f64, samples: []mut f64,
+                table: []i32, grain_l: []mut f64, grain_r: []mut f64, hann: []f64,
+                s: &mut StudioDelay, p: &StudioEcho) -> usize {
+    var frames = ring.len as u32
+    if samples.len != 0 { frames = (samples.len / 2) as u32 }
     let max_new = math.min(p.New*0.06, 0.009*p.Rate)
     let max_old = math.min(p.Old*0.06, 0.009*p.Rate)
     let scale_new = math.min(1.0, p.New/(0.012*p.Rate))
@@ -571,7 +606,7 @@ func StudioDelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64, tab
         s.Frames = s.Frames+1
         let head = s.Head
         s.Head = s.Head+1
-        if (s.Head as usize) == ring.len { s.Head = 0 }
+        if s.Head == frames { s.Head = 0 }
         let w0 = s.Wow[0]
         let w1 = s.Wow[1]
         let f0 = s.Flutter[0]
@@ -601,12 +636,12 @@ func StudioDelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64, tab
             }
         }
         let offset = 0.5*(max_new*v.Spread*(1.0-v.Ping))
-        var l = cubic(ring, head, p.New-offset+ml*scale_new, 0)
-        var r = cubic(ring, head, p.New+offset+mr*scale_new, 1)
+        var l = cubic(ring, samples, frames, head, p.New-offset+ml*scale_new, 0)
+        var r = cubic(ring, samples, frames, head, p.New+offset+mr*scale_new, 1)
         if s.Fade < 1.0 {
             let old = 0.5*(max_old*v.Spread*(1.0-v.Ping))
-            let old_l = cubic(ring, head, p.Old-old+ml*scale_old, 0)
-            let old_r = cubic(ring, head, p.Old+old+mr*scale_old, 1)
+            let old_l = cubic(ring, samples, frames, head, p.Old-old+ml*scale_old, 0)
+            let old_r = cubic(ring, samples, frames, head, p.Old+old+mr*scale_old, 1)
             l = old_l*(1.0-s.Fade) + l*s.Fade
             r = old_r*(1.0-s.Fade) + r*s.Fade
             s.Fade = math.min(1.0, s.Fade+p.FadeStep)
@@ -680,8 +715,13 @@ func StudioDelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64, tab
             il = il - s.Filter.Left*v.Amount
             ir = ir - s.Filter.Right*v.Amount
         }
-        ring[head][0] = il
-        ring[head][1] = ir
+        if samples.len != 0 {
+            samples[2*(head as usize)] = il
+            samples[2*(head as usize)+1] = ir
+        } else {
+            ring[head][0] = il
+            ring[head][1] = ir
+        }
         let trim = 1.0+0.16*v.Drive
         l = l*trim
         r = r*trim
