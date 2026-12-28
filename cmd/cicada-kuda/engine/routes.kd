@@ -1,0 +1,301 @@
+// Rendering visits a track at a time. The return buffers and sidechain
+// therefore span a full page, including the last latency drain.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    mixingdsp
+)
+
+struct Alignment {
+    Left: [960]f32,
+    Right: [960]f32,
+    Latency: usize,
+    At: usize,
+}
+
+var fx_rate: u32
+
+var fx_fault: bool
+
+var latency_max: usize
+
+var master_latency: usize
+
+var aligned: [16]Alignment
+
+var send_a_l: [66496]f32
+
+var send_a_r: [66496]f32
+
+var send_b_l: [66496]f32
+
+var send_b_r: [66496]f32
+
+var sfx_l: [66496]f32
+
+var sfx_r: [66496]f32
+
+var key_l: [66496]f32
+
+var key_r: [66496]f32
+
+var return_stages: [2]InsertState
+
+var master_stages: [8]InsertState
+
+var music_stage: InsertState
+
+var has_sfx: bool
+
+var sfx_mute: bool
+
+var music_mute: bool
+
+var master_gain: f32
+
+var master_target: f32
+
+var master_smooth: f32
+
+var master_frame: usize
+
+var master_next: usize
+
+var master_muted: bool
+
+func reset_buses(rate: u32) {
+    fx_rate = rate
+    fx_fault = false
+    next_limiter = 0
+    gate_next = 0
+    room_next = 0
+    echo_next = 0
+    latency_max = 0
+    master_latency = 0
+    has_sfx = false
+    let music = schedule.Music()
+    let sfx = schedule.Sfx()
+    let master = schedule.Master()
+    music_mute = music.Mute || (sfx.Solo && !music.Solo)
+    sfx_mute = sfx.Mute || (music.Solo && !sfx.Solo)
+    master_gain = math.PowF64(10.0, master.Level / 20.0) as f32
+    master_muted = master.Mute
+    if master_muted {
+        master_gain = 0.0
+    }
+    master_target = master_gain
+    master_smooth = (1.0 - math.ExpF64(-1.0 / (0.005 * (rate as f64)))) as f32
+    master_frame = 0
+    master_next = 0
+    music_stage = insert_state(&music.Stage, rate)
+    for i in 0..schedule.MasterCount() {
+        let p = schedule.MasterInsert(i)
+        master_stages[i] = insert_state(&p, rate)
+        master_latency += p.Latency
+    }
+    reset_groups(rate)
+    for i in 0..schedule.ReturnCount() {
+        let p = schedule.ReturnStage(i)
+        return_stages[i] = insert_state(&p, rate)
+    }
+}
+
+func align_tracks(track: usize, latency: usize) {
+    let route = schedule.Route(track)
+    if route.Sfx {
+        has_sfx = true
+    }
+    if route.Group != 0 {
+        set_group_delay(track, 0, route.Group - 1, latency)
+    }
+    for i in 0..route.Count {
+        if route.Targets[i] >= 2 {
+            set_group_delay(track, i + 1, route.Targets[i] - 2, latency)
+        }
+    }
+    aligned[track] = Alignment.{ Latency: latency }
+    if latency > latency_max {
+        latency_max = latency
+    }
+}
+
+func insert_latency() -> usize {
+    return latency_max + master_latency
+}
+
+func clear_buses(count: usize) {
+    clear_groups(count)
+    if schedule.HasKeys() {
+        clear_keyed(count)
+    }
+    if schedule.ReturnCount() != 0 {
+        for i in 0..count {
+            send_a_l[i] = 0.0
+            send_a_r[i] = 0.0
+            send_b_l[i] = 0.0
+            send_b_r[i] = 0.0
+        }
+    }
+    if has_sfx {
+        for i in 0..count {
+            sfx_l[i] = 0.0
+            sfx_r[i] = 0.0
+        }
+    }
+    if music_stage.Sidechain != 0 {
+        for i in 0..count {
+            key_l[i] = 0.0
+            key_r[i] = 0.0
+        }
+    }
+}
+
+func align_output(s: &mut Alignment, left: []mut f32, right: []mut f32) {
+    let length = latency_max - s.Latency
+    if length == 0 {
+        return
+    }
+    for i in 0..left.len {
+        let pos = s.At
+        let x = left[i]
+        let y = right[i]
+        left[i] = s.Left[pos]
+        right[i] = s.Right[pos]
+        s.Left[pos] = x
+        s.Right[pos] = y
+        s.At = (pos + 1) % length
+    }
+}
+
+func mix_routed(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: f32, gr: f32) {
+    let end = at + left.len
+    let route = schedule.Route(track)
+    if schedule.GroupCount() != 0 {
+        route_groups(track, &route, at, left, right, gl, gr)
+    }
+    align_output(&mut aligned[track], left, right)
+    if route.Count != 0 || music_stage.Sidechain == track + 1 || route.Sfx {
+        var f = mixingdsp.Fader.{
+            Left: gl,
+            Right: gr,
+            TargetLeft: gl,
+            TargetRight: gr,
+            Mute: 1.0,
+            TargetMute: 1.0,
+            Director: 1.0,
+        }
+        if music_stage.Sidechain == track + 1 {
+            mixingdsp.PostFader(left, right, key_l[at..end], key_r[at..end], &f)
+        }
+        if route.Count != 0 {
+            var sends: mixingdsp.Sends
+            for i in 0..route.Count {
+                if route.Targets[i] == 0 {
+                    sends.A = route.Gains[i]
+                    sends.PreA = route.Pre[i]
+                } else if route.Targets[i] == 1 {
+                    sends.B = route.Gains[i]
+                    sends.PreB = route.Pre[i]
+                }
+            }
+            mixingdsp.SendPair(
+                left,
+                right,
+                send_a_l[at..end],
+                send_a_r[at..end],
+                send_b_l[at..end],
+                send_b_r[at..end],
+                &f,
+                &mut sends,
+            )
+        }
+        if route.Sfx {
+            mixingdsp.MixTapped(left, right, sfx_l[at..end], sfx_r[at..end], &mut f)
+            return
+        }
+    }
+    if route.Group != 0 {
+        return
+    }
+    if gl == gr {
+        mixingdsp.Accumulate(mix_l[at..end], mix_r[at..end], left, right, gl)
+    } else {
+        var levels: [6]f32 = [gl, gr, 1.0, gl, gr, 1.0]
+        var meters: [6]f64
+        mixingdsp.MixTrack(left, right, mix_l[at..end], mix_r[at..end], levels[..], meters[..], 0.0, 0.0, 1.0)
+    }
+}
+
+func apply_master_level(count: usize) {
+    let events = schedule.MasterControlCount()
+    if events == 0 || master_muted {
+        if master_gain != 1.0 {
+            mixingdsp.TrimInput(mix_l[..count], mix_r[..count], master_gain)
+        }
+        return
+    }
+    for i in 0..count {
+        while master_next < events {
+            let c = schedule.MasterControlAt(master_next)
+            if c.Frame > master_frame {
+                break
+            }
+            master_target = math.PowF64(10.0, c.Value / 20.0) as f32
+            if master_frame == 0 {
+                master_gain = master_target
+            }
+            master_next += 1
+        }
+        if master_gain != master_target {
+            master_gain += (master_target - master_gain) * master_smooth
+        }
+        mix_l[i] *= master_gain
+        mix_r[i] *= master_gain
+        master_frame += 1
+    }
+}
+
+func finish_buses(count: usize) -> bool {
+    if fx_fault {
+        return false
+    }
+    if schedule.HasKeys() {
+        finish_keyed(count)
+    }
+    finish_groups(count)
+    if schedule.ReturnCount() != 0 {
+        apply_insert(&mut return_stages[0], send_a_l[..count], send_a_r[..count])
+        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], send_a_l[..count], send_a_r[..count], 1.0)
+    }
+    if schedule.ReturnCount() == 2 {
+        apply_insert(&mut return_stages[1], send_b_l[..count], send_b_r[..count])
+        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], send_b_l[..count], send_b_r[..count], 1.0)
+    }
+    mixingdsp.TrimInput(mix_l[..count], mix_r[..count], 0.7079457843841379)
+    let audible_sfx = has_sfx && !sfx_mute
+    if music_stage.Kind != 0 {
+        if music_stage.Sidechain == 17 && audible_sfx {
+            for i in 0..count {
+                key_l[i] = sfx_l[i]
+                key_r[i] = sfx_r[i]
+            }
+        }
+        apply_insert(&mut music_stage, mix_l[..count], mix_r[..count])
+    }
+    if music_mute {
+        for i in 0..count {
+            mix_l[i] = 0.0
+            mix_r[i] = 0.0
+        }
+    }
+    if audible_sfx {
+        mixingdsp.Accumulate(mix_l[..count], mix_r[..count], sfx_l[..count], sfx_r[..count], 1.0)
+    }
+    apply_master_level(count)
+    for i in 0..schedule.MasterCount() {
+        apply_insert(&mut master_stages[i], mix_l[..count], mix_r[..count])
+    }
+    return !fx_fault
+}

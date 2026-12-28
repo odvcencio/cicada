@@ -344,6 +344,31 @@ func AcidWave(low: []f32, high: []f32, blend: f64, start: f64, step: f64,
 func Chorus(left: []mut f32, right: []mut f32, ring: []mut [2]f32,
                 table: []i32, phases: []mut u32, state: []mut f64, target: []f64,
                 voices: usize, start: usize, rate: f64, smooth: f64, pole: f64) -> usize {
+    var empty: [1]f32
+    return chorus_span(left, right, ring, empty[..0], table, phases, state, target, voices, start, rate, smooth, pole)
+}
+
+// Flat stereo storage has two samples per frame. All positions and the
+// return value still count frames, as in the fixed-pair entry point.
+@assert_fact(allocates == none)
+@export("chorus_interleaved")
+func ChorusInterleaved(left: []mut f32, right: []mut f32, samples: []mut f32,
+                table: []i32, phases: []mut u32, state: []mut f64, target: []f64,
+                voices: usize, start: usize, rate: f64, smooth: f64, pole: f64) -> usize {
+    guard left.len == right.len && samples.len % 2 == 0 && start < samples.len / 2 else { return start }
+    guard table.len >= 1025 && phases.len >= 9 && state.len >= 6 && target.len >= 4 else { return start }
+    guard voices >= 1 && voices <= 3 && rate >= 44100.0 && rate <= 96000.0 else { return start }
+    guard (samples.len / 2) as f64 >= 0.028 * rate else { return start }
+    var empty: [1][2]f32
+    return chorus_span(left, right, empty[..0], samples, table, phases, state, target, voices, start, rate, smooth, pole)
+}
+
+func chorus_span(left: []mut f32, right: []mut f32, ring: []mut [2]f32, samples: []mut f32,
+                table: []i32, phases: []mut u32, state: []mut f64, target: []f64,
+                voices: usize, start: usize, rate: f64, smooth: f64, pole: f64) -> usize {
+    let flat = samples.len != 0
+    var frames = ring.len
+    if flat { frames = samples.len / 2 }
     var at = start
     var speed = state[0]
     var depth = state[1]
@@ -368,8 +393,13 @@ func Chorus(left: []mut f32, right: []mut f32, ring: []mut [2]f32,
         let r = right[i] as f64
         low_l = low_l + (l - low_l)*pole
         low_r = low_r + (r - low_r)*pole
-        ring[at][0] = low_l as f32
-        ring[at][1] = low_r as f32
+        if flat {
+            samples[2*at] = low_l as f32
+            samples[2*at+1] = low_r as f32
+        } else {
+            ring[at][0] = low_l as f32
+            ring[at][1] = low_r as f32
+        }
         var wet_l: f64 = 0.0
         var wet_r: f64 = 0.0
         for j in 0..voices {
@@ -389,22 +419,37 @@ func Chorus(left: []mut f32, right: []mut f32, ring: []mut [2]f32,
                 let dr = (base-offset)*rate/1000.0
                 let nl = dl as i32 as usize
                 let nr = dr as i32 as usize
-                var il = at + ring.len - nl
-                var ir = at + ring.len - nr
-                if il >= ring.len { il = il - ring.len }
-                if ir >= ring.len { ir = ir - ring.len }
-                let x = ring[il][0] as f64
-                let y = ring[ir][1] as f64
-                if il == 0 { il = ring.len }
-                if ir == 0 { ir = ring.len }
-                wet_l = wet_l + (x + ((ring[il-1][0] as f64)-x)*(dl-(nl as f64)))
-                wet_r = wet_r + (y + ((ring[ir-1][1] as f64)-y)*(dr-(nr as f64)))
+                var il = at + frames - nl
+                var ir = at + frames - nr
+                if il >= frames { il = il - frames }
+                if ir >= frames { ir = ir - frames }
+                var pl = il
+                var pr = ir
+                if pl == 0 { pl = frames }
+                if pr == 0 { pr = frames }
+                var x: f64 = 0.0
+                var y: f64 = 0.0
+                var prev_l: f64 = 0.0
+                var prev_r: f64 = 0.0
+                if flat {
+                    x = samples[2*il] as f64
+                    y = samples[2*ir+1] as f64
+                    prev_l = samples[2*(pl-1)] as f64
+                    prev_r = samples[2*(pr-1)+1] as f64
+                } else {
+                    x = ring[il][0] as f64
+                    y = ring[ir][1] as f64
+                    prev_l = ring[pl-1][0] as f64
+                    prev_r = ring[pr-1][1] as f64
+                }
+                wet_l = wet_l + (x + (prev_l-x)*(dl-(nl as f64)))
+                wet_r = wet_r + (y + (prev_r-y)*(dr-(nr as f64)))
             }
             phases[j] = phases[j] + step
             phases[j+3] = phases[j+3] + phases[j+6]
         }
         at = at + 1
-        if at == ring.len { at = 0 }
+        if at == frames { at = 0 }
         if mix != 0.0 {
             wet_l = wet_l / (voices as f64)
             wet_r = wet_r / (voices as f64)

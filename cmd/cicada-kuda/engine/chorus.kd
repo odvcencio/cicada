@@ -1,0 +1,61 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    graphdsp
+    lib.math
+)
+
+// A 28ms fractional delay at up to 96kHz plus two interpolation frames.
+struct ChorusState {
+    Samples: [5380]f32,
+    Values: [6]f64,
+    Target: [4]f64,
+    Phases: [9]u32,
+    Position: usize,
+    Voices: usize,
+    Size: usize,
+    Smooth: f64,
+    Pole: f64,
+}
+
+func prepare_chorus(s: &mut ChorusState, p: &schedule.Insert, rate: u32) {
+    prepare_mod_wave()
+    let sr = rate as f64
+    s.Size = 2 * ((math.CeilF64(0.028 * sr) as usize) + 2)
+    s.Voices = p.Voices as usize
+    s.Smooth = 1.0 - math.ExpF64(-1.0 / (0.01 * sr))
+    s.Pole = 1.0 - math.ExpF64(-6.283185307179586 * 6500.0 / sr)
+    s.Target[0] = p.Rate
+    s.Target[1] = p.Depth
+    s.Target[2] = p.Spread
+    s.Target[3] = p.Mix
+    for i in 0..4 {
+        s.Values[i] = s.Target[i]
+    }
+    let step = 4294967296.0 / sr
+    let frequencies: [3]f64 = [5.73, 6.347, 6.964]
+    for i in 0..3 {
+        let phase = (((i as u64) * 4294967296u64) / 3) as u32
+        s.Phases[i] = phase
+        s.Phases[i + 3] = phase
+        s.Phases[i + 6] = (frequencies[i] * step + 0.5) as u32
+    }
+}
+
+func chorus_block(s: &mut ChorusState, left: []mut f32, right: []mut f32) {
+    s.Position = graphdsp.ChorusInterleaved(
+        left,
+        right,
+        s.Samples[..s.Size],
+        mod_wave[..1025],
+        s.Phases[..],
+        s.Values[..],
+        s.Target[..],
+        s.Voices,
+        s.Position,
+        fx_rate as f64,
+        s.Smooth,
+        s.Pole,
+    )
+}

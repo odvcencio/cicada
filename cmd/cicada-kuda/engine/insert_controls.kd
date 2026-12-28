@@ -1,0 +1,68 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+)
+
+// Control events carry float32 values, even for double-precision filters.
+// Smoothing belongs to each processor. EQ retuning keeps both integrators.
+func change_insert(s: &mut InsertState, event: schedule.Control) {
+    let v = (event.Value as f32) as f64
+    if event.Kind == schedule.MixChange {
+        if s.Kind == schedule.Drive {
+            s.Drive.Mix = v
+        } else if s.Kind == schedule.Reverb {
+            s.Reverb.Mix = v
+        } else if s.Kind == schedule.Comp {
+            s.Comp.Mix = v
+        } else {
+            fx_fault = true
+        }
+    } else if event.Kind == schedule.ThresholdChange && s.Kind == schedule.Comp {
+        s.Comp.Threshold = v
+        s.Comp.KneeFloor = math.PowF64(10.0, (v - s.Comp.Knee / 2.0) / 20.0)
+        if s.Automatic {
+            let makeup = -(v * (1.0 - 1.0 / s.Comp.Ratio)) / 2.0
+            s.Comp.Makeup = math.min(24.0, makeup)
+        }
+    } else if event.Kind == schedule.FrequencyChange && s.Kind == schedule.Eq {
+        let b = s.FirstBand
+        var next = design_band(fx_rate, v, b.Q, b.Gain, b.Shape)
+        next.Z1 = s.Bands[0].Z1
+        next.Z2 = s.Bands[0].Z2
+        s.Bands[0] = next
+    } else {
+        fx_fault = true
+    }
+}
+
+func apply_insert(s: &mut InsertState, left: []mut f32, right: []mut f32) {
+    if s.Kind == schedule.Delay || s.Kind == schedule.Tape || s.ControlCount == 0 {
+        insert_span(s, 0, left, right)
+        return
+    }
+    let stop = s.Clock.Frame + left.len
+    var at: usize = 0
+    while s.Clock.NextEvent < s.ControlCount {
+        let event = schedule.EffectControlAt(s.Clock.Index, s.Clock.NextEvent)
+        if event.Frame >= stop {
+            break
+        }
+        if event.Frame < s.Clock.Frame {
+            fx_fault = true
+            return
+        }
+        let end = event.Frame - s.Clock.Frame
+        if end > at {
+            insert_span(s, at, left[at..end], right[at..end])
+        }
+        change_insert(s, event)
+        s.Clock.NextEvent += 1
+        at = end
+    }
+    if at < left.len {
+        insert_span(s, at, left[at..], right[at..])
+    }
+    s.Clock.Frame = stop
+}

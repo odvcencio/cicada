@@ -1,0 +1,287 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    lib.math
+    sendfxdsp
+    tapedsp
+)
+
+// Four independent four-second stereo delays at the maximum sample rate.
+// Each use owns a ring, even when several inserts share a declaration.
+var echo_data: [3072016]f64
+
+var echo_next: usize
+
+func clear_ring(ring: []mut f64) {
+    for i in 0..ring.len {
+        ring[i] = 0.0
+    }
+}
+
+func prepare_delay(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    s.Clock = EchoClock.{ Index: p.Index, Tempo: schedule.TempoMilli(), TimeMs: p.TimeMs, Beats: p.Beats }
+    let sr = rate as f64
+    var frames = p.TimeMs * sr / 1000.0
+    if p.Beats != 0.0 {
+        frames = p.Beats * 60000.0 * sr / (schedule.TempoMilli() as f64)
+    }
+    var n = (rate as usize) * 8 + 4
+    var seconds = 4.0
+    if p.Kind == schedule.Tape {
+        n = (rate as usize) * 4 + 16
+        seconds = 2.0
+    }
+    if echo_next > echo_data.len - n || frames < sr / 1000.0 || frames > seconds * sr {
+        fx_fault = true
+        return
+    }
+    s.Buffer = echo_next
+    echo_next += n
+    s.BankEnd = echo_next
+    clear_ring(echo_data[s.Buffer..s.Buffer + n])
+    var ping = 0.0
+    if p.Ping {
+        ping = 1.0
+    }
+    var amount = 0.0
+    if p.Highpass > 0.0 {
+        amount = 1.0
+    }
+    let damp = 1.0 - math.ExpF64(-6.283185307179586 * p.Damp / sr)
+    let coef = 1.0 - math.ExpF64(-6.283185307179586 * p.Highpass / sr)
+    if p.Kind == schedule.Tape {
+        prepare_tape(s, p, sr, frames, damp, coef, amount)
+        return
+    }
+    let params: sendfxdsp.DelayParams = sendfxdsp.DelayParams.{
+        Old: frames,
+        New: frames,
+        FadeStep: 1.0 / (0.02 * sr),
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.005 * sr)),
+        Feedback: p.Feedback,
+        Damp: damp,
+        Ping: ping,
+        Width: p.Width,
+        Mix: p.Mix,
+        Coef: coef,
+        Amount: amount,
+        Flush: true,
+    }
+    s.Echo = params
+    s.Delay = sendfxdsp.DelayState.{
+        Fade: 1.0,
+        Feedback: p.Feedback,
+        Damp: damp,
+        Ping: ping,
+        Width: p.Width,
+        Mix: p.Mix,
+        Coef: coef,
+        Amount: amount,
+        Highpass: p.Highpass > 0.0,
+    }
+}
+
+struct EchoClock {
+    Index: usize,
+    Frame: usize,
+    NextEvent: usize,
+    NextTempo: usize,
+    Beats: f64,
+    TimeMs: f64,
+    Tempo: u32,
+}
+
+// A tempo change and new division at the same sample share one fade
+// from the last audible tap. A second change mid-fade uses its target.
+func advance_echo(s: &mut InsertState, stop: usize) -> usize {
+    let c = &mut s.Clock
+    var end = stop
+    var changed = false
+    while c.NextTempo < schedule.TempoCount(0) {
+        let step = schedule.TempoAt(0, c.NextTempo)
+        let frame = schedule.BarFrame(step.Bar)
+        if frame > c.Frame {
+            if frame < end {
+                end = frame
+            }
+            break
+        }
+        c.Tempo = step.Milli
+        c.NextTempo += 1
+        changed = true
+    }
+    while c.NextEvent < schedule.EffectControlCount(c.Index) {
+        let change = schedule.EffectControlAt(c.Index, c.NextEvent)
+        if change.Frame > c.Frame {
+            if change.Frame < end {
+                end = change.Frame
+            }
+            break
+        }
+        let v = (change.Value as f32) as f64
+        if change.Kind == schedule.DELAY_TIME {
+            c.Beats = change.Beats
+            c.TimeMs = v
+            changed = true
+        } else if s.Kind == schedule.Tape {
+            tape_control(s, change.Kind, v)
+        } else if change.Kind == schedule.FeedbackChange {
+            s.Echo.Feedback = v
+        } else if change.Kind == schedule.WidthChange {
+            s.Echo.Width = v
+        } else if change.Kind == schedule.PingPongChange {
+            s.Echo.Ping = v
+        } else if change.Kind == schedule.MixChange {
+            s.Echo.Mix = v
+        } else {
+            fx_fault = true
+        }
+        c.NextEvent += 1
+    }
+    if changed {
+        let sr = fx_rate as f64
+        var frames = c.TimeMs * sr / 1000.0
+        if c.Beats != 0.0 {
+            frames = c.Beats * 60000.0 * sr / (c.Tempo as f64)
+        }
+        if frames < sr / 1000.0 || frames > 4.0 * sr {
+            return c.Frame
+        }
+        if s.Kind == schedule.Tape {
+            if frames > 2.0 * sr {
+                return c.Frame
+            }
+            s.TapeParams.Target = frames
+            return end
+        }
+        if frames != s.Echo.New {
+            if s.Delay.Fade != 0.0 {
+                s.Echo.Old = s.Echo.New
+            }
+            s.Echo.New = frames
+            s.Delay.Fade = 0.0
+        }
+    }
+    return end
+}
+
+func delay_block(s: &mut InsertState, left: []mut f32, right: []mut f32) {
+    if fx_fault {
+        return
+    }
+    let base = s.Clock.Frame
+    var at: usize = 0
+    while at < left.len {
+        let end = advance_echo(s, base + left.len) - base
+        if end <= at {
+            fx_fault = true
+            return
+        }
+        var n: usize = 0
+        if s.Kind == schedule.Tape {
+            n = tapedsp.TapeInterleaved(
+                left[at..end],
+                right[at..end],
+                echo_data[s.Buffer..s.BankEnd],
+                &mut s.Tape,
+                &s.TapeParams,
+                mod_wave[..],
+            )
+        } else {
+            n = sendfxdsp.DelayInterleaved(left[at..end], right[at..end], echo_data[s.Buffer..s.BankEnd], &mut s.Delay, &s.Echo)
+        }
+        if n != end - at {
+            fx_fault = true
+            return
+        }
+        s.Clock.Frame = base + end
+        at = end
+    }
+}
+
+func prepare_comp(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    var makeup = p.Makeup
+    if p.Automatic {
+        makeup = -(p.Threshold * (1.0 - 1.0 / p.Ratio)) / 2.0
+        if makeup > 24.0 {
+            makeup = 24.0
+        }
+    }
+    let attack = 1.0 - math.ExpF64(-1.0 / (p.Attack * 0.001 * sr))
+    let release = 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr))
+    let floor = math.PowF64(10.0, (p.Threshold - p.Knee / 2.0) / 20.0)
+    s.Comp = effectsdsp.CompParams.{
+        Threshold: p.Threshold,
+        Ratio: p.Ratio,
+        Knee: p.Knee,
+        Attack: attack,
+        Release: release,
+        KneeFloor: floor,
+        Makeup: makeup,
+        Mix: p.Mix,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.005 * sr)),
+        SideAlpha: 1.0 - math.ExpF64(-6.283185307179586 * 80.0 / sr),
+        HoldFrames: (sr / 1000.0 + 0.5) as u32,
+        Sweep: 256,
+    }
+    s.Detector = effectsdsp.CompState.{
+        Threshold: p.Threshold,
+        Ratio: p.Ratio,
+        Knee: p.Knee,
+        Attack: attack,
+        Release: release,
+        KneeFloor: floor,
+        Makeup: makeup,
+        Mix: p.Mix,
+        LastLevel: -1.0,
+    }
+    s.Sidechain = p.Sidechain
+    if p.Rms {
+        s.RmsLen = (rate as usize) / 100
+    }
+}
+
+func compress(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f32) {
+    var side: usize = 0
+    if s.Sidechain != 0 {
+        side = left.len
+        run_filters(s, key_l[at..at + side], key_r[at..at + side])
+    }
+    var unused: [1]f32
+    let valid = effectsdsp.Compress(
+        left,
+        right,
+        key_l[at..at + side],
+        key_r[at..at + side],
+        s.Rms[..s.RmsLen],
+        unused[..0],
+        &mut s.Detector,
+        &s.Comp,
+    )
+    if valid != left.len {
+        fx_fault = true
+    }
+}
+
+func prepare_deesser(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let k = math.TanRadiansF64(3.141592653589793 * p.Frequency / sr)
+    let b = 1.0 / (1.0 + k)
+    s.Deess = effectsdsp.DeessParams.{
+        B0: b,
+        B1: -b,
+        A1: (k - 1.0) / (k + 1.0),
+        DetectorAttack: 1.0 - math.ExpF64(-1.0 / (0.0002 * sr)),
+        DetectorRelease: 1.0 - math.ExpF64(-1.0 / (0.01 * sr)),
+        Threshold: p.Threshold,
+        Range: p.Range,
+        Slope: 1.0 - 1.0 / p.Ratio,
+        Attack: 1.0 - math.ExpF64(-1.0 / (p.Attack * 0.001 * sr)),
+        Release: 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr)),
+        Mix: p.Mix,
+        Sweep: 256,
+    }
+}

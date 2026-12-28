@@ -1,0 +1,100 @@
+pkg cicada.schedule
+
+func find_group(name: str) -> usize {
+    for i in 0..group_count {
+        if source_text(buses[3 + i].Name) == name {
+            return i
+        }
+    }
+    return group_count
+}
+
+func GroupCount() -> usize {
+    return group_count
+}
+
+func Group(index: usize) -> Bus {
+    if index >= group_count {
+        return Bus.{  }
+    }
+    return buses[3 + index]
+}
+
+func GroupCountStages(index: usize) -> usize {
+    if index >= group_count {
+        return 0
+    }
+    return group_chains[index].Count
+}
+
+func GroupLatency(index: usize) -> usize {
+    if index >= group_count {
+        return 0
+    }
+    return group_latency[index]
+}
+
+func GroupInsert(index: usize, stage: usize) -> Insert {
+    if stage >= GroupCountStages(index) {
+        return Insert.{  }
+    }
+    var p = insert_params(group_chains[index].Stages[stage])
+    p.Latency = group_chains[index].Latencies[stage]
+    p.KeyDelay = group_chains[index].KeyDelay[stage]
+    return p
+}
+
+// Resolve group sends from the track before its direct-output delay.
+// Group inputs align to the longest path less the group's own latency.
+func group_latencies(total: []usize, master: usize) -> bool {
+    for group in 0..group_count {
+        var latency: usize = 0
+        for i in 0..group_chains[group].Count {
+            let p = effects[group_chains[group].Stages[i]].Params
+            var d = stage_latency(&p)
+            if p.Sidechain != 0 && total[p.Sidechain - 1] > latency {
+                d += total[p.Sidechain - 1] - latency
+            }
+            group_chains[group].Latencies[i] = d
+            latency += d
+        }
+        group_latency[group] = latency
+    }
+    var longest: usize = 0
+    for t in 0..track_count {
+        var d: usize = 0
+        let r = routes[t]
+        if r.Group != 0 {
+            d = group_latency[r.Group - 1]
+        }
+        for j in 0..r.Count {
+            let id = r.Targets[j]
+            if id >= 2 && group_latency[id - 2] > d {
+                d = group_latency[id - 2]
+            }
+        }
+        if total[t] + d > longest {
+            longest = total[t] + d
+        }
+    }
+    for group in 0..group_count {
+        if group_latency[group] > longest {
+            longest = group_latency[group]
+        }
+    }
+    if longest + master > 960 {
+        return reject("combined insert latency exceeds 960 frames")
+    }
+    for g in 0..group_count {
+        var at = longest - group_latency[g]
+        for j in 0..group_chains[g].Count {
+            let p = effects[group_chains[g].Stages[j]].Params
+            let delay = group_chains[g].Latencies[j]
+            if p.Sidechain != 0 {
+                group_chains[g].KeyDelay[j] = at + delay - stage_latency(&p) - total[p.Sidechain - 1]
+            }
+            at += delay
+        }
+    }
+    return true
+}

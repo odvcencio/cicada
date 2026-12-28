@@ -1,0 +1,96 @@
+pkg cicada.schedule
+
+func gate_setting(p: &mut Insert, key: str, v: f64, db: bool, ms: bool, plain: bool) -> u32 {
+    if key == "threshold" && db && v >= -80.0 && v <= 0.0 {
+        p.Threshold = v
+        return 1
+    }
+    if key == "range" && db && v >= 0.0 && v <= 90.0 {
+        p.Range = v
+        return 2
+    }
+    if key == "ratio" && plain && v >= 1.0 && v <= 100.0 {
+        p.Ratio = v
+        return 4
+    }
+    if key == "hysteresis" && db && v >= 0.0 && v <= 12.0 {
+        p.Hysteresis = v
+        return 8
+    }
+    if key == "attack" && ms && v >= 0.05 && v <= 250.0 {
+        p.Attack = v
+        return 16
+    }
+    if key == "release" && ms && v >= 5.0 && v <= 4000.0 {
+        p.Release = v
+        return 32
+    }
+    if key == "hold" && ms && v >= 0.0 && v <= 2000.0 {
+        p.Hold = v
+        return 64
+    }
+    if key == "lookahead" && ms && v >= 0.0 && v <= 10.0 {
+        p.Lookahead = v
+        return 256
+    }
+    return 0
+}
+
+// The later of the key tap and gate input sets the origin of the
+// lookahead. Resolve whole chains before allocating any render space.
+func stage_latency(p: &Insert) -> usize {
+    if p.Kind == Drive {
+        return 21
+    }
+    if p.Kind == Limiter {
+        let frames = p.Lookahead * (sample_rate as f64) / 1000.0
+        let n = frames as usize
+        if (n as f64) < frames {
+            return n + 65
+        }
+        return n + 64
+    }
+    if p.Kind == AmpCab {
+        return 31
+    }
+    if p.Kind == Clipper && p.Oversample {
+        return 31
+    }
+    if p.Kind == Gate {
+        return (p.Lookahead * (sample_rate as f64) / 1000.0 + 0.5) as usize
+    }
+    return 0
+}
+
+func chain_latencies() -> bool {
+    var master: usize = 0
+    for i in 0..master_chain.Count {
+        let d = stage_latency(&effects[master_chain.Stages[i]].Params)
+        master_chain.Latencies[i] = d
+        master += d
+    }
+    var total: [16]usize
+    for i in 0..track_count {
+        let t = order[i]
+        for j in 0..chains[t].Count {
+            let p = effects[chains[t].Stages[j]].Params
+            var latency = stage_latency(&p)
+            if p.Kind == Gate {
+                if p.Sidechain != 0 {
+                    let key = total[p.Sidechain - 1]
+                    if key > total[t] {
+                        latency += key - total[t]
+                    } else {
+                        chains[t].KeyDelay[j] = total[t] - key
+                    }
+                }
+            }
+            chains[t].Latencies[j] = latency
+            total[t] += latency
+            if master + total[t] > 960 {
+                return reject("combined insert latency exceeds 960 frames")
+            }
+        }
+    }
+    return group_latencies(total[..], master)
+}

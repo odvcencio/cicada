@@ -1,0 +1,704 @@
+// Effect declarations can follow their users. Resolve the names after
+// reading the whole score and keep a separate ordered chain per track.
+pkg cicada.schedule
+
+import lib.text
+
+struct Insert {
+    Index: usize,
+    Latency: usize,
+    KeyDelay: usize,
+    Ceiling: f64,
+    Range: f64,
+    Hysteresis: f64,
+    Hold: f64,
+    Lookahead: f64,
+    Bands: [4]Band,
+    KeyHigh: f64,
+    KeyLow: f64,
+    Wow: f64,
+    Flutter: f64,
+    Saturation: f64,
+    Frequency: f64,
+    Gain: f64,
+    Tone: f64,
+    TimeMs: f64,
+    Beats: f64,
+    Feedback: f64,
+    Damp: f64,
+    Width: f64,
+    Highpass: f64,
+    Threshold: f64,
+    Ratio: f64,
+    Knee: f64,
+    Attack: f64,
+    Release: f64,
+    Makeup: f64,
+    Sidechain: usize,
+    Size: f64,
+    Decay: f64,
+    Predelay: f64,
+    Rate: f64,
+    Mix: f64,
+    Amount: f64,
+    BassMono: f64,
+    MonoGuard: f64,
+    Drive: f64,
+    Output: f64,
+    Depth: f64,
+    Spread: f64,
+    Cabinet: u32,
+    Voices: u32,
+    Channel: u32,
+    Kind: u32,
+    Shape: u32,
+    Bits: u32,
+    Crush: bool,
+    Oversample: bool,
+    Soft: bool,
+    Ping: bool,
+    Automatic: bool,
+    Rms: bool,
+    Dynamic: bool,
+    Bypass: bool,
+}
+
+struct Effect {
+    NameNode: usize,
+    Params: Insert,
+    Used: bool,
+    Legacy: bool,
+    MixSet: bool,
+}
+
+struct Chain {
+    Value: usize,
+    Stages: [8]usize,
+    Latencies: [8]usize,
+    KeyDelay: [8]usize,
+    Count: usize,
+}
+
+var effects: [128]Effect
+
+var effect_count: usize
+
+var chains: [16]Chain
+
+func InsertCount(track: usize) -> usize {
+    if track >= Tracks() {
+        return 0
+    }
+    return chains[track].Count
+}
+
+func TrackInsert(track: usize, stage: usize) -> Insert {
+    if stage >= InsertCount(track) {
+        return Insert.{  }
+    }
+    var p = insert_params(chains[track].Stages[stage])
+    p.Latency = chains[track].Latencies[stage]
+    p.KeyDelay = chains[track].KeyDelay[stage]
+    return p
+}
+
+// A delay or reverb defaults to quarter wet as an insert and fully
+// wet as a return. Preserve an explicit mix, including zero.
+func insert_params(index: usize) -> Insert {
+    var p = effects[index].Params
+    if !effects[index].MixSet && (p.Kind == Delay || p.Kind == Reverb || p.Kind == Tape) {
+        p.Mix = 0.25
+    }
+    return p
+}
+
+func find_effect(name: str) -> usize {
+    for i in 0..effect_count {
+        if source_text(effects[i].NameNode) == name {
+            return i
+        }
+    }
+    return effect_count
+}
+
+const Crush: u32 = 1
+
+const Width: u32 = 2
+
+const Drive: u32 = 3
+
+const Delay: u32 = 4
+
+const Comp: u32 = 5
+
+const Reverb: u32 = 6
+
+const Eq: u32 = 7
+
+const Gate: u32 = 8
+
+const Clipper: u32 = 9
+
+const Limiter: u32 = 10
+
+const Deesser: u32 = 11
+
+const Tape: u32 = 12
+
+const Chorus: u32 = 13
+
+const AmpCab: u32 = 14
+
+func effect_defaults(kind: str) -> Insert {
+    if kind == "bitcrush" {
+        return Insert.{ Kind: Crush, Crush: true, Bits: 12, Rate: 26040.0, Mix: 1.0 }
+    }
+    if kind == "width" {
+        return Insert.{ Kind: Width, Amount: 1.0 }
+    }
+    if kind == "deesser" {
+        return Insert.{
+            Kind: Deesser,
+            Frequency: 6000.0,
+            Threshold: -24.0,
+            Ratio: 4.0,
+            Range: 9.0,
+            Attack: 1.0,
+            Release: 80.0,
+            Mix: 1.0,
+        }
+    }
+    if kind == "ampcab" {
+        return Insert.{ Kind: AmpCab, Drive: 0.35, Tone: 0.5 }
+    }
+    if kind == "chorus" {
+        return Insert.{ Kind: Chorus, Voices: 3, Rate: 0.6, Depth: 3.0, Spread: 1.0, Mix: 0.5 }
+    }
+    if kind == "tape" {
+        return Insert.{
+            Kind: Tape,
+            Beats: 0.5,
+            Feedback: 0.4,
+            Wow: 0.4,
+            Flutter: 0.2,
+            Saturation: 0.3,
+            Damp: 5000.0,
+            Mix: 1.0,
+        }
+    }
+    if kind == "limiter" {
+        return Insert.{ Kind: Limiter, Ceiling: -1.0, Lookahead: 3.0, Release: 100.0 }
+    }
+    if kind == "clipper" {
+        return Insert.{ Kind: Clipper, Mix: 1.0, Oversample: true, Knee: 3.0 }
+    }
+    if kind == "gate" {
+        return Insert.{
+            Kind: Gate,
+            Threshold: -40.0,
+            Range: 60.0,
+            Ratio: 100.0,
+            Hysteresis: 3.0,
+            Attack: 1.0,
+            Hold: 50.0,
+            Release: 120.0,
+        }
+    }
+    if kind == "eq" {
+        return Insert.{ Kind: Eq, Attack: 5.0, Release: 80.0 }
+    }
+    if kind == "drive" {
+        return Insert.{ Kind: Drive, Tone: 12000.0, Mix: 1.0 }
+    }
+    if kind == "delay" {
+        return Insert.{ Kind: Delay, Beats: 0.5, Feedback: 0.35, Damp: 6000.0, Width: 1.0, Mix: 1.0 }
+    }
+    if kind == "comp" {
+        return Insert.{
+            Kind: Comp,
+            Threshold: -18.0,
+            Ratio: 4.0,
+            Knee: 6.0,
+            Attack: 10.0,
+            Release: 100.0,
+            Automatic: true,
+            Mix: 1.0,
+        }
+    }
+    if kind == "reverb" {
+        return Insert.{ Kind: Reverb, Size: 1.0, Decay: 2400.0, Damp: 8000.0, Highpass: 120.0, Mix: 1.0 }
+    }
+    return Insert.{  }
+}
+
+// Durations in quarter-note beats. T denotes a triplet, a dot adds half.
+func echo_beats(value: str) -> f64 {
+    if value == "1/32T" {
+        return 1.0 / 12.0
+    }
+    if value == "1/32" {
+        return 0.125
+    }
+    if value == "1/32." {
+        return 0.1875
+    }
+    if value == "1/16T" {
+        return 1.0 / 6.0
+    }
+    if value == "1/16" {
+        return 0.25
+    }
+    if value == "1/16." {
+        return 0.375
+    }
+    if value == "1/8T" {
+        return 1.0 / 3.0
+    }
+    if value == "1/8" {
+        return 0.5
+    }
+    if value == "1/8." || value == "3/16" {
+        return 0.75
+    }
+    if value == "1/4T" {
+        return 2.0 / 3.0
+    }
+    if value == "1/4" {
+        return 1.0
+    }
+    if value == "1/4." || value == "3/8" {
+        return 1.5
+    }
+    if value == "1/2T" {
+        return 4.0 / 3.0
+    }
+    if value == "1/2" {
+        return 2.0
+    }
+    if value == "1/2." {
+        return 3.0
+    }
+    return 0.0
+}
+
+func effect_setting(p: &mut Insert, key: str, value: str, node: usize) -> u32 {
+    if p.Kind == Clipper {
+        if key == "shape" && (value == "soft" || value == "hard") {
+            p.Soft = value == "soft"
+            return 1
+        }
+        if key == "oversample" && (value == "on" || value == "off") {
+            p.Oversample = value == "on"
+            return 2
+        }
+    }
+    if p.Kind == AmpCab && key == "bypass" && (value == "off" || value == "on" || value == "true" || value == "false") {
+        p.Bypass = value == "on" || value == "true"
+        return 16
+    }
+    if p.Kind == Eq {
+        if key == "sidechain" {
+            p.Sidechain = node
+            return 1u32 << 25
+        }
+        return eq_setting(p, key, value)
+    }
+    if p.Kind == Drive && key == "shape" {
+        if value == "soft" {
+            p.Shape = 0
+        } else if value == "hard" {
+            p.Shape = 1
+        } else if value == "fold" {
+            p.Shape = 2
+        } else if value == "diode" {
+            p.Shape = 3
+        } else {
+            return 0
+        }
+        return 1
+    }
+    if p.Kind == Delay || p.Kind == Tape {
+        if key == "time" {
+            p.Beats = echo_beats(value)
+            if p.Beats != 0.0 {
+                return 1
+            }
+        }
+        if p.Kind == Delay && key == "pingpong" && (value == "true" || value == "false" || value == "on" || value == "off") {
+            p.Ping = value == "true" || value == "on"
+            return 8
+        }
+        if key == "highpass" && value == "off" {
+            p.Highpass = 0.0
+            return 32
+        }
+    }
+    if p.Kind == Comp || p.Kind == Gate {
+        if key == "sidechain" {
+            p.Sidechain = node
+            return 128
+        }
+        if key == "key_highpass" && value == "off" {
+            return 512
+        }
+        if key == "key_lowpass" && value == "off" {
+            return 1024
+        }
+    }
+    if p.Kind == Comp {
+        if key == "makeup" && value == "auto" {
+            p.Automatic = true
+            return 32
+        }
+        if key == "detect" && (value == "rms" || value == "peak") {
+            p.Rms = value == "rms"
+            return 64
+        }
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed > value.len {
+        return 0
+    }
+    let suffix = str.slice(value, n.consumed, value.len)
+    var v = n.val
+    let hz = suffix == "Hz" || suffix == "hz" || suffix == "kHz" || suffix == "khz"
+    let plain = suffix == "" || suffix == "%"
+    if suffix == "kHz" || suffix == "khz" || suffix == "s" {
+        let parsed = text.ParseF64Scaled(value.bytes()[..n.consumed], 3)
+        if !parsed.ok {
+            return 0
+        }
+        v = parsed.val
+    } else if suffix == "%" {
+        let parsed = text.ParseF64Scaled(value.bytes()[..n.consumed], -2)
+        if !parsed.ok {
+            return 0
+        }
+        v = parsed.val
+    }
+    let millis = suffix == "ms" || suffix == "s"
+    let db = suffix == "dB" || suffix == "db"
+    if p.Kind == Comp || p.Kind == Gate {
+        if key == "key_highpass" && hz && v >= 20.0 && v <= 2000.0 {
+            p.KeyHigh = v
+            return 512
+        }
+        if key == "key_lowpass" && hz && v >= 200.0 && v <= 20000.0 {
+            p.KeyLow = v
+            return 1024
+        }
+    }
+    if p.Kind == AmpCab {
+        if key == "drive" && plain && v >= 0.0 && v <= 1.0 {
+            p.Drive = v
+            return 1
+        }
+        if key == "tone" && plain && v >= 0.0 && v <= 1.0 {
+            p.Tone = v
+            return 2
+        }
+        if key == "output" && db && v >= -24.0 && v <= 12.0 {
+            p.Output = v
+            return 4
+        }
+        if key == "cabinet" && suffix == "" && v >= 0.0 && v <= 2.0 && ((v as u32) as f64) == v {
+            p.Cabinet = v as u32
+            return 8
+        }
+        return 0
+    }
+    if p.Kind == Chorus {
+        if key == "voices" && suffix == "" && v >= 1.0 && v <= 3.0 && ((v as u32) as f64) == v {
+            p.Voices = v as u32
+            return 1
+        }
+        if key == "rate" && hz && v >= 0.05 && v <= 5.0 {
+            p.Rate = v
+            return 2
+        }
+        if key == "depth" && millis && v >= 0.0 && v <= 8.0 {
+            p.Depth = v
+            return 4
+        }
+        if key == "spread" && plain && v >= 0.0 && v <= 1.0 {
+            p.Spread = v
+            return 8
+        }
+    }
+    if p.Kind == Limiter {
+        if key == "ceiling" && (suffix == "dBTP" || suffix == "dbtp") && v >= -12.0 && v <= 0.0 {
+            p.Ceiling = v
+            return 1
+        }
+        if key == "lookahead" && millis && v >= 1.0 && v <= 10.0 {
+            p.Lookahead = v
+            return 2
+        }
+        if key == "release" && millis && v >= 20.0 && v <= 1000.0 {
+            p.Release = v
+            return 4
+        }
+        return 0
+    }
+    if p.Kind == Clipper {
+        if key == "ceiling" && db && v >= -24.0 && v <= 12.0 {
+            p.Ceiling = v
+            return 4
+        }
+        if key == "knee" && db && v >= 0.0 && v <= 12.0 {
+            p.Knee = v
+            return 8
+        }
+    }
+    if p.Kind == Gate {
+        return gate_setting(p, key, v, db, millis, suffix == "")
+    }
+    if p.Kind != Width && p.Kind != Tape && key == "mix" && plain && v >= 0.0 && v <= 1.0 {
+        p.Mix = v
+        return 256
+    }
+    if p.Kind == Drive {
+        if key == "gain" && db && v >= 0.0 && v <= 36.0 {
+            p.Gain = v
+            return 2
+        }
+        if key == "tone" && hz && v >= 1000.0 && v <= 20000.0 {
+            p.Tone = v
+            return 4
+        }
+    } else if p.Kind == Deesser {
+        if key == "frequency" && hz && v >= 2000.0 && v <= 12000.0 {
+            p.Frequency = v
+            return 1
+        }
+        if key == "threshold" && db && v >= -60.0 && v <= 0.0 {
+            p.Threshold = v
+            return 2
+        }
+        if key == "ratio" && plain && v >= 1.0 && v <= 20.0 {
+            p.Ratio = v
+            return 4
+        }
+        if key == "range" && db && v >= 0.0 && v <= 24.0 {
+            p.Range = v
+            return 8
+        }
+        if key == "attack" && millis && v >= 0.1 && v <= 20.0 {
+            p.Attack = v
+            return 16
+        }
+        if key == "release" && millis && v >= 10.0 && v <= 500.0 {
+            p.Release = v
+            return 32
+        }
+    } else if p.Kind == Delay || p.Kind == Tape {
+        if p.Kind == Tape && plain && v >= 0.0 && v <= 1.0 {
+            if key == "wow" {
+                p.Wow = v
+                return 8
+            }
+            if key == "flutter" {
+                p.Flutter = v
+                return 16
+            }
+            if key == "saturation" {
+                p.Saturation = v
+                return 64
+            }
+        }
+        if key == "time" && millis && v >= 1.0 && v <= 2000.0 {
+            p.TimeMs = v
+            return 1
+        }
+        if key == "feedback" && plain && v >= 0.0 && v <= 0.95 {
+            p.Feedback = v
+            return 2
+        }
+        if key == "damp" && hz && v >= 1000.0 && v <= 16000.0 {
+            p.Damp = v
+            return 4
+        }
+        if p.Kind == Delay && key == "width" && plain && v >= 0.0 && v <= 1.0 {
+            p.Width = v
+            return 16
+        }
+        if key == "highpass" && hz && v >= 20.0 && v <= 2000.0 {
+            p.Highpass = v
+            return 32
+        }
+    } else if p.Kind == Comp {
+        if key == "threshold" && db && v >= -60.0 && v <= 0.0 {
+            p.Threshold = v
+            return 1
+        }
+        if key == "ratio" && suffix == "" && v >= 1.0 && v <= 100.0 {
+            p.Ratio = v
+            return 2
+        }
+        if key == "knee" && db && v >= 0.0 && v <= 12.0 {
+            p.Knee = v
+            return 4
+        }
+        if key == "attack" && millis && v >= 0.01 && v <= 100.0 {
+            p.Attack = v
+            return 8
+        }
+        if key == "release" && millis && v >= 10.0 && v <= 1000.0 {
+            p.Release = v
+            return 16
+        }
+        if key == "makeup" && db && v >= -24.0 && v <= 24.0 {
+            p.Automatic = false
+            p.Makeup = v
+            return 32
+        }
+    } else if p.Kind == Reverb {
+        if key == "size" && plain && v >= 0.5 && v <= 1.5 {
+            p.Size = v
+            return 1
+        }
+        if key == "decay" && millis && v >= 300.0 && v <= 12000.0 {
+            p.Decay = v
+            return 2
+        }
+        if key == "damp" && hz && v >= 2000.0 && v <= 16000.0 {
+            p.Damp = v
+            return 4
+        }
+        if key == "highpass" && hz && v >= 40.0 && v <= 400.0 {
+            p.Highpass = v
+            return 8
+        }
+        if key == "predelay" && millis && v >= 0.0 && v <= 200.0 {
+            p.Predelay = v
+            return 16
+        }
+    } else if p.Kind == Crush {
+        if key == "bits" && plain && v >= 4.0 && v <= 16.0 && ((v as u32) as f64) == v {
+            p.Bits = v as u32
+            return 1
+        }
+        if key == "rate" && hz && v >= 2000.0 && v <= 48000.0 {
+            p.Rate = v
+            return 2
+        }
+    } else {
+        if key == "amount" && plain && v >= 0.0 && v <= 2.0 {
+            p.Amount = v
+            return 1
+        }
+        if key == "bass_mono" && ((hz && v >= 20.0 && v <= 500.0) || (v == 0.0 && (plain || hz))) {
+            p.BassMono = v
+            return 2
+        }
+        if key == "mono_guard" && ((db && v >= 1.0 && v <= 12.0) || (v == 0.0 && (plain || db))) {
+            p.MonoGuard = v
+            return 4
+        }
+    }
+    return 0
+}
+
+func add_effect(node: usize, edition: u32) -> bool {
+    let id = child(node, 0)
+    let name = source_text(id)
+    if effect_count >= effects.len {
+        return reject("more than 128 effects")
+    }
+    if find_effect(name) != effect_count || name == "music" || name == "sfx" {
+        return reject("duplicate or reserved effect name")
+    }
+    var i = tree[id].After
+    var kind = name
+    let legacy = i >= tree[node].After || (tree[i].Kind != N_IDENTIFIER && tree[i].Kind != N_QUALIFIED_NAME)
+    var preset = 0usize
+    if !legacy {
+        kind = source_text(i)
+        preset = find_preset(kind)
+        if preset != 0 {
+            kind = source_text(find_setting(preset, "instrument", false))
+        }
+        if kind.starts_with("builtin.") {
+            kind = str.slice(kind, 8, kind.len)
+        }
+        i = tree[i].After
+    } else if edition == 2 {
+        return reject("edition 2 requires an explicit effect kind")
+    }
+    var p = effect_defaults(kind)
+    if p.Kind == 0 {
+        return reject("unsupported insert effect")
+    }
+    var seen = 0u32
+    // The instance can replace one inherited value. Repeating a field
+    // within either declaration is still an error.
+    if preset != 0 {
+        var item = tree[child(preset, 0)].After
+        while item < tree[preset].After {
+            let field = source_text(child(item, 0))
+            if field != "instrument" && find_setting(node, field, false) == 0 {
+                let value = child(item, 1)
+                let bit = effect_setting(&mut p, field, source_text(value), value)
+                if bit == 0 || (seen & bit) != 0 {
+                    return reject("invalid effect preset parameter")
+                }
+                seen = seen | bit
+            }
+            item = tree[item].After
+        }
+    }
+    while i < tree[node].After {
+        if tree[i].Kind != N_PARAM_DECL {
+            return reject("expected an effect parameter")
+        }
+        let bit = effect_setting(&mut p, source_text(child(i, 0)), source_text(child(i, 1)), child(i, 1))
+        if bit == 0 || (seen & bit) != 0 {
+            return reject("invalid or repeated insert parameter")
+        }
+        seen = seen | bit
+        i = tree[i].After
+    }
+    p.Index = effect_count
+    if p.Kind == Eq && !valid_eq(&p) {
+        return false
+    }
+    effects[effect_count] = Effect.{ NameNode: id, Params: p, Legacy: legacy, MixSet: (seen & 256) != 0 }
+    effect_count += 1
+    return true
+}
+
+func bind_inserts() -> bool {
+    for track in 0..track_count {
+        let value = chains[track].Value
+        if value == 0 || source_text(value) == "none" {
+            continue
+        }
+        var i = child(value, 0)
+        if tree[i].Kind == N_INSERT_CHAIN {
+            i = child(i, 0)
+        }
+        if i == 0 {
+            return reject("empty insert chain")
+        }
+        while i < tree[value].After {
+            let count = chains[track].Count
+            if count >= 8 {
+                return reject("more than eight inserts on a track")
+            }
+            let fx = find_effect(source_text(i))
+            if fx == effect_count {
+                return reject("unknown track insert")
+            }
+            for j in 0..count {
+                if chains[track].Stages[j] == fx {
+                    return reject("repeated track insert")
+                }
+            }
+            effects[fx].Used = true
+            chains[track].Stages[count] = fx
+            chains[track].Count = count + 1
+            i = tree[i].After
+        }
+    }
+    return bind_routes()
+}

@@ -1,0 +1,113 @@
+// When there are keyed inserts, keep each track's input for the current
+// page. Resolve the dependency graph, then sum in declaration order.
+pkg cicada.engine
+
+import cicada.schedule
+
+const TrackPage: usize = 66496
+
+var scratch_l: [66496]f32
+
+var scratch_r: [66496]f32
+
+var raw_l: [1063936]f32
+
+var raw_r: [1063936]f32
+
+var fader_l: [1063936]f32
+
+var fader_r: [1063936]f32
+
+func clear_keyed(count: usize) {
+    for track in 0..schedule.Tracks() {
+        if !schedule.Muted(track) {
+            continue
+        }
+        let base = track * TrackPage
+        for i in 0..count {
+            raw_l[base + i] = 0.0
+            raw_r[base + i] = 0.0
+            fader_l[base + i] = 0.0
+            fader_r[base + i] = 0.0
+        }
+    }
+}
+
+func finish_track(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: f32, gr: f32) {
+    apply_strip(track, left, right)
+    if schedule.HasKeys() {
+        let base = track * TrackPage + at
+        for i in 0..left.len {
+            raw_l[base + i] = left[i]
+            raw_r[base + i] = right[i]
+            fader_l[base + i] = gl
+            fader_r[base + i] = gr
+        }
+        return
+    }
+    apply_inserts(track, left, right)
+    finish_strip(track, left, right)
+    mix_routed(track, at, left, right, gl, gr)
+}
+
+func capture_key(track: usize, count: usize, gate: bool) {
+    let base = track * TrackPage
+    // The gate listens before alignment and fader, including muted
+    // sources. Compressors hear an aligned, post-fader track instead.
+    let n = latency_max - aligned[track].Latency
+    for i in 0..count {
+        if gate {
+            key_l[i] = raw_l[base + i]
+            key_r[i] = raw_r[base + i]
+        } else if schedule.Muted(track) {
+            key_l[i] = 0.0
+            key_r[i] = 0.0
+        } else if i < n {
+            let index = (aligned[track].At + i) % n
+            key_l[i] = aligned[track].Left[index] * fader_l[base + i]
+            key_r[i] = aligned[track].Right[index] * fader_r[base + i]
+        } else {
+            key_l[i] = raw_l[base + i - n] * fader_l[base + i]
+            key_r[i] = raw_r[base + i - n] * fader_r[base + i]
+        }
+    }
+}
+
+func finish_keyed(count: usize) {
+    for i in 0..schedule.Tracks() {
+        let track = schedule.KeyOrder(i)
+        let base = track * TrackPage
+        apply_inserts(track, raw_l[base..base + count], raw_r[base..base + count])
+        finish_strip(track, raw_l[base..base + count], raw_r[base..base + count])
+    }
+    // The music-bus detector has its own post-fader key. Discard the
+    // final insert detector's temporary signal before mixing.
+    if music_stage.Sidechain != 0 {
+        for i in 0..count {
+            key_l[i] = 0.0
+            key_r[i] = 0.0
+        }
+    }
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            continue
+        }
+        let base = track * TrackPage
+        var at: usize = 0
+        while at < count {
+            let gl = fader_l[base + at]
+            let gr = fader_r[base + at]
+            var end = at + 1
+            while end < count && fader_l[base + end] == gl && fader_r[base + end] == gr {
+                end += 1
+            }
+            // Keep the unaligned signal available for later group gate keys.
+            for j in at..end {
+                scratch_l[j] = raw_l[base + j]
+                scratch_r[j] = raw_r[base + j]
+            }
+            mix_routed(track, at, scratch_l[at..end], scratch_r[at..end], gl, gr)
+            at = end
+        }
+    }
+}

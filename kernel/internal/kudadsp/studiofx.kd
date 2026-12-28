@@ -1,0 +1,732 @@
+// Studio sends. History lives in caller-owned rings, including the original
+// predelays and diffusers shared across transitions to the legacy reverb.
+pkg studiofxdsp
+
+import std.math
+
+@repr(c)
+struct StereoSample {
+    Left: f64
+    Right: f64
+}
+
+@repr(c)
+struct OctaveGrain {
+    Phase: f64
+    Step: f64
+    Length: f64
+    Low: [2]f64
+    Input: [2]f64
+    Output: [2]f64
+    Lowpass: f64
+    Highpass: f64
+    Head: u32
+}
+
+func advance_grain(g: &mut OctaveGrain, size: usize) {
+    g.Phase = g.Phase + g.Step
+    if g.Phase >= 1.0 { g.Phase = g.Phase - 1.0 }
+    g.Head = g.Head + 1
+    if (g.Head as usize) == size { g.Head = 0 }
+}
+
+func window(hann: []f64, phase: f64) -> f64 {
+    let u = phase*1024.0
+    var i = u as usize
+    if i >= 1024 { i = 1023 }
+    return hann[i] + (hann[i+1]-hann[i])*(u-(i as f64))
+}
+
+func grain_read(bank: []f64, head: u32, delay: f64) -> f64 {
+    var x = (head as f64) - delay
+    if x < 0.0 { x = x + (bank.len as f64) }
+    var i = x as usize
+    if i >= bank.len { i = i - bank.len }
+    var j = i+1
+    if j >= bank.len { j = 0 }
+    return bank[i] + (bank[j]-bank[i])*(x-(i as f64))
+}
+
+// Two overlapping Hann grains share the same phase. Only the delay uses
+// the leading gap and the stereo offset on the second channel.
+func octave(g: &mut OctaveGrain, hann: []f64, l: []mut f64, r: []mut f64,
+            x: f64, y: f64, gap: f64, offset: f64) {
+    l[g.Head] = math.TanhPadeF64(x)
+    r[g.Head] = math.TanhPadeF64(y)
+    let a = g.Phase
+    var b = a + 0.5
+    if b >= 1.0 { b = b - 1.0 }
+    let u = (1.0-a)*g.Length + gap
+    let v = (1.0-b)*g.Length + gap
+    let w0 = window(hann, a)
+    let w1 = window(hann, b)
+    let pl = grain_read(l, g.Head, u)*w0 + grain_read(l, g.Head, v)*w1
+    let pr = grain_read(r, g.Head, u+offset)*w0 + grain_read(r, g.Head, v+offset)*w1
+    g.Low[0] = g.Low[0] + (pl-g.Low[0])*g.Lowpass
+    g.Low[1] = g.Low[1] + (pr-g.Low[1])*g.Lowpass
+    for ch in 0..2 {
+        g.Output[ch] = g.Highpass*(g.Output[ch] + g.Low[ch] - g.Input[ch])
+        g.Input[ch] = g.Low[ch]
+    }
+    advance_grain(g, l.len)
+}
+
+@repr(c)
+struct ReverbHead {
+    Base: u32
+    Size: u32
+    Pos: u32
+}
+
+@repr(c)
+struct StudioReverb {
+    Phase: [8]f64
+    Low: [8]f64
+    Damper: [8]f64
+    High: [8]f64
+    BassGain: [8]f64
+    MidGain: [8]f64
+    EarlyLP: [2]f64
+    Grain: OctaveGrain
+    Damp: f64
+    Highpass: f64
+    Mix: f64
+    Early: f64
+    Diffusion: f64
+    Width: f64
+    Shimmer: f64
+    EarlyDamp: f64
+    PreFade: f64
+    LengthFade: f64
+    Front: [8]ReverbHead
+    Extra: [8]ReverbHead
+    Lines: [8]ReverbHead
+    Pre: u32
+    Reflections: u32
+    Quiet: u32
+    QuietIn: [2]u32
+    Sweep: u32
+    Excited: bool
+}
+
+@repr(c)
+struct StudioRoom {
+    OldLength: [8]f64
+    NewLength: [8]f64
+    Step: [8]f64
+    BassGain: [8]f64
+    MidGain: [8]f64
+    EarlyGain: [12]f64
+    OldPre: f64
+    NewPre: f64
+    Smooth: f64
+    FadeStep: f64
+    Damp: f64
+    Highpass: f64
+    Mix: f64
+    Early: f64
+    Diffusion: f64
+    Width: f64
+    Shimmer: f64
+    EarlyDamp: f64
+    Depth: f64
+    Crossover: f64
+    Taps: [2][12]u32
+    PreSize: u32
+    EarlySize: u32
+    Flush: bool
+}
+
+func step_head(c: &mut ReverbHead) {
+    c.Pos = c.Pos+1
+    if c.Pos == c.Size { c.Pos = 0 }
+}
+
+func tap(bank: []f64, base: u32, size: u32, mut pos: f64) -> f64 {
+    if pos < 0.0 {
+        pos = pos + (size as f64)
+        if pos >= (size as f64) { pos = 0.0 }
+    }
+    let i = pos as u32
+    var j = i+1
+    if j == size { j = 0 }
+    let a = bank[base+i]
+    return a + (bank[base+j]-a)*(pos-(i as f64))
+}
+
+func early_index(head: u32, size: u32, frames: u32) -> u32 {
+    if head < frames { return (head+size)-frames }
+    return head-frames
+}
+
+func predelay(bank: []f64, base: u32, size: u32, head: u32, x: f64, frames: f64) -> f64 {
+    if frames == 0.0 { return x }
+    if frames < 1.0 {
+        var i = head
+        if i == 0 { i = size }
+        return x*(1.0-frames) + bank[base+i-1]*frames
+    }
+    return tap(bank, base, size, (head as f64)-frames)
+}
+
+func diffuse(bank: []mut f64, c: &mut ReverbHead, x: f64, coeff: f64) -> f64 {
+    let i = c.Base+c.Pos
+    let y = bank[i] - coeff*x
+    bank[i] = x + coeff*y
+    step_head(c)
+    return y
+}
+
+func advance_pre(s: &mut StudioReverb, p: &StudioRoom) {
+    s.Pre = s.Pre+1
+    if s.Pre == p.PreSize {
+        s.Pre = 0
+        if p.Flush { s.Mix = math.FlushSubnormalF64(s.Mix) }
+    }
+    if s.PreFade < 1.0 { s.PreFade = math.min(1.0, s.PreFade+p.FadeStep) }
+}
+
+func advance_room(s: &mut StudioReverb, p: &StudioRoom, grain_size: usize) {
+    advance_pre(s, p)
+    s.Reflections = s.Reflections+1
+    if s.Reflections == p.EarlySize { s.Reflections = 0 }
+    if s.LengthFade < 1.0 { s.LengthFade = math.min(1.0, s.LengthFade+p.FadeStep) }
+    for j in 0..8 {
+        step_head(&mut s.Front[j])
+        step_head(&mut s.Extra[j])
+        step_head(&mut s.Lines[j])
+        s.Phase[j] = s.Phase[j] + p.Step[j]
+        if s.Phase[j] >= 2.0 { s.Phase[j] = s.Phase[j] - 2.0 }
+        s.BassGain[j] = s.BassGain[j] + (p.BassGain[j]-s.BassGain[j])*p.Smooth
+        s.MidGain[j] = s.MidGain[j] + (p.MidGain[j]-s.MidGain[j])*p.Smooth
+    }
+    advance_grain(&mut s.Grain, grain_size)
+}
+
+// Sweep marks a completed frame where the host must flush both active and
+// dormant legacy lines before resuming. Otherwise a short count is a fault.
+@assert_fact(allocates == none)
+@export("studio_reverb_block")
+func StudioReverbBlock(left: []mut f32, right: []mut f32, front: []mut f64, bank: []mut f64,
+                       grain_l: []mut f64, grain_r: []mut f64, hann: []f64,
+                       s: &mut StudioReverb, p: &StudioRoom) -> usize {
+    s.Sweep = 0
+    var offsets: [8]f64
+    var taps: [8]f64
+    var signal: [2]f64
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        s.Damp = s.Damp + (p.Damp-s.Damp)*p.Smooth
+        s.Highpass = s.Highpass + (p.Highpass-s.Highpass)*p.Smooth
+        s.Mix = s.Mix + (p.Mix-s.Mix)*p.Smooth
+        s.Early = s.Early + (p.Early-s.Early)*p.Smooth
+        s.Diffusion = s.Diffusion + (p.Diffusion-s.Diffusion)*p.Smooth
+        s.Width = s.Width + (p.Width-s.Width)*p.Smooth
+        s.Shimmer = s.Shimmer + (p.Shimmer-s.Shimmer)*p.Smooth
+        s.EarlyDamp = s.EarlyDamp + (p.EarlyDamp-s.EarlyDamp)*p.Smooth
+        var sweep: u32 = 0
+        if x == 0.0 && y == 0.0 {
+            if !s.Excited {
+                advance_room(s, p, grain_l.len)
+                left[i] = 0.0
+                right[i] = 0.0
+                continue
+            }
+            s.Quiet = s.Quiet + 1
+            if (s.Quiet & 255) == 0 { sweep = 4 }
+        } else {
+            s.Quiet = 0
+        }
+        if x == 0.0 {
+            s.QuietIn[0] = s.QuietIn[0] + 1
+            if (s.QuietIn[0] & 255) == 0 { sweep = sweep | 1 }
+        }
+        if y == 0.0 {
+            s.QuietIn[1] = s.QuietIn[1] + 1
+            if (s.QuietIn[1] & 255) == 0 { sweep = sweep | 2 }
+        }
+        s.Excited = true
+        bank[s.Reflections] = x
+        bank[p.EarlySize+s.Reflections] = y
+        // Each pair contains one direct and one cross-channel tap. Keep
+        // the original tap order within each channel.
+        let head = s.Reflections
+        let size = p.EarlySize
+        var sum_l = 0.0
+        var sum_r = 0.0
+        for k in 0..6 {
+            let j = 2*k
+            sum_l = sum_l + bank[early_index(head, size, p.Taps[0][j])]*p.EarlyGain[j]
+            sum_r = sum_r + bank[size+early_index(head, size, p.Taps[1][j])]*p.EarlyGain[j]
+            sum_l = sum_l + bank[size+early_index(head, size, p.Taps[0][j+1])]*p.EarlyGain[j+1]
+            sum_r = sum_r + bank[early_index(head, size, p.Taps[1][j+1])]*p.EarlyGain[j+1]
+        }
+        s.EarlyLP[0] = s.EarlyLP[0] + (sum_l-s.EarlyLP[0])*s.EarlyDamp
+        s.EarlyLP[1] = s.EarlyLP[1] + (sum_r-s.EarlyLP[1])*s.EarlyDamp
+        var pl = predelay(front, 0, p.PreSize, s.Pre, x, p.NewPre)
+        var pr = predelay(front, p.PreSize, p.PreSize, s.Pre, y, p.NewPre)
+        if s.PreFade < 1.0 {
+            let old_l = predelay(front, 0, p.PreSize, s.Pre, x, p.OldPre)
+            let old_r = predelay(front, p.PreSize, p.PreSize, s.Pre, y, p.OldPre)
+            pl = old_l*(1.0-s.PreFade) + pl*s.PreFade
+            pr = old_r*(1.0-s.PreFade) + pr*s.PreFade
+        }
+        front[s.Pre] = x
+        front[p.PreSize+s.Pre] = y
+        pl = pl + s.EarlyLP[0]*(0.22*s.Early)
+        pr = pr + s.EarlyLP[1]*(0.22*s.Early)
+        for k in 0..4 {
+            pl = diffuse(front, &mut s.Front[k], pl, s.Diffusion)
+            pr = diffuse(front, &mut s.Front[k+4], pr, s.Diffusion)
+        }
+        for k in 0..4 {
+            pl = diffuse(bank, &mut s.Extra[k], pl, s.Diffusion)
+            pr = diffuse(bank, &mut s.Extra[k+4], pr, s.Diffusion)
+        }
+        signal[0] = pl
+        signal[1] = pr
+        s.Reflections = s.Reflections + 1
+        if s.Reflections == p.EarlySize { s.Reflections = 0 }
+        advance_pre(s, p)
+
+        // All taps must be read before a line is written.
+        for j in 0..8 {
+            offsets[j] = p.Depth*math.SinPiF64(s.Phase[j])
+            s.Phase[j] = s.Phase[j] + p.Step[j]
+            if s.Phase[j] >= 2.0 { s.Phase[j] = s.Phase[j] - 2.0 }
+        }
+        var sum = 0.0
+        var tank_l = 0.0
+        var tank_r = 0.0
+        for j in 0..8 {
+            let mod = offsets[j]
+            let c = &s.Lines[j]
+            var v = tap(bank, c.Base, c.Size, (c.Pos as f64)-(p.NewLength[j]+mod))
+            if s.LengthFade < 1.0 {
+                let old = tap(bank, c.Base, c.Size, (c.Pos as f64)-(p.OldLength[j]+mod))
+                v = old*(1.0-s.LengthFade) + v*s.LengthFade
+            }
+            taps[j] = v
+            sum = sum + v
+            if (j & 1) == 0 { tank_l = tank_l + v } else { tank_r = tank_r + v }
+        }
+        if s.LengthFade < 1.0 { s.LengthFade = math.min(1.0, s.LengthFade+p.FadeStep) }
+        tank_l = tank_l*0.25
+        tank_r = tank_r*0.25
+        var sh_l = 0.0
+        var sh_r = 0.0
+        if s.Shimmer > 1.0e-6 || p.Shimmer > 1.0e-6 {
+            octave(&mut s.Grain, hann, grain_l, grain_r, tank_l, tank_r, 0.0, 0.0)
+            sh_l = s.Grain.Output[0]*(s.Shimmer*0.38)
+            sh_r = s.Grain.Output[1]*(s.Shimmer*0.38)
+        }
+        signal[0] = signal[0]*0.25 + sh_l*0.25
+        signal[1] = signal[1]*0.25 + sh_r*0.25
+        for j in 0..8 {
+            let fb = taps[j] - 0.25*sum
+            let lo = s.Low[j] + (fb-s.Low[j])*p.Crossover
+            s.Low[j] = lo
+            s.BassGain[j] = s.BassGain[j] + (p.BassGain[j]-s.BassGain[j])*p.Smooth
+            s.MidGain[j] = s.MidGain[j] + (p.MidGain[j]-s.MidGain[j])*p.Smooth
+            let decayed = lo*s.BassGain[j] + (fb-lo)*s.MidGain[j]
+            let damp = s.Damper[j] + (decayed-s.Damper[j])*s.Damp
+            let hp = s.High[j] + (damp-s.High[j])*(1.0-s.Highpass)
+            s.Damper[j] = damp
+            s.High[j] = hp
+            let c = &mut s.Lines[j]
+            bank[c.Base+c.Pos] = signal[j & 1] + (damp-hp)
+            step_head(c)
+        }
+        let gain = s.Early*0.9
+        let wet_l = tank_l + s.EarlyLP[0]*gain + sh_l*0.35
+        let wet_r = tank_r + s.EarlyLP[1]*gain + sh_r*0.35
+        let mid = (wet_l+wet_r)*0.5
+        let side = (wet_l-wet_r)*0.5*s.Width
+        let l = x*(1.0-s.Mix) + (mid+side)*s.Mix
+        let r = y*(1.0-s.Mix) + (mid-side)*s.Mix
+        if !(math.abs(l) <= 3.4028234663852886e38 && math.abs(r) <= 3.4028234663852886e38) { return i }
+        if p.Flush {
+            left[i] = math.FlushSubnormalF32(l as f32)
+            right[i] = math.FlushSubnormalF32(r as f32)
+            if sweep != 0 {
+                s.Sweep = sweep
+                return i+1
+            }
+        } else {
+            left[i] = l as f32
+            right[i] = r as f32
+        }
+    }
+    return left.len
+}
+
+@repr(c)
+struct TapeFilter {
+    B0: f64
+    B1: f64
+    B2: f64
+    A1: f64
+    A2: f64
+    Z1: [2]f64
+    Z2: [2]f64
+}
+
+@repr(c)
+struct EchoControls {
+    Feedback: f64
+    Damp: f64
+    Ping: f64
+    Width: f64
+    Mix: f64
+    Coef: f64
+    Amount: f64
+    Spread: f64
+    Duck: f64
+    Drive: f64
+    Bias: f64
+    Wow: f64
+    Flutter: f64
+    Bump: f64
+    Tape: f64
+    BBD: f64
+    Shimmer: f64
+}
+
+@repr(c)
+struct StudioDelay {
+    Values: EchoControls
+    Grain: OctaveGrain
+    Bump: TapeFilter
+    BBD: TapeFilter
+    Fade: f64
+    Low: StereoSample
+    Filter: StereoSample
+    TapeLP: StereoSample
+    DcIn: StereoSample
+    DcOut: StereoSample
+    WetIn: StereoSample
+    WetOut: StereoSample
+    Envelope: f64
+    Wow: [2]u32
+    Flutter: [2]u32
+    Head: u32
+    Frames: u32
+    Excited: bool
+    Highpass: bool
+}
+
+@repr(c)
+struct StudioEcho {
+    Target: EchoControls
+    BBD: TapeFilter
+    Rate: f64
+    Smooth: f64
+    FadeStep: f64
+    Old: f64
+    New: f64
+    Attack: f64
+    Release: f64
+    HeadCoeff: f64
+    DC: f64
+    Lowpass: f64
+    WowStep: [2]u32
+    FlutterStep: [2]u32
+    Flush: bool
+}
+
+@requires("ch < 2")
+func filter(f: &mut TapeFilter, x: f64, ch: usize) -> f64 {
+    let y = f.B0*x + f.Z1[ch]
+    f.Z1[ch] = f.B1*x - f.A1*y + f.Z2[ch]
+    f.Z2[ch] = f.B2*x - f.A2*y
+    return y
+}
+
+func sine(table: []i32, phase: u32) -> i64 {
+    var x = phase & 1073741823
+    if (phase & 1073741824) != 0 { x = 1073741824u32-x }
+    let i = (x >> 20) as usize
+    var a = table[i] as i64
+    if i < 1024 {
+        let b = table[i+1] as i64
+        let f = (x & 1048575) as i64
+        a = a + (((b-a)*f) >> 20)
+    }
+    if (phase >> 31) != 0 { return -a }
+    return a
+}
+
+// The two oscillators on the right are a quarter and half a turn ahead.
+// Mirror the second in Q30 before converting to a real value.
+func motion(table: []i32, a: u32, b: u32, u: f64, v: f64, spread: f64) -> StereoSample {
+    // The quarter-turn pair shares one fractional position. The signed
+    // shift rounds the descending side toward negative infinity.
+    let i = ((a & 1073741823) >> 20) as usize
+    let frac = (a & 1048575) as i64
+    let lo = table[i] as i64
+    let hi = table[1024-i] as i64
+    var x = lo + ((((table[i+1] as i64)-lo)*frac) >> 20)
+    var y = hi + ((((table[1023-i] as i64)-hi)*frac) >> 20)
+    if (a & 1073741824) != 0 {
+        let tmp = x
+        x = y
+        y = -tmp
+    }
+    if (a >> 31) != 0 {
+        x = -x
+        y = -y
+    }
+    let first = (x as f64)/1073741824.0
+    let shifted = (y as f64)/1073741824.0
+    let second = sine(table, b)
+    let mono = u*first + v*((second as f64)/1073741824.0)
+    let wide = u*shifted + v*(((-second) as f64)/1073741824.0)
+    return StereoSample.{Left: mono, Right: mono*(1.0-spread)+wide*spread}
+}
+
+@requires("ch < 2")
+func cubic(ring: [][2]f64, head: u32, frames: f64, ch: usize) -> f64 {
+    let size = ring.len as u32
+    let delay = math.min((size-4) as f64, math.max(3.0, frames))
+    var pos = (head as f64) - delay
+    if pos < 0.0 {
+        pos = pos + (size as f64)
+        if pos >= (size as f64) { pos = 0.0 }
+    }
+    let i = pos as u32
+    let t = pos - (i as f64)
+    var h = i
+    if h == 0 { h = size }
+    var j = i+1
+    if j == size { j = 0 }
+    var k = j+1
+    if k == size { k = 0 }
+    let a = ring[h-1][ch]
+    let b = ring[i][ch]
+    let c = ring[j][ch]
+    let d = ring[k][ch]
+    let c1 = 0.5*(c-a)
+    let c2 = a - 2.5*b + 2.0*c - 0.5*d
+    let c3 = 0.5*(d-a) + 1.5*(b-c)
+    return b + t*(c1 + t*(c2 + t*c3))
+}
+
+func saturate(l: f64, r: f64, drive: f64, bias: f64) -> StereoSample {
+    if bias == 0.0 {
+        return StereoSample.{Left: math.TanhPadeF64(l*drive)/drive, Right: math.TanhPadeF64(r*drive)/drive}
+    }
+    let zero = math.TanhPadeF64(bias*drive)
+    return StereoSample.{
+        Left: (math.TanhPadeF64((l+bias)*drive)-zero)/drive,
+        Right: (math.TanhPadeF64((r+bias)*drive)-zero)/drive
+    }
+}
+
+// The host ends the span at a sweep boundary. Output faults count toward
+// Frames because the input has already been written into the delay line.
+@assert_fact(allocates == none)
+@export("studio_delay_block")
+func StudioDelayBlock(left: []mut f32, right: []mut f32, ring: []mut [2]f64, table: []i32,
+                      grain_l: []mut f64, grain_r: []mut f64, hann: []f64,
+                      s: &mut StudioDelay, p: &StudioEcho) -> usize {
+    let max_new = math.min(p.New*0.06, 0.009*p.Rate)
+    let max_old = math.min(p.Old*0.06, 0.009*p.Rate)
+    let scale_new = math.min(1.0, p.New/(0.012*p.Rate))
+    let scale_old = math.min(1.0, p.Old/(0.012*p.Rate))
+    let v = &mut s.Values
+    let t = &p.Target
+    let a = p.Smooth
+    for i in 0..left.len {
+        if !math.IsFiniteF32(left[i]) || !math.IsFiniteF32(right[i]) { return i }
+        let x = left[i] as f64
+        let y = right[i] as f64
+        v.Feedback = v.Feedback + (t.Feedback-v.Feedback)*a
+        v.Damp = v.Damp + (t.Damp-v.Damp)*a
+        v.Ping = v.Ping + (t.Ping-v.Ping)*a
+        v.Width = v.Width + (t.Width-v.Width)*a
+        v.Mix = v.Mix + (t.Mix-v.Mix)*a
+        if s.Highpass {
+            v.Coef = v.Coef + (t.Coef-v.Coef)*a
+            v.Amount = v.Amount + (t.Amount-v.Amount)*a
+            if t.Amount == 0.0 && v.Amount < 1.0e-9 {
+                v.Amount = 0.0
+                s.Filter.Left = 0.0
+                s.Filter.Right = 0.0
+                s.Highpass = false
+            }
+        }
+        v.Spread = v.Spread + (t.Spread-v.Spread)*a
+        v.Duck = v.Duck + (t.Duck-v.Duck)*a
+        v.Drive = v.Drive + (t.Drive-v.Drive)*a
+        v.Bias = v.Bias + (t.Bias-v.Bias)*a
+        v.Wow = v.Wow + (t.Wow-v.Wow)*a
+        v.Flutter = v.Flutter + (t.Flutter-v.Flutter)*a
+        v.Bump = v.Bump + (t.Bump-v.Bump)*a
+        v.Tape = v.Tape + (t.Tape-v.Tape)*a
+        v.BBD = v.BBD + (t.BBD-v.BBD)*a
+        v.Shimmer = v.Shimmer + (t.Shimmer-v.Shimmer)*a
+        s.Grain.Lowpass = s.Grain.Lowpass + (p.Lowpass-s.Grain.Lowpass)*a
+        s.Frames = s.Frames+1
+        let head = s.Head
+        s.Head = s.Head+1
+        if (s.Head as usize) == ring.len { s.Head = 0 }
+        let w0 = s.Wow[0]
+        let w1 = s.Wow[1]
+        let f0 = s.Flutter[0]
+        let f1 = s.Flutter[1]
+        for j in 0..2 {
+            s.Wow[j] = s.Wow[j] + p.WowStep[j]
+            s.Flutter[j] = s.Flutter[j] + p.FlutterStep[j]
+        }
+        if x == 0.0 && y == 0.0 && !s.Excited {
+            if s.Fade < 1.0 { s.Fade = math.min(1.0, s.Fade+p.FadeStep) }
+            advance_grain(&mut s.Grain, grain_l.len)
+            left[i] = 0.0
+            right[i] = 0.0
+            continue
+        }
+        s.Excited = true
+        var ml = 0.0
+        var mr = 0.0
+        if v.Wow > 0.0 || v.Flutter > 0.0 {
+            let wow = motion(table, w0, w1, 0.65, 0.35, v.Spread)
+            ml = v.Wow*wow.Left
+            mr = v.Wow*wow.Right
+            if v.Flutter > 0.0 {
+                let fast = motion(table, f0, f1, 0.60, 0.40, v.Spread)
+                ml = ml + v.Flutter*fast.Left
+                mr = mr + v.Flutter*fast.Right
+            }
+        }
+        let offset = 0.5*(max_new*v.Spread*(1.0-v.Ping))
+        var l = cubic(ring, head, p.New-offset+ml*scale_new, 0)
+        var r = cubic(ring, head, p.New+offset+mr*scale_new, 1)
+        if s.Fade < 1.0 {
+            let old = 0.5*(max_old*v.Spread*(1.0-v.Ping))
+            let old_l = cubic(ring, head, p.Old-old+ml*scale_old, 0)
+            let old_r = cubic(ring, head, p.Old+old+mr*scale_old, 1)
+            l = old_l*(1.0-s.Fade) + l*s.Fade
+            r = old_r*(1.0-s.Fade) + r*s.Fade
+            s.Fade = math.min(1.0, s.Fade+p.FadeStep)
+        }
+        if v.BBD > 0.0 || t.BBD > 0.0 {
+            let f = &mut s.BBD
+            f.B0 = f.B0 + (p.BBD.B0-f.B0)*a
+            f.B1 = f.B1 + (p.BBD.B1-f.B1)*a
+            f.B2 = f.B2 + (p.BBD.B2-f.B2)*a
+            f.A1 = f.A1 + (p.BBD.A1-f.A1)*a
+            f.A2 = f.A2 + (p.BBD.A2-f.A2)*a
+            l = l*(1.0-v.BBD) + filter(f, l, 0)*v.BBD
+            r = r*(1.0-v.BBD) + filter(f, r, 1)*v.BBD
+            if t.BBD == 0.0 && v.BBD < 1.0e-9 {
+                v.BBD = 0.0
+                for k in 0..2 {
+                    f.Z1[k] = 0.0
+                    f.Z2[k] = 0.0
+                }
+            }
+        }
+        var sh_l = 0.0
+        var sh_r = 0.0
+        if v.Shimmer > 1.0e-6 || t.Shimmer > 1.0e-6 {
+            octave(&mut s.Grain, hann, grain_l, grain_r, l, r, 4.0, 0.0045*p.Rate*v.Spread)
+            let spread = 0.35*v.Spread
+            sh_l = s.Grain.Output[0]*(1.0-spread) + s.Grain.Output[1]*spread
+            sh_r = s.Grain.Output[1]*(1.0-spread) + s.Grain.Output[0]*spread
+        }
+        var fl = l*(1.0-v.Ping) + r*v.Ping
+        var fr = r*(1.0-v.Ping) + l*v.Ping
+        if v.Shimmer > 1.0e-6 {
+            let keep = 1.0-0.48*v.Shimmer
+            let add = 0.46*v.Shimmer
+            fl = fl*keep + sh_l*add
+            fr = fr*keep + sh_r*add
+        }
+        s.Low.Left = s.Low.Left + (fl-s.Low.Left)*v.Damp
+        s.Low.Right = s.Low.Right + (fr-s.Low.Right)*v.Damp
+        fl = s.Low.Left
+        fr = s.Low.Right
+        if v.Tape > 0.0 || t.Tape > 0.0 {
+            s.TapeLP.Left = s.TapeLP.Left + (fl-s.TapeLP.Left)*p.HeadCoeff
+            s.TapeLP.Right = s.TapeLP.Right + (fr-s.TapeLP.Right)*p.HeadCoeff
+            fl = fl*(1.0-v.Tape) + s.TapeLP.Left*v.Tape
+            fr = fr*(1.0-v.Tape) + s.TapeLP.Right*v.Tape
+            if t.Tape == 0.0 && v.Tape < 1.0e-9 {
+                v.Tape = 0.0
+                s.TapeLP.Left = 0.0
+                s.TapeLP.Right = 0.0
+            }
+        }
+        let bias = 0.10*v.Bias
+        let sat = saturate(fl*v.Feedback, fr*v.Feedback, 1.0+2.0*v.Drive, bias)
+        s.DcOut.Left = sat.Left - s.DcIn.Left + p.DC*s.DcOut.Left
+        s.DcOut.Right = sat.Right - s.DcIn.Right + p.DC*s.DcOut.Right
+        s.DcIn = sat
+        let mono = (x+y)*0.5
+        var il = x + (mono-x)*v.Ping
+        var ir = y*(1.0-v.Ping)
+        if v.Drive > 0.0 {
+            let point = saturate(il, ir, 1.0+1.2*v.Drive, bias)
+            il = il*(1.0-v.Drive) + point.Left*v.Drive
+            ir = ir*(1.0-v.Drive) + point.Right*v.Drive
+        }
+        il = il + s.DcOut.Left
+        ir = ir + s.DcOut.Right
+        if s.Highpass {
+            s.Filter.Left = s.Filter.Left + (il-s.Filter.Left)*v.Coef
+            s.Filter.Right = s.Filter.Right + (ir-s.Filter.Right)*v.Coef
+            il = il - s.Filter.Left*v.Amount
+            ir = ir - s.Filter.Right*v.Amount
+        }
+        ring[head][0] = il
+        ring[head][1] = ir
+        let trim = 1.0+0.16*v.Drive
+        l = l*trim
+        r = r*trim
+        if v.Shimmer > 1.0e-6 {
+            let sheen = 0.32*v.Shimmer
+            l = l + sh_l*sheen
+            r = r + sh_r*sheen
+        }
+        let bump = &mut s.Bump
+        if v.Bump > 0.0 || bump.Z1[0] != 0.0 || bump.Z1[1] != 0.0 || bump.Z2[0] != 0.0 || bump.Z2[1] != 0.0 {
+            l = l + filter(bump, l, 0)*v.Bump
+            r = r + filter(bump, r, 1)*v.Bump
+        }
+        if v.Bias > 0.0 || s.WetIn.Left != 0.0 || s.WetIn.Right != 0.0 || s.WetOut.Left != 0.0 || s.WetOut.Right != 0.0 {
+            s.WetOut.Left = l - s.WetIn.Left + p.DC*s.WetOut.Left
+            s.WetOut.Right = r - s.WetIn.Right + p.DC*s.WetOut.Right
+            s.WetIn.Left = l
+            s.WetIn.Right = r
+            l = s.WetOut.Left
+            r = s.WetOut.Right
+        }
+        if v.Duck > 0.0 || t.Duck > 0.0 || s.Envelope != 0.0 {
+            let dry = math.max(math.abs(x), math.abs(y))
+            var alpha = p.Release
+            if dry > s.Envelope { alpha = p.Attack }
+            s.Envelope = s.Envelope + (dry-s.Envelope)*alpha
+            if v.Duck > 0.0 {
+                let over = math.max(0.0, s.Envelope-0.04)
+                let gain = 1.0/(1.0+v.Duck*(over*14.0))
+                l = l*gain
+                r = r*gain
+            }
+        }
+        let mid = (l+r)*0.5
+        let side = (l-r)*0.5*(v.Width*v.Spread)
+        let out_l = x*(1.0-v.Mix) + (mid+side)*v.Mix
+        let out_r = y*(1.0-v.Mix) + (mid-side)*v.Mix
+        if !(math.abs(out_l) <= 3.4028234663852886e38 && math.abs(out_r) <= 3.4028234663852886e38) { return i }
+        if p.Flush {
+            left[i] = math.FlushSubnormalF32(out_l as f32)
+            right[i] = math.FlushSubnormalF32(out_r as f32)
+        } else {
+            left[i] = out_l as f32
+            right[i] = out_r as f32
+        }
+    }
+    return left.len
+}

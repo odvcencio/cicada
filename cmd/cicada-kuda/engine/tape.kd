@@ -1,0 +1,91 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    tapedsp
+)
+
+// Q30 half-wave lookup shared by the chorus and tape modulators.
+var mod_wave: [2049]i32
+
+func prepare_mod_wave() {
+    if mod_wave[1024] == 0 {
+        for i in 0..1025 {
+            let v = (math.SinPiF64((i as f64) / 2048.0) * 1073741824.0 + 0.5) as i32
+            mod_wave[i] = v
+            mod_wave[2048 - i] = v
+        }
+    }
+}
+
+func prepare_tape(
+    s: &mut InsertState,
+    p: &schedule.Insert,
+    sr: f64,
+    frames: f64,
+    damp: f64,
+    coef: f64,
+    amount: f64,
+) {
+    prepare_mod_wave()
+    let step = 4294967296.0 / sr
+    let params: tapedsp.TapeParams = tapedsp.TapeParams.{
+        Target: frames,
+        MaxDelay: 2.0 * sr + 5.0,
+        MaxSlew: 0.5,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.005 * sr)),
+        Feedback: p.Feedback,
+        Damp: damp,
+        Saturation: p.Saturation,
+        Wow: p.Wow,
+        Flutter: p.Flutter,
+        WowFrames: 3.0 * sr / 1000.0,
+        FlutterFrames: 0.25 * sr / 1000.0,
+        Coef: coef,
+        Amount: amount,
+        Dry: 1.0 - p.Mix,
+        Flush: true,
+        WowWeight: [0.6, 0.4],
+        FlutterGain: [0.6, 0.4],
+        WowStep: [(0.37 * step + 0.5) as u32, (1.31 * step + 0.5) as u32],
+        FlutterStep: [(7.1 * step + 0.5) as u32, (11.3 * step + 0.5) as u32],
+    }
+    s.TapeParams = params
+    s.Tape = tapedsp.TapeState.{
+        Head: frames,
+        Feedback: p.Feedback,
+        Damp: damp,
+        Saturation: p.Saturation,
+        Wow: p.Wow,
+        Flutter: p.Flutter,
+        Coef: coef,
+        Amount: amount,
+        Highpass: amount != 0.0,
+    }
+}
+
+func tape_control(s: &mut InsertState, kind: u32, v: f64) {
+    if kind == schedule.FeedbackChange {
+        s.TapeParams.Feedback = v
+    } else if kind == schedule.WowChange {
+        s.TapeParams.Wow = v
+    } else if kind == schedule.FlutterChange {
+        s.TapeParams.Flutter = v
+    } else if kind == schedule.SaturationChange {
+        s.TapeParams.Saturation = v
+    } else if kind == schedule.HighpassChange {
+        if v <= 0.0 {
+            s.TapeParams.Amount = 0.0
+        } else {
+            s.TapeParams.Amount = 1.0
+            s.TapeParams.Coef = 1.0 - math.ExpF64(-6.283185307179586 * v / (fx_rate as f64))
+            if !s.Tape.Highpass {
+                s.Tape.Highpass = true
+                s.Tape.Coef = s.TapeParams.Coef
+            }
+        }
+    } else {
+        fx_fault = true
+    }
+}

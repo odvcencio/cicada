@@ -1,0 +1,528 @@
+// A named return receives the sum of its sends once per render page.
+// Bind references after all effect and track names are known.
+pkg cicada.schedule
+
+import (
+    lib.math
+    lib.text
+)
+
+struct TrackRoute {
+    Group: usize,
+    Count: usize,
+    Targets: [2]usize,
+    Gains: [2]f32,
+    Sfx: bool,
+    OutSet: bool,
+    Pre: [2]bool,
+    PreSet: bool,
+    Legacy: bool,
+}
+
+struct Bus {
+    Declared: bool,
+    Mute: bool,
+    Solo: bool,
+    Name: usize,
+    Level: f64,
+    Pan: f64,
+    Value: usize,
+    Stage: Insert,
+}
+
+var master_chain: Chain
+
+var order: [16]usize
+
+var has_keys: bool
+
+var routes: [16]TrackRoute
+
+var buses: [11]Bus
+
+var group_count: usize
+
+var group_chains: [8]Chain
+
+var group_latency: [8]usize
+
+var returns: [2]usize
+
+var return_count: usize
+
+func reset_routes() {
+    for i in 0..routes.len {
+        routes[i] = TrackRoute.{  }
+    }
+    for i in 0..buses.len {
+        buses[i] = Bus.{  }
+    }
+    group_count = 0
+    return_count = 0
+    master_chain = Chain.{  }
+    has_keys = false
+}
+
+func Route(track: usize) -> TrackRoute {
+    if track >= Tracks() {
+        return TrackRoute.{  }
+    }
+    return routes[track]
+}
+
+func HasKeys() -> bool {
+    return has_keys
+}
+
+func KeyOrder(i: usize) -> usize {
+    if i >= Tracks() {
+        return Tracks()
+    }
+    return order[i]
+}
+
+func MasterCount() -> usize {
+    return master_chain.Count
+}
+
+func MasterInsert(i: usize) -> Insert {
+    if i >= master_chain.Count {
+        return Insert.{  }
+    }
+    var p = insert_params(master_chain.Stages[i])
+    p.Latency = master_chain.Latencies[i]
+    return p
+}
+
+func Music() -> Bus {
+    return buses[0]
+}
+
+func Sfx() -> Bus {
+    return buses[1]
+}
+
+func Master() -> Bus {
+    return buses[2]
+}
+
+func ReturnCount() -> usize {
+    return return_count
+}
+
+func ReturnStage(index: usize) -> Insert {
+    if index >= return_count {
+        return Insert.{  }
+    }
+    return effects[returns[index]].Params
+}
+
+func route_param(track: usize, field: str, value: str, node: usize) -> bool {
+    if field == "out" || field == "bus" {
+        if routes[track].OutSet {
+            return reject("unsupported or repeated output bus")
+        }
+        if value != "music" && value != "sfx" {
+            routes[track].Group = node
+        }
+        routes[track].OutSet = true
+        routes[track].Sfx = value == "sfx"
+        return true
+    }
+    if field == "send_pre" {
+        let on = value == "on" || value == "true"
+        if routes[track].PreSet || (!on && value != "off" && value != "false") {
+            return reject("send_pre must be on or off")
+        }
+        routes[track].PreSet = true
+        routes[track].Pre[0] = on
+        routes[track].Pre[1] = on
+        return true
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed != value.len || n.val < 0.0 || n.val > 1.0 {
+        return reject("send gain must be between 0 and 1")
+    }
+    let count = routes[track].Count
+    if count >= 2 || (count != 0 && !routes[track].Legacy) {
+        return reject("cannot mix named and legacy sends")
+    }
+    var kind = Delay
+    if field == "send_b" {
+        kind = Reverb
+    }
+    routes[track].Legacy = true
+    routes[track].Targets[count] = kind as usize
+    routes[track].Gains[count] = n.val as f32
+    routes[track].Count += 1
+    return true
+}
+
+func add_bus(node: usize) -> bool {
+    var i = node + 1
+    var index: usize = 2
+    if tree[node].Kind == N_BUS_DECL {
+        let name = source_text(i)
+        index = 0
+        if name == "sfx" {
+            index = 1
+        } else if name != "music" {
+            if group_count >= group_chains.len {
+                return reject("more than eight group buses")
+            }
+            if find_group(name) != group_count {
+                return reject("duplicate bus")
+            }
+            index = group_count + 3
+            group_chains[group_count] = Chain.{  }
+            group_count += 1
+        }
+        i = tree[i].After
+    }
+    if buses[index].Declared {
+        return reject("duplicate bus")
+    }
+    var bus = Bus.{ Declared: true, Name: child(node, 0) }
+    var seen = 0u32
+    while i < tree[node].After {
+        let param = child(i, 0)
+        if tree[param].Kind != N_PARAM_DECL {
+            return reject("unsupported bus setting")
+        }
+        let field = source_text(child(param, 0))
+        let id = child(param, 1)
+        let value = source_text(id)
+        var bit = 0u32
+        if field == "insert" {
+            bit = 1
+            if value != "none" {
+                bus.Value = id
+            }
+        } else if field == "solo" || field == "mute" {
+            let on = value == "on" || value == "true"
+            if !on && value != "off" && value != "false" {
+                return reject("bus switch must be on or off")
+            }
+            if field == "solo" {
+                bus.Solo = on
+                bit = 2
+            } else {
+                bus.Mute = on
+                bit = 4
+            }
+        } else if field == "pan" && index >= 3 {
+            bit = 16
+            let n = text.ParseF64Prefix(value.bytes())
+            if !n.ok || n.consumed != value.len || n.val < -1.0 || n.val > 1.0 {
+                return reject("invalid group bus pan")
+            }
+            bus.Pan = n.val
+        } else if field == "level" && index >= 2 {
+            bit = 8
+            let n = text.ParseF64Prefix(value.bytes())
+            if !n.ok || n.consumed + 2 != value.len || n.val < -60.0 || n.val > 6.0 {
+                return reject("bus level must be -60 to 6 dB")
+            }
+            let unit = str.slice(value, n.consumed, value.len)
+            if unit != "dB" && unit != "db" {
+                return reject("bus level needs dB")
+            }
+            bus.Level = n.val
+        } else {
+            return reject("unsupported bus setting")
+        }
+        if (seen & bit) != 0 {
+            return reject("repeated bus setting")
+        }
+        seen = seen | bit
+        i = tree[i].After
+    }
+    if index >= 3 && bus.Solo {
+        return reject("unsupported group bus solo")
+    }
+    buses[index] = bus
+    return true
+}
+
+func add_send(track: usize, param: usize) -> bool {
+    let count = routes[track].Count
+    if routes[track].Legacy || routes[track].PreSet {
+        return reject("cannot mix named and legacy sends")
+    }
+    if count >= 2 {
+        return reject("more than two sends on a track")
+    }
+    let target = child(param, 0)
+    let level = child(param, 1)
+    let value = source_text(level)
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed > value.len {
+        return reject("invalid send gain")
+    }
+    var gain = n.val
+    let suffix = str.slice(value, n.consumed, value.len)
+    if suffix == "dB" || suffix == "db" {
+        if n.val < -60.0 || n.val > 0.0 {
+            return reject("bus send level must be -60 to 0 dB")
+        }
+        gain = math.PowF64(10.0, n.val / 20.0)
+    } else if suffix != "" || n.val < 0.0 || n.val > 1.0 {
+        return reject("send gain must be between 0 and 1")
+    }
+    routes[track].Targets[count] = target
+    routes[track].Gains[count] = gain as f32
+    routes[track].Pre[count] = tree[param].End > tree[level].End
+    routes[track].Count += 1
+    return true
+}
+
+func bind_send(track: usize, slot: usize) -> bool {
+    let id = routes[track].Targets[slot]
+    var target = effect_count
+    if routes[track].Legacy {
+        for i in 0..effect_count {
+            if effects[i].Params.Kind == (id as u32) || (id == (Delay as usize) && effects[i].Params.Kind == Tape) {
+                target = i
+                break
+            }
+        }
+    } else {
+        let name = source_text(id)
+        let group = find_group(name)
+        if group < group_count {
+            for j in 0..slot {
+                if routes[track].Targets[j] == group + 2 {
+                    return reject("repeated send")
+                }
+            }
+            routes[track].Targets[slot] = group + 2
+            return true
+        }
+        target = find_effect(name)
+    }
+    if target == effect_count {
+        return reject("unknown send")
+    }
+    if effects[target].Params.Kind != Delay && effects[target].Params.Kind != Reverb && effects[target].Params.Kind != Tape {
+        return reject("unsupported return effect")
+    }
+    var index: usize = 0
+    while index < return_count && returns[index] != target {
+        index += 1
+    }
+    if index == return_count {
+        if index >= returns.len {
+            return reject("more than two returns")
+        }
+        returns[index] = target
+        return_count += 1
+    }
+    for j in 0..slot {
+        if routes[track].Targets[j] == index {
+            return reject("repeated send")
+        }
+    }
+    routes[track].Targets[slot] = index
+    return true
+}
+
+func bind_bus_chain(chain: &mut Chain, value: usize, master: bool) -> bool {
+    if value == 0 {
+        return true
+    }
+    var i = child(value, 0)
+    if tree[i].Kind == N_INSERT_CHAIN {
+        i = child(i, 0)
+    }
+    if i == 0 {
+        return reject("empty bus insert chain")
+    }
+    while i < tree[value].After {
+        let fx = find_effect(source_text(i))
+        if fx == effect_count || chain.Count >= 8 {
+            return reject("invalid bus insert")
+        }
+        let p = effects[fx].Params
+        if master {
+            if p.Kind != Eq && p.Kind != Comp && p.Kind != Width && p.Kind != Drive && p.Kind != Clipper && p.Kind != Limiter && p.Kind != Deesser {
+                return reject("unsupported master insert")
+            }
+            if p.Sidechain != 0 {
+                return reject("master sidechain is not supported")
+            }
+        } else {
+            if p.Kind == Limiter {
+                return reject("unsupported group insert")
+            }
+            if p.Sidechain != 0 {
+                if p.Kind != Gate || p.Sidechain > track_count {
+                    return reject("group gate needs a track key")
+                }
+                has_keys = true
+            }
+        }
+        for j in 0..chain.Count {
+            if chain.Stages[j] == fx {
+                return reject("repeated bus insert")
+            }
+        }
+        effects[fx].Used = true
+        chain.Stages[chain.Count] = fx
+        chain.Count += 1
+        i = tree[i].After
+    }
+    return true
+}
+
+// Finish key sources before receivers. The final summation still follows
+// declaration order so resolving a forward reference cannot change its bits.
+func order_keys() -> bool {
+    var done: [16]bool
+    var out: usize = 0
+    while out < track_count {
+        let before = out
+        for track in 0..track_count {
+            if done[track] {
+                continue
+            }
+            var ready_now = true
+            for j in 0..chains[track].Count {
+                let key = effects[chains[track].Stages[j]].Params.Sidechain
+                if key != 0 && !done[key - 1] {
+                    ready_now = false
+                }
+            }
+            if ready_now {
+                order[out] = track
+                out += 1
+                done[track] = true
+            }
+        }
+        if out == before {
+            return reject("cyclic sidechain")
+        }
+    }
+    return true
+}
+
+func bind_routes() -> bool {
+    for i in 0..effect_count {
+        let p = effects[i].Params
+        if p.Kind == Tape && p.Beats * 60000.0 > 2.0 * (tempo_milli as f64) {
+            return reject("tape exceeds the two-second buffer")
+        }
+        if p.Kind == Delay && p.Beats * 60000.0 > 4.0 * (tempo_milli as f64) {
+            return reject("delay exceeds the four-second buffer")
+        }
+        if p.KeyLow != 0.0 && p.KeyHigh >= p.KeyLow {
+            return reject("key highpass must be below lowpass")
+        }
+        if p.Kind == Comp && p.Sidechain == 0 && (p.KeyLow != 0.0 || p.KeyHigh != 0.0) {
+            return reject("key filter needs a sidechain")
+        }
+        if (p.Kind == Comp || p.Kind == Gate || p.Kind == Eq) && p.Sidechain != 0 {
+            let name = source_text(p.Sidechain)
+            if name == "sfx" {
+                effects[i].Params.Sidechain = 17
+            } else {
+                let key = find_track(name)
+                if key == track_count {
+                    return reject("unknown sidechain track")
+                }
+                effects[i].Params.Sidechain = key + 1
+            }
+        }
+        if effects[i].Legacy && p.Kind == Comp && buses[0].Value == 0 {
+            buses[0].Value = effects[i].NameNode
+        }
+    }
+    if !bind_bus_chain(&mut master_chain, buses[2].Value, true) {
+        return false
+    }
+    for group in 0..group_count {
+        let bus = buses[group + 3]
+        if find_effect(source_text(bus.Name)) != effect_count {
+            return reject("bus name conflicts with effect")
+        }
+        if !bind_bus_chain(&mut group_chains[group], bus.Value, false) {
+            return false
+        }
+    }
+    for i in 0..effect_count {
+        let kind = effects[i].Params.Kind
+        if !effects[i].Used && (kind == Crush || kind == Gate || kind == Width || kind == Clipper || kind == Limiter) {
+            return reject("effect has no track insert")
+        }
+    }
+    for i in 0..2 {
+        if buses[i].Value != 0 {
+            let fx = find_effect(source_text(buses[i].Value))
+            if fx == effect_count || i != 0 || effects[fx].Params.Kind != Comp {
+                return reject("unsupported bus insert")
+            }
+            buses[i].Stage = effects[fx].Params
+        }
+    }
+    var delays: usize = 0
+    var rooms: usize = 0
+    for group in 0..group_count {
+        for j in 0..group_chains[group].Count {
+            let kind = effects[group_chains[group].Stages[j]].Params.Kind
+            if kind == Delay || kind == Tape {
+                delays += 1
+            }
+            if kind == Reverb {
+                rooms += 1
+            }
+        }
+    }
+    for track in 0..track_count {
+        if routes[track].Group != 0 {
+            let group = find_group(source_text(routes[track].Group))
+            if group >= group_count {
+                return reject("unknown output bus")
+            }
+            routes[track].Group = group + 1
+        }
+        for i in 0..routes[track].Count {
+            if !bind_send(track, i) {
+                return false
+            }
+        }
+        for j in 0..chains[track].Count {
+            let p = effects[chains[track].Stages[j]].Params
+            if p.Kind == Delay {
+                delays += 1
+            }
+            if p.Kind == Reverb {
+                rooms += 1
+            }
+            if p.Kind == Tape {
+                delays += 1
+            }
+            if p.Kind == Limiter {
+                return reject("limiter is a master insert")
+            }
+            if p.Sidechain > track_count {
+                return reject("track sidechain requires another track")
+            }
+            if p.Sidechain != 0 {
+                has_keys = true
+            }
+        }
+    }
+    for i in 0..return_count {
+        if ReturnStage(i).Kind != Reverb {
+            delays += 1
+        } else {
+            rooms += 1
+        }
+    }
+    if rooms > 4 {
+        return reject("more than four reverbs")
+    }
+    if delays > 4 {
+        return reject("more than four delays")
+    }
+    return order_keys() && chain_latencies()
+}

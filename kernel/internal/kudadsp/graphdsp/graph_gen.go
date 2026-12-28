@@ -308,6 +308,14 @@ func AsBytesPitchState(v *PitchState) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(v)), 32)
 }
 
+type kdSliceIndex interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+func kdSliceRange[T any, L, H kdSliceIndex](v []T, lo L, hi H) []T {
+	return v[:len(v):len(v)][lo:hi:hi]
+}
+
 var lcGlob_0_std_math__exp2_parts = [128]uint64{uint64(0x3ff0000000000000), uint64(0x0), uint64(0x3ff02c9a3e778061), uint64(0xbc719083535b085d), uint64(0x3ff059b0d3158574), uint64(0x3c8d73e2a475b465), uint64(0x3ff0874518759bc8), uint64(0x3c6186be4bb284ff), uint64(0x3ff0b5586cf9890f), uint64(0x3c98a62e4adc610b), uint64(0x3ff0e3ec32d3d1a2), uint64(0x3c403a1727c57b53), uint64(0x3ff11301d0125b51), uint64(0xbc96c51039449b3a), uint64(0x3ff1429aaea92de0), uint64(0xbc932fbf9af1369e), uint64(0x3ff172b83c7d517b), uint64(0xbc819041b9d78a76), uint64(0x3ff1a35beb6fcb75), uint64(0x3c8e5b4c7b4968e4), uint64(0x3ff1d4873168b9aa), uint64(0x3c9e016e00a2643c), uint64(0x3ff2063b88628cd6), uint64(0x3c8dc775814a8495), uint64(0x3ff2387a6e756238), uint64(0x3c99b07eb6c70573), uint64(0x3ff26b4565e27cdd), uint64(0x3c82bd339940e9d9), uint64(0x3ff29e9df51fdee1), uint64(0x3c8612e8afad1255), uint64(0x3ff2d285a6e4030b), uint64(0x3c90024754db41d5), uint64(0x3ff306fe0a31b715), uint64(0x3c86f46ad23182e4), uint64(0x3ff33c08b26416ff), uint64(0x3c932721843659a6), uint64(0x3ff371a7373aa9cb), uint64(0xbc963aeabf42eae2), uint64(0x3ff3a7db34e59ff7), uint64(0xbc75e436d661f5e3), uint64(0x3ff3dea64c123422), uint64(0x3c8ada0911f09ebc), uint64(0x3ff4160a21f72e2a), uint64(0xbc5ef3691c309278), uint64(0x3ff44e086061892d), uint64(0x3c489b7a04ef80d0), uint64(0x3ff486a2b5c13cd0), uint64(0x3c73c1a3b69062f0), uint64(0x3ff4bfdad5362a27), uint64(0x3c7d4397afec42e2), uint64(0x3ff4f9b2769d2ca7), uint64(0xbc94b309d25957e3), uint64(0x3ff5342b569d4f82), uint64(0xbc807abe1db13cad), uint64(0x3ff56f4736b527da), uint64(0x3c99bb2c011d93ad), uint64(0x3ff5ab07dd485429), uint64(0x3c96324c054647ad), uint64(0x3ff5e76f15ad2148), uint64(0x3c9ba6f93080e65e), uint64(0x3ff6247eb03a5585), uint64(0xbc9383c17e40b497), uint64(0x3ff6623882552225), uint64(0xbc9bb60987591c34), uint64(0x3ff6a09e667f3bcd), uint64(0xbc9bdd3413b26456), uint64(0x3ff6dfb23c651a2f), uint64(0xbc6bbe3a683c88ab), uint64(0x3ff71f75e8ec5f74), uint64(0xbc816e4786887a99), uint64(0x3ff75feb564267c9), uint64(0xbc90245957316dd3), uint64(0x3ff7a11473eb0187), uint64(0xbc841577ee04992f), uint64(0x3ff7e2f336cf4e62), uint64(0x3c705d02ba15797e), uint64(0x3ff82589994cce13), uint64(0xbc9d4c1dd41532d8), uint64(0x3ff868d99b4492ed), uint64(0xbc9fc6f89bd4f6ba), uint64(0x3ff8ace5422aa0db), uint64(0x3c96e9f156864b27), uint64(0x3ff8f1ae99157736), uint64(0x3c85cc13a2e3976c), uint64(0x3ff93737b0cdc5e5), uint64(0xbc675fc781b57ebc), uint64(0x3ff97d829fde4e50), uint64(0xbc9d185b7c1b85d1), uint64(0x3ff9c49182a3f090), uint64(0x3c7c7c46b071f2be), uint64(0x3ffa0c667b5de565), uint64(0xbc9359495d1cd533), uint64(0x3ffa5503b23e255d), uint64(0xbc9d2f6edb8d41e1), uint64(0x3ffa9e6b5579fdbf), uint64(0x3c90fac90ef7fd31), uint64(0x3ffae89f995ad3ad), uint64(0x3c97a1cd345dcc81), uint64(0x3ffb33a2b84f15fb), uint64(0xbc62805e3084d708), uint64(0x3ffb7f76f2fb5e47), uint64(0xbc75584f7e54ac3b), uint64(0x3ffbcc1e904bc1d2), uint64(0x3c823dd07a2d9e84), uint64(0x3ffc199bdd85529c), uint64(0x3c811065895048dd), uint64(0x3ffc67f12e57d14b), uint64(0x3c92884dff483cad), uint64(0x3ffcb720dcef9069), uint64(0x3c7503cbd1e949db), uint64(0x3ffd072d4a07897c), uint64(0xbc9cbc3743797a9c), uint64(0x3ffd5818dcfba487), uint64(0x3c82ed02d75b3707), uint64(0x3ffda9e603db3285), uint64(0x3c9c2300696db532), uint64(0x3ffdfc97337b9b5f), uint64(0xbc91a5cd4f184b5c), uint64(0x3ffe502ee78b3ff6), uint64(0x3c839e8980a9cc8f), uint64(0x3ffea4afa2a490da), uint64(0xbc9e9c23179c2893), uint64(0x3ffefa1bee615a27), uint64(0x3c9dc7f486a4b6b0), uint64(0x3fff50765b6e4540), uint64(0x3c99d3e12dd8a18b), uint64(0x3fffa7c1819e90d8), uint64(0x3c874853f3a5931e)}
 var lcGlob_1_std_math__two_over_pi = [55]uint64{uint64(0xcfbc20), uint64(0x6babf0), uint64(0x46fc7b), uint64(0x560330), uint64(0x8d5d08), uint64(0x5fb11f), uint64(0xea6bfb), uint64(0x8a5292), uint64(0x739f7), uint64(0xf17b3d), uint64(0xc7ebe5), uint64(0x7527ba), uint64(0x5fea2d), uint64(0x3f669e), uint64(0xb74f46), uint64(0x27cb09), uint64(0x367ecf), uint64(0x6d1f6d), uint64(0x8b5a0a), uint64(0xef2f11), uint64(0x5980f), uint64(0x97ffde), uint64(0x3b1ff8), uint64(0xbdf928), uint64(0x845f8b), uint64(0x39f49c), uint64(0x398353), uint64(0x3991d6), uint64(0x5f7e41), uint64(0x7026b4), uint64(0x84e99c), uint64(0x2ebb44), uint64(0x8235f5), uint64(0xa73ee8), uint64(0x1cb129), uint64(0xfe1deb), uint64(0xd1921c), uint64(0x2eea09), uint64(0xe00649), uint64(0x424dd2), uint64(0x246e3a), uint64(0xc561b7), uint64(0xabdebb), uint64(0xfe5163), uint64(0x439041), uint64(0x95993c), uint64(0xc0db62), uint64(0xf534dd), uint64(0x2757d1), uint64(0x1529fc), uint64(0x6e4e44), uint64(0xa2f983), uint64(0x0), uint64(0x0), uint64(0x0)}
 
@@ -1399,135 +1407,191 @@ func PureGoAcidWave(low []float32, high []float32, blend float64, start float64,
 
 // PureGoChorus is the pure-Go Typed MIR implementation of Chorus.
 func PureGoChorus(left []float32, right []float32, ring [][2]float32, table []int32, phases []uint32, state []float64, target []float64, voices uintptr, start uintptr, rate float64, smooth float64, pole float64) uintptr {
-	var at_12 uintptr
-	var speed_13 float64
-	var depth_14 float64
-	var spread_15 float64
-	var mix_16 float64
-	var low_l_17 float64
-	var low_r_18 float64
-	var scale_19 float64
-	var fixed_20 bool
-	var a_21 uint32
-	var b_22 uint32
-	var c_23 uint32
-	var i_24 uintptr
-	var l_25 float64
-	var r_26 float64
-	var wet_l_27 float64
-	var wet_r_28 float64
-	var j_29 uintptr
-	var base_30 float64
-	var step_31 uint32
-	var ratio_32 float64
-	var offset_33 float64
-	var dl_34 float64
-	var dr_35 float64
-	var nl_36 uintptr
-	var nr_37 uintptr
-	var il_38 uintptr
-	var ir_39 uintptr
-	var x_40 float64
-	var y_41 float64
-	var mid_42 float64
-	at_12 = start
-	speed_13 = state[0]
-	depth_14 = state[1]
-	spread_15 = state[2]
-	mix_16 = state[3]
-	low_l_17 = state[4]
-	low_r_18 = state[5]
-	scale_19 = float64(float64(4.294967296e+09) / rate)
-	fixed_20 = ((((speed_13 == target[0]) && (depth_14 == target[1])) && (spread_15 == target[2])) && (mix_16 == target[3]))
-	a_21 = uint32(float64(float64(speed_13*scale_19) + float64(0.5)))
-	b_22 = uint32(float64(float64(float64(speed_13*float64(1.205))*scale_19) + float64(0.5)))
-	c_23 = uint32(float64(float64(float64(speed_13*float64(1.41))*scale_19) + float64(0.5)))
-	for i_24 = 0; i_24 < uintptr(len(left)); i_24++ {
-		if !fixed_20 {
-			speed_13 = float64(speed_13 + float64(float64(target[0]-speed_13)*smooth))
-			depth_14 = float64(depth_14 + float64(float64(target[1]-depth_14)*smooth))
-			spread_15 = float64(spread_15 + float64(float64(target[2]-spread_15)*smooth))
-			mix_16 = float64(mix_16 + float64(float64(target[3]-mix_16)*smooth))
-			if (target[3] == float64(0)) && (mix_16 < float64(1e-06)) {
-				mix_16 = float64(0)
+	var empty_12 [1]float32
+	empty_12 = [1]float32{}
+	return lcHelper_chorus_span(left, right, ring, kdSliceRange((empty_12)[:], 0, 0), table, phases, state, target, voices, start, rate, smooth, pole)
+}
+
+// PureGoChorusInterleaved is the pure-Go Typed MIR implementation of ChorusInterleaved.
+func PureGoChorusInterleaved(left []float32, right []float32, samples []float32, table []int32, phases []uint32, state []float64, target []float64, voices uintptr, start uintptr, rate float64, smooth float64, pole float64) uintptr {
+	var empty_12 [1][2]float32
+	if !(((uintptr(len(left)) == uintptr(len(right))) && ((uintptr(len(samples)) % uintptr(0x2)) == uintptr(0x0))) && (start < (uintptr(len(samples)) / uintptr(0x2)))) {
+		return start
+	}
+	if !((((uintptr(len(table)) >= uintptr(0x401)) && (uintptr(len(phases)) >= uintptr(0x9))) && (uintptr(len(state)) >= uintptr(0x6))) && (uintptr(len(target)) >= uintptr(0x4))) {
+		return start
+	}
+	if !((((voices >= uintptr(0x1)) && (voices <= uintptr(0x3))) && (rate >= float64(44100))) && (rate <= float64(96000))) {
+		return start
+	}
+	if !(float64((uintptr(len(samples)) / uintptr(0x2))) >= float64(float64(0.028)*rate)) {
+		return start
+	}
+	empty_12 = [1][2]float32{}
+	return lcHelper_chorus_span(left, right, kdSliceRange((empty_12)[:], 0, 0), samples, table, phases, state, target, voices, start, rate, smooth, pole)
+}
+
+func lcHelper_chorus_span(left []float32, right []float32, ring [][2]float32, samples []float32, table []int32, phases []uint32, state []float64, target []float64, voices uintptr, start uintptr, rate float64, smooth float64, pole float64) uintptr {
+	var flat_13 bool
+	var frames_14 uintptr
+	var at_15 uintptr
+	var speed_16 float64
+	var depth_17 float64
+	var spread_18 float64
+	var mix_19 float64
+	var low_l_20 float64
+	var low_r_21 float64
+	var scale_22 float64
+	var fixed_23 bool
+	var a_24 uint32
+	var b_25 uint32
+	var c_26 uint32
+	var i_27 uintptr
+	var l_28 float64
+	var r_29 float64
+	var wet_l_30 float64
+	var wet_r_31 float64
+	var j_32 uintptr
+	var base_33 float64
+	var step_34 uint32
+	var ratio_35 float64
+	var offset_36 float64
+	var dl_37 float64
+	var dr_38 float64
+	var nl_39 uintptr
+	var nr_40 uintptr
+	var il_41 uintptr
+	var ir_42 uintptr
+	var pl_43 uintptr
+	var pr_44 uintptr
+	var x_45 float64
+	var y_46 float64
+	var prev_l_47 float64
+	var prev_r_48 float64
+	var mid_49 float64
+	flat_13 = (uintptr(len(samples)) != uintptr(0x0))
+	frames_14 = uintptr(len(ring))
+	if flat_13 {
+		frames_14 = (uintptr(len(samples)) / uintptr(0x2))
+	}
+	at_15 = start
+	speed_16 = state[0]
+	depth_17 = state[1]
+	spread_18 = state[2]
+	mix_19 = state[3]
+	low_l_20 = state[4]
+	low_r_21 = state[5]
+	scale_22 = float64(float64(4.294967296e+09) / rate)
+	fixed_23 = ((((speed_16 == target[0]) && (depth_17 == target[1])) && (spread_18 == target[2])) && (mix_19 == target[3]))
+	a_24 = uint32(float64(float64(speed_16*scale_22) + float64(0.5)))
+	b_25 = uint32(float64(float64(float64(speed_16*float64(1.205))*scale_22) + float64(0.5)))
+	c_26 = uint32(float64(float64(float64(speed_16*float64(1.41))*scale_22) + float64(0.5)))
+	for i_27 = 0; i_27 < uintptr(len(left)); i_27++ {
+		if !fixed_23 {
+			speed_16 = float64(speed_16 + float64(float64(target[0]-speed_16)*smooth))
+			depth_17 = float64(depth_17 + float64(float64(target[1]-depth_17)*smooth))
+			spread_18 = float64(spread_18 + float64(float64(target[2]-spread_18)*smooth))
+			mix_19 = float64(mix_19 + float64(float64(target[3]-mix_19)*smooth))
+			if (target[3] == float64(0)) && (mix_19 < float64(1e-06)) {
+				mix_19 = float64(0)
 			}
 		}
-		l_25 = float64(left[i_24])
-		r_26 = float64(right[i_24])
-		low_l_17 = float64(low_l_17 + float64(float64(l_25-low_l_17)*pole))
-		low_r_18 = float64(low_r_18 + float64(float64(r_26-low_r_18)*pole))
-		ring[at_12][0] = float32(low_l_17)
-		ring[at_12][1] = float32(low_r_18)
-		wet_l_27 = float64(0)
-		wet_r_28 = float64(0)
-		for j_29 = 0; j_29 < voices; j_29++ {
-			base_30 = float64(16)
-			step_31 = a_21
-			if j_29 == uintptr(0x1) {
-				base_30 = float64(17.3)
-				step_31 = b_22
-			}
-			if j_29 == uintptr(0x2) {
-				base_30 = float64(18.6)
-				step_31 = c_23
-			}
-			if !fixed_20 {
-				ratio_32 = float64(1)
-				if j_29 == uintptr(0x1) {
-					ratio_32 = float64(1.205)
-				}
-				if j_29 == uintptr(0x2) {
-					ratio_32 = float64(1.41)
-				}
-				step_31 = uint32(float64(float64(float64(speed_13*ratio_32)*scale_19) + float64(0.5)))
-			}
-			if mix_16 != float64(0) {
-				offset_33 = lcHelper_chorus_offset(table, phases[j_29], phases[(j_29+uintptr(0x3))], depth_14)
-				dl_34 = float64(float64(float64(base_30+offset_33)*rate) / float64(1000))
-				dr_35 = float64(float64(float64(base_30-offset_33)*rate) / float64(1000))
-				nl_36 = uintptr(int32(dl_34))
-				nr_37 = uintptr(int32(dr_35))
-				il_38 = ((at_12 + uintptr(len(ring))) - nl_36)
-				ir_39 = ((at_12 + uintptr(len(ring))) - nr_37)
-				if il_38 >= uintptr(len(ring)) {
-					il_38 = (il_38 - uintptr(len(ring)))
-				}
-				if ir_39 >= uintptr(len(ring)) {
-					ir_39 = (ir_39 - uintptr(len(ring)))
-				}
-				x_40 = float64((ring[il_38])[0])
-				y_41 = float64((ring[ir_39])[1])
-				if il_38 == uintptr(0x0) {
-					il_38 = uintptr(len(ring))
-				}
-				if ir_39 == uintptr(0x0) {
-					ir_39 = uintptr(len(ring))
-				}
-				wet_l_27 = float64(wet_l_27 + float64(x_40+float64(float64(float64((ring[(il_38 - uintptr(0x1))])[0])-x_40)*float64(dl_34-float64(nl_36)))))
-				wet_r_28 = float64(wet_r_28 + float64(y_41+float64(float64(float64((ring[(ir_39 - uintptr(0x1))])[1])-y_41)*float64(dr_35-float64(nr_37)))))
-			}
-			phases[j_29] = (phases[j_29] + step_31)
-			phases[(j_29 + uintptr(0x3))] = (phases[(j_29+uintptr(0x3))] + phases[(j_29+uintptr(0x6))])
+		l_28 = float64(left[i_27])
+		r_29 = float64(right[i_27])
+		low_l_20 = float64(low_l_20 + float64(float64(l_28-low_l_20)*pole))
+		low_r_21 = float64(low_r_21 + float64(float64(r_29-low_r_21)*pole))
+		if flat_13 {
+			samples[(uintptr(0x2) * at_15)] = float32(low_l_20)
+			samples[((uintptr(0x2) * at_15) + uintptr(0x1))] = float32(low_r_21)
+		} else {
+			ring[at_15][0] = float32(low_l_20)
+			ring[at_15][1] = float32(low_r_21)
 		}
-		at_12 = (at_12 + uintptr(0x1))
-		if at_12 == uintptr(len(ring)) {
-			at_12 = uintptr(0x0)
+		wet_l_30 = float64(0)
+		wet_r_31 = float64(0)
+		for j_32 = 0; j_32 < voices; j_32++ {
+			base_33 = float64(16)
+			step_34 = a_24
+			if j_32 == uintptr(0x1) {
+				base_33 = float64(17.3)
+				step_34 = b_25
+			}
+			if j_32 == uintptr(0x2) {
+				base_33 = float64(18.6)
+				step_34 = c_26
+			}
+			if !fixed_23 {
+				ratio_35 = float64(1)
+				if j_32 == uintptr(0x1) {
+					ratio_35 = float64(1.205)
+				}
+				if j_32 == uintptr(0x2) {
+					ratio_35 = float64(1.41)
+				}
+				step_34 = uint32(float64(float64(float64(speed_16*ratio_35)*scale_22) + float64(0.5)))
+			}
+			if mix_19 != float64(0) {
+				offset_36 = lcHelper_chorus_offset(table, phases[j_32], phases[(j_32+uintptr(0x3))], depth_17)
+				dl_37 = float64(float64(float64(base_33+offset_36)*rate) / float64(1000))
+				dr_38 = float64(float64(float64(base_33-offset_36)*rate) / float64(1000))
+				nl_39 = uintptr(int32(dl_37))
+				nr_40 = uintptr(int32(dr_38))
+				il_41 = ((at_15 + frames_14) - nl_39)
+				ir_42 = ((at_15 + frames_14) - nr_40)
+				if il_41 >= frames_14 {
+					il_41 = (il_41 - frames_14)
+				}
+				if ir_42 >= frames_14 {
+					ir_42 = (ir_42 - frames_14)
+				}
+				pl_43 = il_41
+				pr_44 = ir_42
+				if pl_43 == uintptr(0x0) {
+					pl_43 = frames_14
+				}
+				if pr_44 == uintptr(0x0) {
+					pr_44 = frames_14
+				}
+				x_45 = float64(0)
+				y_46 = float64(0)
+				prev_l_47 = float64(0)
+				prev_r_48 = float64(0)
+				if flat_13 {
+					x_45 = float64(samples[(uintptr(0x2) * il_41)])
+					y_46 = float64(samples[((uintptr(0x2) * ir_42) + uintptr(0x1))])
+					prev_l_47 = float64(samples[(uintptr(0x2) * (pl_43 - uintptr(0x1)))])
+					prev_r_48 = float64(samples[((uintptr(0x2) * (pr_44 - uintptr(0x1))) + uintptr(0x1))])
+				} else {
+					x_45 = float64((ring[il_41])[0])
+					y_46 = float64((ring[ir_42])[1])
+					prev_l_47 = float64((ring[(pl_43 - uintptr(0x1))])[0])
+					prev_r_48 = float64((ring[(pr_44 - uintptr(0x1))])[1])
+				}
+				wet_l_30 = float64(wet_l_30 + float64(x_45+float64(float64(prev_l_47-x_45)*float64(dl_37-float64(nl_39)))))
+				wet_r_31 = float64(wet_r_31 + float64(y_46+float64(float64(prev_r_48-y_46)*float64(dr_38-float64(nr_40)))))
+			}
+			phases[j_32] = (phases[j_32] + step_34)
+			phases[(j_32 + uintptr(0x3))] = (phases[(j_32+uintptr(0x3))] + phases[(j_32+uintptr(0x6))])
 		}
-		if mix_16 != float64(0) {
-			wet_l_27 = float64(wet_l_27 / float64(voices))
-			wet_r_28 = float64(wet_r_28 / float64(voices))
-			mid_42 = float64(float64(wet_l_27+wet_r_28) * float64(0.5))
-			left[i_24] = float32(float64(float64(float64(float64(1)-mix_16)*l_25) + float64(mix_16*float64(float64(float64(float64(1)-spread_15)*mid_42)+float64(spread_15*wet_l_27)))))
-			right[i_24] = float32(float64(float64(float64(float64(1)-mix_16)*r_26) + float64(mix_16*float64(float64(float64(float64(1)-spread_15)*mid_42)+float64(spread_15*wet_r_28)))))
+		at_15 = (at_15 + uintptr(0x1))
+		if at_15 == frames_14 {
+			at_15 = uintptr(0x0)
+		}
+		if mix_19 != float64(0) {
+			wet_l_30 = float64(wet_l_30 / float64(voices))
+			wet_r_31 = float64(wet_r_31 / float64(voices))
+			mid_49 = float64(float64(wet_l_30+wet_r_31) * float64(0.5))
+			left[i_27] = float32(float64(float64(float64(float64(1)-mix_19)*l_28) + float64(mix_19*float64(float64(float64(float64(1)-spread_18)*mid_49)+float64(spread_18*wet_l_30)))))
+			right[i_27] = float32(float64(float64(float64(float64(1)-mix_19)*r_29) + float64(mix_19*float64(float64(float64(float64(1)-spread_18)*mid_49)+float64(spread_18*wet_r_31)))))
 		}
 	}
-	state[0] = speed_13
-	state[1] = depth_14
-	state[2] = spread_15
-	state[3] = mix_16
-	state[4] = low_l_17
-	state[5] = low_r_18
-	return at_12
+	state[0] = speed_16
+	state[1] = depth_17
+	state[2] = spread_18
+	state[3] = mix_19
+	state[4] = low_l_20
+	state[5] = low_r_21
+	return at_15
 }
 
 func lcHelper_adsr_segment(s *AdsrState, stage byte, target float64, ms float32, rate float32) {
@@ -1697,4 +1761,4 @@ func PureGoGraphPitch(s *PitchState, cents []float64, ratio float64, dst []float
 	(s).Base = pitch_6
 }
 
-// Kuda source 1f0b45287de754db104fc51ade51a426c4067c6259979a16f630b4b5b8a5899c, generated Go 39b8979eefc8cc052e9b1dfcf9ee89634b43ef1fc10d84d7f3368dc8e6ea5660
+// Kuda source bd06d562e2dc27117a121770a2419786a5dff1a5eaeba4980567ae468da0991f, generated Go 2e24ba464d9b3ebff381b696417ac0d281e597bf08d44af1c0fbdc67e3aab726

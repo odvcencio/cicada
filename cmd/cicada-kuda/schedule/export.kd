@@ -1,0 +1,52 @@
+pkg cicada.schedule
+
+import lib.text
+
+// A named export is inert until selected. A normal render uses the CLI
+// options, even when the score declares a loudness target.
+func valid_export(field: str, value: str) -> bool {
+    if field == "bits" { return value == "16" || value == "24" || value == "32" }
+    if field == "normalize" { return value == "on" || value == "off" || value == "true" || value == "false" }
+    let v = text.ParseF64Prefix(value.bytes())
+    if !v.ok { return false }
+    let suffix = str.slice(value, v.consumed, value.len)
+    if field == "loudness" {
+        return v.val >= -70.0 && v.val <= 0.0 && (suffix == "LUFS" || suffix == "lu" || suffix == "lufs" || suffix == "LU")
+    }
+    if field == "true_peak" {
+        return v.val >= -20.0 && v.val <= 0.0 && (suffix == "dBTP" || suffix == "dbtp")
+    }
+    if field == "tail" {
+        return v.val >= 0.0 && ((suffix == "ms" && v.val <= 60000.0) || (suffix == "s" && v.val <= 60.0))
+    }
+    if field == "rate" {
+        var hz = v.val
+        if suffix == "kHz" || suffix == "khz" { hz *= 1000.0 }
+        else if suffix != "Hz" && suffix != "hz" { return false }
+        return hz >= 8000.0 && hz <= 192000.0 && ((hz as u32) as f64) == hz
+    }
+    return false
+}
+
+func check_export(node: usize) -> bool {
+    let name = child(node, 0)
+    var prior = 2usize
+    while prior < node {
+        if tree[prior].Kind == N_EXPORT_DECL && source_text(child(prior, 0)) == source_text(name) {
+            return reject("repeated export")
+        }
+        prior = tree[prior].After
+    }
+    var i = tree[name].After
+    while i < tree[node].After {
+        let field = source_text(child(i, 0))
+        if !valid_export(field, source_text(child(i, 1))) { return reject("invalid export setting") }
+        var j = tree[name].After
+        while j < i {
+            if source_text(child(j, 0)) == field { return reject("repeated export setting") }
+            j = tree[j].After
+        }
+        i = tree[i].After
+    }
+    return true
+}

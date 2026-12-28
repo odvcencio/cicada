@@ -1,0 +1,129 @@
+pkg striptest
+
+import (
+    cicada.engine
+    cicada.schedule
+    kudac
+)
+
+// One second at 48 kHz, stereo float32, plus the WAV and cica headers.
+var buffer: [384068]u8
+
+func compile(src: []u8) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, 48000)
+}
+
+func rejected(src: []u8, message: str) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && !schedule.Compile(src, tables, root, 48000) && schedule.Error() == message
+}
+
+// The host's cicada render --bits 32 --tail 0s --dither=false supplies
+// the FNV-1a hashes. A single test note gives distinct channel inputs.
+func probe(src: []u8, expected: u64) -> bool {
+    if !compile(src) {
+        return false
+    }
+    var opts = engine.Defaults()
+    opts.Bits = 32
+    opts.Tail = 0
+    opts.Dither = false
+    if engine.Render(buffer[..], &opts) != buffer.len {
+        return false
+    }
+    var hash = 14695981039346656037u64
+    for i in 0..buffer.len {
+        hash = (hash ^ (buffer[i] as u64)) * 1099511628211u64
+    }
+    return hash == expected
+}
+
+func main() -> i32 {
+    if !probe(
+        b"tempo 240 track t fm_ep { trim = -4dB polarity = invert pan_left = -0.4 stereo = dual pan_right = 0.9 } pattern p notes { a4 . . . . . . . . . . . . . . . } scene a { t = p } song { a }",
+        0xbe6555d334670a54u64,
+    ) {
+        return 1
+    }
+    if !probe(
+        b"tempo 240 track t fm_ep { trim = 2dB stereo = mono } pattern p notes { a4 . . . . . . . . . . . . . . . } scene a { t = p } song { a }",
+        0x31c2a6199460d7e5u64,
+    ) {
+        return 2
+    }
+    if !probe(
+        b"tempo 240 track t fm_ep { stereo = dual pan_left = 100% pan_right = -100% } pattern p notes { a4 . . . . . . . . . . . . . . . } scene a { t = p } song { a }",
+        0xd906eabfe3e0b073u64,
+    ) {
+        return 3
+    }
+    let swap = schedule.Strip(0)
+    if !swap.Dual || swap.LL != 0.0 || swap.RR != 0.0 || swap.RL != 1.0 || swap.LR != 1.0 {
+        return 4
+    }
+    if !probe(
+        b"tempo 240 track t fm_ep { trim = -24dB stereo = balance polarity = normal } pattern p notes { a4 . . . . . . . . . . . . . . . } scene a { t = p } song { a }",
+        0xe768a8fd9b5e099du64,
+    ) {
+        return 5
+    }
+    // Quantization is nonlinear. Moving either the trim or the matrix
+    // across this insert changes the expected float32 samples.
+    if !probe(
+        b"tempo 240 track t fm_ep { trim = -4dB polarity = invert pan_left = -0.4 stereo = dual pan_right = 0.9 insert = crush } fx crush bitcrush { bits = 7 rate = 12000Hz mix = 85% } pattern p notes { a4 . . . . . . . . . . . . . . . } scene a { t = p } song { a }",
+        0x616911f26f56ea95u64,
+    ) {
+        return 18
+    }
+    if !compile(
+        b"track t acid { stereo = dual } track b drums { trim = 24dB } track c fm_ep {} scene a { t = off b = off c = off } song { a }",
+    ) {
+        return 6
+    }
+    let dual = schedule.Strip(0)
+    if !dual.Dual || dual.Input || dual.LL != 1.0 || dual.RR != 1.0 || dual.LR != 0.0 || dual.RL != 0.0 {
+        return 7
+    }
+    let drums = schedule.Strip(1)
+    if !drums.Input || drums.Gain != 15.848931924611133f32 {
+        return 8
+    }
+    let empty = schedule.Strip(2)
+    if empty.Input || empty.Mono || empty.Dual {
+        return 9
+    }
+    if !rejected(b"track t acid { trim = -25dB }", "trim must be -24 to +24 dB") {
+        return 10
+    }
+    if !rejected(b"track t drums { trim = 10 }", "trim must be -24 to +24 dB") {
+        return 11
+    }
+    if !rejected(b"track t fm_ep { pan_right = 0.25 }", "pan_left and pan_right need stereo = dual") {
+        return 12
+    }
+    if !rejected(b"track t acid { pan = -1 stereo = dual }", "pan must be 0 or absent with stereo = dual") {
+        return 13
+    }
+    if !rejected(
+        b"track t acid { stereo = dual pan_left = -101% }",
+        "pan_left and pan_right must be -1 to 1",
+    ) {
+        return 14
+    }
+    if !rejected(b"track t drums { stereo = wide }", "stereo must be balance, mono or dual") {
+        return 15
+    }
+    if !rejected(b"track t acid { polarity = on }", "polarity must be normal or invert") {
+        return 16
+    }
+    if !rejected(
+        b"track t fm_bass { trim = 0dB trim = -6dB }",
+        "unsupported or repeated channel strip setting",
+    ) {
+        return 17
+    }
+    return 0
+}

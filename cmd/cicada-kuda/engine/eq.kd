@@ -1,0 +1,146 @@
+// Static EQ and compressor key filters use the same normalized biquad.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+func design_band(rate: u32, frequency: f64, q: f64, gain: f64, shape: u32) -> proeffectsdsp.ProBiquad {
+    let pair = math.SinCosF64(6.283185307179586 * frequency / (rate as f64))
+    let c = pair.cos
+    let alpha = pair.sin / (2.0 * q)
+    let a = math.PowF64(10.0, (gain / 2.0) / 20.0)
+    var b0 = 1.0 + alpha * a
+    var b1 = -2.0 * c
+    var b2 = 1.0 - alpha * a
+    var a0 = 1.0 + alpha / a
+    var a1 = -2.0 * c
+    var a2 = 1.0 - alpha / a
+    if shape == 1 || shape == 2 {
+        // Shelves use a fixed unity slope.
+        let beta = math.sqrt(2.0 * a) * pair.sin
+        var sign = 1.0
+        if shape == 2 {
+            sign = -1.0
+        }
+        let top = (a + 1.0) - sign * ((a - 1.0) * c)
+        let bottom = (a + 1.0) + sign * ((a - 1.0) * c)
+        b0 = a * (top + beta)
+        b1 = sign * 2.0 * a * ((a - 1.0) - sign * ((a + 1.0) * c))
+        b2 = a * (top - beta)
+        a0 = bottom + beta
+        a1 = -2.0 * sign * ((a - 1.0) + sign * ((a + 1.0) * c))
+        a2 = bottom - beta
+    } else if shape == 3 || shape == 4 {
+        b0 = (1.0 + c) / 2.0
+        b1 = -(1.0 + c)
+        if shape == 4 {
+            b0 = (1.0 - c) / 2.0
+            b1 = 1.0 - c
+        }
+        b2 = b0
+        a0 = 1.0 + alpha
+        a2 = 1.0 - alpha
+    }
+    return proeffectsdsp.ProBiquad.{ B0: b0 / a0, B1: b1 / a0, B2: b2 / a0, A1: a1 / a0, A2: a2 / a0 }
+}
+
+func prepare_filters(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    s.Channel = p.Channel
+    if p.Kind == schedule.Comp {
+        if p.KeyHigh > 0.0 {
+            s.Bands[s.Active] = design_band(rate, p.KeyHigh, 0.7071067811865476, 0.0, 3)
+            s.Active += 1
+        }
+        if p.KeyLow > 0.0 {
+            s.Bands[s.Active] = design_band(rate, p.KeyLow, 0.7071067811865476, 0.0, 4)
+            s.Active += 1
+        }
+        return
+    }
+    for i in 0..p.Bands.len {
+        let b = p.Bands[i]
+        if b.Enabled {
+            s.Bands[s.Active] = design_band(rate, b.Frequency, b.Q, b.Gain, b.Shape)
+            s.Active += 1
+        }
+    }
+}
+
+func run_filters(s: &mut InsertState, left: []mut f32, right: []mut f32) {
+    if s.Active == 0 {
+        return
+    }
+    if s.Channel == 0 {
+        if proeffectsdsp.StereoEq(s.Bands[..s.Active], left, right) != left.len {
+            fx_fault = true
+        }
+    } else if proeffectsdsp.MidSide(left, right, s.Bands[..s.Active], s.Channel == 1) != left.len {
+        fx_fault = true
+    }
+}
+
+func prepare_dynamic(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    s.Dynamic = true
+    s.Sidechain = p.Sidechain
+    s.DynamicKey.Flush = true
+    if p.KeyHigh != 0.0 {
+        s.DynamicKey.Enabled = true
+        s.DynamicKey.Highpass = design_band(rate, p.KeyHigh, 0.7071067811865476, 0.0, 3)
+    }
+    let attack = math.ExpF64(-1.0 / ((p.Attack / 1000.0) * sr))
+    let release = math.ExpF64(-1.0 / ((p.Release / 1000.0) * sr))
+    for i in 0..p.Bands.len {
+        let b = p.Bands[i]
+        if !b.Enabled || (b.Shape <= 2 && b.Gain == 0.0 && b.Range == 0.0) {
+            continue
+        }
+        let pair = math.SinCosF64(6.283185307179586 * b.Frequency / sr)
+        let alpha = pair.sin / (2.0 * b.Q)
+        var d = proeffectsdsp.DynamicBand.{
+            Filter: design_band(rate, b.Frequency, b.Q, b.Gain, b.Shape),
+            Sin: pair.sin,
+            Cos: pair.cos,
+            Alpha: alpha,
+            Kind: b.Shape,
+            Static: b.Gain,
+            Gain: b.Gain,
+            Threshold: b.Threshold,
+            Range: b.Range,
+            Attack: attack,
+            Release: release,
+        }
+        if b.Range != 0.0 {
+            // Peak bands sense a bandpass. The two shelves sense only the
+            // low or high frequencies on their own side of the corner.
+            if b.Shape == 0 {
+                let a = 1.0 + alpha
+                d.Detector = proeffectsdsp.ProBiquad.{ B0: alpha / a, B2: -alpha / a, A1: -2.0 * pair.cos / a, A2: (1.0 - alpha) / a }
+            } else {
+                d.Detector = design_band(rate, b.Frequency, 0.7071067811865476, 0.0, 5u32 - b.Shape)
+            }
+        }
+        s.DynamicBands[s.Active] = d
+        s.Active += 1
+    }
+}
+
+func dynamic_eq(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f32) {
+    var end = at
+    if s.Sidechain != 0 {
+        end += left.len
+    }
+    if proeffectsdsp.DynamicEq(
+        &mut s.DynamicKey,
+        s.DynamicBands[..s.Active],
+        left,
+        right,
+        key_l[at..end],
+        key_r[at..end],
+    ) != left.len {
+        fx_fault = true
+    }
+}

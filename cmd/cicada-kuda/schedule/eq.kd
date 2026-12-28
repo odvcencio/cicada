@@ -1,0 +1,168 @@
+pkg cicada.schedule
+
+import lib.text
+
+struct Band {
+    Frequency: f64,
+    Q: f64,
+    Gain: f64,
+    Threshold: f64,
+    Range: f64,
+    Shape: u32,
+    Enabled: bool,
+}
+
+// Four static fields per band, a routing bit, then two dynamic fields per band.
+func eq_setting(p: &mut Insert, key: str, value: str) -> u32 {
+    if key == "channel" {
+        if value == "mid" {
+            p.Channel = 1
+        } else if value == "side" {
+            p.Channel = 2
+        } else if value != "stereo" {
+            return 0
+        }
+        return 65536
+    }
+    if key == "key_highpass" && value == "off" {
+        return 1u32 << 26
+    }
+    var field = key
+    var i: usize = 0
+    if key.len > 6 {
+        let prefix = str.slice(key, 0, 6)
+        if prefix == "band2_" {
+            i = 1
+        }
+        if prefix == "band3_" {
+            i = 2
+        }
+        if prefix == "band4_" {
+            i = 3
+        }
+        if i != 0 {
+            field = str.slice(key, 6, key.len)
+        }
+    }
+    let shift = (i as u32) * 4
+    if field == "type" {
+        enable_eq_band(&mut p.Bands[i])
+        if value == "highpass" {
+            p.Bands[i].Shape = 3
+        } else if value == "lowpass" {
+            p.Bands[i].Shape = 4
+        } else if value == "low_shelf" {
+            p.Bands[i].Shape = 1
+        } else if value == "high_shelf" {
+            p.Bands[i].Shape = 2
+        } else if value != "peak" {
+            return 0
+        }
+        return 1u32 << shift
+    }
+    let n = text.ParseF64Prefix(value.bytes())
+    if !n.ok || n.consumed > value.len {
+        return 0
+    }
+    let unit = str.slice(value, n.consumed, value.len)
+    var v = n.val
+    if key == "dyn_attack" || key == "dyn_release" {
+        if unit == "s" {
+            let scaled = text.ParseF64Scaled(value.bytes()[..n.consumed], 3)
+            if !scaled.ok {
+                return 0
+            }
+            v = scaled.val
+        } else if unit != "ms" {
+            return 0
+        }
+        if key == "dyn_attack" && v >= 0.1 && v <= 100.0 {
+            p.Attack = v
+            return 1u32 << 27
+        }
+        if key == "dyn_release" && v >= 10.0 && v <= 1000.0 {
+            p.Release = v
+            return 1u32 << 28
+        }
+        return 0
+    }
+    if field == "frequency" || key == "key_highpass" {
+        if unit == "kHz" || unit == "khz" {
+            let scaled = text.ParseF64Scaled(value.bytes()[..n.consumed], 3)
+            if !scaled.ok {
+                return 0
+            }
+            v = scaled.val
+        } else if unit != "Hz" && unit != "hz" {
+            return 0
+        }
+        if key == "key_highpass" {
+            if v < 20.0 || v > 2000.0 {
+                return 0
+            }
+            p.KeyHigh = v
+            return 1u32 << 26
+        }
+        if v < 10.0 || v > 0.45 * (sample_rate as f64) {
+            return 0
+        }
+        enable_eq_band(&mut p.Bands[i])
+        p.Bands[i].Frequency = v
+        return 2u32 << shift
+    }
+    enable_eq_band(&mut p.Bands[i])
+    if unit == "dB" || unit == "db" {
+        let bit = 17u32 + (i as u32) * 2
+        if field == "dyn_thresh" && v >= -60.0 && v <= 0.0 {
+            p.Bands[i].Threshold = v
+            p.Dynamic = true
+            return 1u32 << bit
+        }
+        if field == "dyn_range" && v >= -24.0 && v <= 24.0 {
+            p.Bands[i].Range = v
+            p.Dynamic = true
+            return 2u32 << bit
+        }
+    }
+    if field == "q" && unit == "" && v >= 0.1 && v <= 20.0 {
+        p.Bands[i].Q = v
+        return 4u32 << shift
+    }
+    if field == "gain" && (unit == "dB" || unit == "db") && v >= -24.0 && v <= 24.0 {
+        p.Bands[i].Gain = v
+        return 8u32 << shift
+    }
+    return 0
+}
+
+func enable_eq_band(b: &mut Band) {
+    if !b.Enabled {
+        b.Frequency = 1000.0
+        b.Q = 1.0
+        b.Threshold = -24.0
+        b.Enabled = true
+    }
+}
+
+func valid_eq(p: &Insert) -> bool {
+    if p.Dynamic && p.Channel != 0 {
+        return reject("dynamic EQ requires stereo input")
+    }
+    var moving = false
+    for i in 0..p.Bands.len {
+        let b = p.Bands[i]
+        if b.Range != 0.0 {
+            if b.Shape > 2 {
+                return reject("dynamic range requires a peak or shelf band")
+            }
+            moving = true
+        }
+    }
+    if !moving && (p.Sidechain != 0 || p.Attack != 5.0 || p.Release != 80.0) {
+        return reject("EQ sidechain or timing requires a nonzero dynamic range")
+    }
+    if p.KeyHigh != 0.0 && p.Sidechain == 0 {
+        return reject("key filter needs a sidechain")
+    }
+    return true
+}

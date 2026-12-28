@@ -1,0 +1,101 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+struct ClipHistory {
+    Dry: [62]f32,
+    UpL: [64]f64,
+    UpR: [64]f64,
+    DownL: [126]f64,
+    DownR: [126]f64,
+}
+
+var clip_taps: [63]f64
+
+var clip_even: [32]f64
+
+var clip_odd: [32]f64
+
+func bessel_i0(x: f64) -> f64 {
+    var term = 1.0
+    var sum = 1.0
+    for i in 1..31 {
+        term = term * (x * x / (4.0 * ((i * i) as f64)))
+        sum += term
+    }
+    return sum
+}
+
+// The clipper removes the cut signal through a 63-tap Kaiser kernel
+// at 0.23 of the doubled rate. Both channels share its two phases.
+func clip_kernel() {
+    let denominator = bessel_i0(7.0)
+    var sum = 0.0
+    for i in 0..63 {
+        let m = (i as f64) - 31.0
+        var sinc = 0.46
+        if m != 0.0 {
+            sinc = math.SinPiF64(0.46 * m) / (3.141592653589793 * m)
+        }
+        let ratio = m / 31.0
+        let window = bessel_i0(7.0 * math.sqrt(1.0 - ratio * ratio)) / denominator
+        clip_taps[i] = sinc * window
+        sum += clip_taps[i]
+    }
+    for i in 0..63 {
+        clip_taps[i] = clip_taps[i] / sum
+        if i % 2 == 0 {
+            clip_even[i / 2] = 2.0 * clip_taps[i]
+        } else {
+            clip_odd[i / 2] = 2.0 * clip_taps[i]
+        }
+    }
+}
+
+func prepare_clip(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let ceiling = math.PowF64(10.0, p.Ceiling / 20.0)
+    let knee = ceiling * math.PowF64(10.0, -p.Knee / 20.0)
+    s.ClipParams = proeffectsdsp.ClipParams.{
+        Ceiling: ceiling,
+        Knee: knee,
+        Mix: p.Mix,
+        Soft: p.Soft,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.005 * (rate as f64))),
+        Margin: math.PowF64(10.0, 5.5 / 20.0),
+    }
+    s.Clip = proeffectsdsp.ClipState.{ Ceiling: ceiling, Knee: knee }
+    s.Oversample = p.Oversample
+    if s.Oversample {
+        clip_kernel()
+    }
+}
+
+func clip_block(s: &mut InsertState, left: []mut f32, right: []mut f32) {
+    if !s.Oversample {
+        if proeffectsdsp.Clip(&mut s.Clip, &s.ClipParams, left, right) != left.len {
+            fx_fault = true
+        }
+        return
+    }
+    let n = proeffectsdsp.Clip2xInterleaved(
+        &mut s.Clip,
+        &s.ClipParams,
+        left,
+        right,
+        s.Clipping.Dry[..],
+        s.Clipping.UpL[..],
+        s.Clipping.UpR[..],
+        s.Clipping.DownL[..],
+        s.Clipping.DownR[..],
+        clip_even[..],
+        clip_odd[..],
+        clip_taps[..],
+    )
+    if n != left.len {
+        fx_fault = true
+    }
+}

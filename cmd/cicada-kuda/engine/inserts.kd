@@ -1,0 +1,212 @@
+// Keep one state per use of an effect. Two tracks can refer to one
+// declaration without sharing their filter histories or hold clocks.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    kudadsp
+    lib.math
+    proeffectsdsp
+    sendfxdsp
+    tapedsp
+)
+
+struct InsertState {
+    Bands: [4]proeffectsdsp.ProBiquad,
+    DynamicBands: [4]proeffectsdsp.DynamicBand,
+    DynamicKey: proeffectsdsp.DynamicKey,
+    Dynamic: bool,
+    Active: usize,
+    Kind: u32,
+    Channel: u32,
+    Amp: AmpState,
+    Chorus: ChorusState,
+    Drive: DriveStage,
+    Clip: proeffectsdsp.ClipState,
+    ClipParams: proeffectsdsp.ClipParams,
+    Clipping: ClipHistory,
+    Clock: EchoClock,
+    ControlCount: usize,
+    FirstBand: schedule.Band,
+    Automatic: bool,
+    Oversample: bool,
+    TapeParams: tapedsp.TapeParams,
+    Tape: tapedsp.TapeState,
+    Echo: sendfxdsp.DelayParams,
+    Delay: sendfxdsp.DelayState,
+    GateParams: proeffectsdsp.GateParams,
+    Gate: proeffectsdsp.GateState,
+    AudioLen: usize,
+    DelayLen: usize,
+    Buffer: usize,
+    BankEnd: usize,
+    Reverb: sendfxdsp.ReverbParams,
+    Room: sendfxdsp.ReverbState,
+    Deess: effectsdsp.DeessParams,
+    Sibilance: effectsdsp.DeessState,
+    Comp: effectsdsp.CompParams,
+    Detector: effectsdsp.CompState,
+    RmsLen: usize,
+    Rms: [960]f64,
+    Sidechain: usize,
+    Held: [2]f32,
+    Phase: u64,
+    Full: u64,
+    Step: u64,
+    Scale: f32,
+    Mix: f32,
+    Filter: [2]f64,
+    Width: proeffectsdsp.GuardWidth,
+}
+
+var inserts: [128]InsertState
+
+func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {
+    var state: InsertState
+    state.Kind = p.Kind
+    state.Clock.Index = p.Index
+    state.ControlCount = schedule.EffectControlCount(p.Index)
+    state.FirstBand = p.Bands[0]
+    state.Automatic = p.Automatic
+    if p.Kind == schedule.AmpCab {
+        prepare_amp(&mut state.Amp, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Chorus {
+        prepare_chorus(&mut state.Chorus, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Deesser {
+        prepare_deesser(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Limiter {
+        state.Buffer = next_limiter
+        limiters[next_limiter] = PeakLimiter.{  }
+        prepare_peak(&mut limiters[next_limiter], p, rate)
+        next_limiter += 1
+        return state
+    }
+    if p.Kind == schedule.Clipper {
+        prepare_clip(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Gate {
+        prepare_gate(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Eq && p.Dynamic {
+        prepare_dynamic(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Eq {
+        prepare_filters(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Drive {
+        prepare_drive(&mut state.Drive, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Delay || p.Kind == schedule.Tape {
+        prepare_delay(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Reverb {
+        prepare_room(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Comp {
+        prepare_comp(&mut state, p, rate)
+        prepare_filters(&mut state, p, rate)
+        return state
+    }
+    if p.Kind == schedule.Crush {
+        state.Full = (rate as u64) * 1000
+        state.Phase = state.Full
+        state.Step = (p.Rate * 1000.0 + 0.5) as u64
+        if state.Step > state.Full {
+            state.Step = state.Full
+        }
+        state.Scale = (1u32 << (p.Bits - 1)) as f32
+        state.Mix = p.Mix as f32
+        return state
+    }
+    let sr = rate as f64
+    state.Width.Amount = p.Amount
+    if p.BassMono != 0.0 {
+        state.Width.Bass = true
+        state.Width.Highpass = design_band(rate, p.BassMono, 0.7071067811865476, 0.0, 3)
+    }
+    if p.MonoGuard != 0.0 {
+        state.Width.Ratio = math.PowF64(10.0, p.MonoGuard / 10.0) - 1.0
+        state.Width.Average = 1.0 - math.ExpF64(-1.0 / (0.025 * sr))
+        state.Width.Attack = 1.0 - math.ExpF64(-1.0 / (0.012 * sr))
+        state.Width.Release = 1.0 - math.ExpF64(-1.0 / (0.24 * sr))
+        state.Width.Gain = 1.0
+    }
+    return state
+}
+
+func reset_inserts(track: usize, rate: u32) {
+    var latency: usize = 0
+    for i in 0..schedule.InsertCount(track) {
+        let p = schedule.TrackInsert(track, i)
+        inserts[track * 8 + i] = insert_state(&p, rate)
+        latency += p.Latency
+    }
+    align_tracks(track, latency)
+}
+
+func insert_span(s: &mut InsertState, at: usize, left: []mut f32, right: []mut f32) {
+    if s.Kind == schedule.AmpCab {
+        amp_block(&mut s.Amp, left, right)
+    } else if s.Kind == schedule.Chorus {
+        chorus_block(&mut s.Chorus, left, right)
+    } else if s.Kind == schedule.Deesser {
+        if effectsdsp.Deess(left, right, &mut s.Sibilance, &s.Deess) != left.len {
+            fx_fault = true
+        }
+    } else if s.Kind == schedule.Limiter {
+        limit_master(&mut limiters[s.Buffer], left, right)
+    } else if s.Kind == schedule.Clipper {
+        clip_block(s, left, right)
+    } else if s.Kind == schedule.Gate {
+        gate_block(s, &mut gate_data[s.Buffer], left, right)
+    } else if s.Dynamic {
+        dynamic_eq(s, at, left, right)
+    } else if s.Kind == schedule.Eq {
+        run_filters(s, left, right)
+    } else if s.Kind == schedule.Drive {
+        drive_block(&mut s.Drive, left, right)
+    } else if s.Kind == schedule.Delay || s.Kind == schedule.Tape {
+        delay_block(s, left, right)
+    } else if s.Kind == schedule.Reverb {
+        if fx_fault {
+            return
+        }
+        if sendfxdsp.ReverbBlock(left, right, room_data[s.Buffer..s.BankEnd], &mut s.Room, &s.Reverb) != left.len {
+            fx_fault = true
+        }
+    } else if s.Kind == schedule.Comp {
+        compress(s, at, left, right)
+    } else if s.Kind == schedule.Crush {
+        s.Phase = kudadsp.Crush(left, right, s.Held[..], s.Phase, s.Full, s.Step, s.Scale, s.Mix)
+    } else if s.Width.Ratio != 0.0 {
+        proeffectsdsp.GuardedWidth(&mut s.Width, left, right)
+    } else if s.Width.Bass || s.Width.Amount != 1.0 {
+        let b = s.Width.Highpass
+        effectsdsp.Width(left, right, s.Width.Amount, s.Width.Bass, s.Filter[..], b.B0, b.B1, b.B2, b.A1, b.A2)
+    }
+}
+
+func apply_inserts(track: usize, left: []mut f32, right: []mut f32) {
+    for i in 0..schedule.InsertCount(track) {
+        let slot = track * 8 + i
+        let key = inserts[slot].Sidechain
+        if key != 0 {
+            capture_key(key - 1, left.len, inserts[slot].Kind == schedule.Gate)
+        }
+        apply_insert(&mut inserts[slot], left, right)
+    }
+}

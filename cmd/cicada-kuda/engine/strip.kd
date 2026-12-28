@@ -1,0 +1,24 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    mixingdsp
+)
+
+// Trim and polarity affect the input to the insert chain.
+@assert_fact(allocates == none)
+func apply_strip(track: usize, left: []mut f32, right: []mut f32) {
+    let s = schedule.Strip(track)
+    if s.Input {
+        mixingdsp.TrimInput(left, right, s.Gain)
+    }
+}
+
+// Fold down or route each channel independently after the inserts.
+@assert_fact(allocates == none)
+func finish_strip(track: usize, left: []mut f32, right: []mut f32) {
+    let s = schedule.Strip(track)
+    if s.Mono || s.Dual {
+        mixingdsp.Stereo(left, right, s.Mono, s.LL, s.LR, s.RL, s.RR)
+    }
+}

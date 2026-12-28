@@ -1,0 +1,90 @@
+// Eight-phase true peak detector and a sliding envelope per master
+// limiter. Delay includes the 64-frame interpolation neighborhood.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+struct PeakLimiter {
+    State: proeffectsdsp.LimitState,
+    Params: proeffectsdsp.LimitParams,
+    Detector: proeffectsdsp.LimitDetector,
+    Minimum: [2048]proeffectsdsp.LimitPoint,
+    Upper: [1024]proeffectsdsp.LimitPoint,
+    Lower: [1024]proeffectsdsp.LimitPoint,
+    Average: [960]f64,
+    Left: [1025]f32,
+    Right: [1025]f32,
+    Window: usize,
+}
+
+var limiters: [8]PeakLimiter
+
+var next_limiter: usize
+
+func prepare_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    s.Window = p.Latency - 64
+    s.Params.Ceiling = math.PowF64(10.0, (p.Ceiling - 0.8) / 20.0)
+    s.Params.Release = 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr))
+    s.State.Gain = 1.0
+    s.State.Envelope.Sum = s.Window as f64
+    for i in 0..s.Window {
+        s.Average[i] = 1.0
+    }
+    // The equal leading values collapse to their most recent point in
+    // each monotone queue.
+    s.State.Envelope.Upper.Count = 1
+    s.State.Envelope.Lower.Count = 1
+    s.Upper[0] = proeffectsdsp.LimitPoint.{ Frame: -1, Value: 1.0 }
+    s.Lower[0] = proeffectsdsp.LimitPoint.{ Frame: -1, Value: 1.0 }
+    for phase in 0..7 {
+        let fraction = ((phase + 1) as f64) / 8.0
+        var sum = 0.0
+        for i in 0..64 {
+            let x = (i as f64) - 31.0 - fraction
+            let a = 3.141592653589793 * x
+            let sinc = math.SinRadiansF64(a) / a
+            let pos = (i as f64) / 63.0
+            let window = 0.42 - 0.5 * math.CosRadiansF64(6.283185307179586 * pos) + 0.08 * math.CosRadiansF64(12.566370614359172 * pos)
+            s.Detector.Taps[i][phase] = sinc * window
+            sum += sinc * window
+        }
+        for i in 0..64 {
+            s.Detector.Taps[i][phase] = s.Detector.Taps[i][phase] / sum
+        }
+    }
+}
+
+func limit_master(s: &mut PeakLimiter, left: []mut f32, right: []mut f32) {
+    let n = s.Window
+    var m: [1]proeffectsdsp.LimitPoint
+    var x: [1]proeffectsdsp.LimitPoint
+    var y: [1]proeffectsdsp.LimitPoint
+    var other: [1]f64
+    var meter: [1]f64
+    let valid = proeffectsdsp.StudioLimiterBank(
+        &mut s.State,
+        &s.Params,
+        left,
+        right,
+        &mut s.Detector,
+        s.Left[..n + 65],
+        s.Right[..n + 65],
+        s.Minimum[..],
+        s.Upper[..],
+        s.Lower[..],
+        s.Average[..n],
+        m[..0],
+        x[..0],
+        y[..0],
+        other[..0],
+        meter[..0],
+    )
+    if valid != left.len {
+        fx_fault = true
+    }
+}

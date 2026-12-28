@@ -1,0 +1,145 @@
+// Prepare the track's fixed gain and stereo matrix once, after all
+// controls are known. The engine applies them on either side of inserts.
+pkg cicada.schedule
+
+import (
+    lib.math
+    lib.text
+)
+
+struct ChannelStrip {
+    Gain: f32,
+    LL: f32,
+    LR: f32,
+    RL: f32,
+    RR: f32,
+    Input: bool,
+    Mono: bool,
+    Dual: bool,
+}
+
+struct strip_controls {
+    Trim: f64,
+    Left: f64,
+    Right: f64,
+    Seen: u32,
+    Invert: bool,
+    Mono: bool,
+    Dual: bool,
+}
+
+var strip_settings: [16]strip_controls
+
+var strips: [16]ChannelStrip
+
+func Strip(track: usize) -> ChannelStrip {
+    if track >= Tracks() {
+        return ChannelStrip.{  }
+    }
+    return strips[track]
+}
+
+func reset_strip(track: usize) {
+    strip_settings[track] = strip_controls.{ Left: -1.0, Right: 1.0 }
+}
+
+func strip_field(field: str) -> bool {
+    return field == "trim" || field == "polarity" || field == "stereo" || field == "pan_left" || field == "pan_right"
+}
+
+func strip_control(track: usize, field: str, value: str) -> bool {
+    var c = strip_settings[track]
+    var bit = 0u32
+    if field == "trim" {
+        let v = text.ParseF64Prefix(value.bytes())
+        if !v.ok || v.consumed + 2 != value.len || v.val < -24.0 || v.val > 24.0 {
+            return reject("trim must be -24 to +24 dB")
+        }
+        let suffix = str.slice(value, v.consumed, value.len)
+        if suffix != "dB" && suffix != "db" && suffix != "DB" && suffix != "Db" {
+            return reject("trim must be -24 to +24 dB")
+        }
+        c.Trim = v.val
+        bit = 1
+    } else if field == "polarity" {
+        if value != "normal" && value != "invert" {
+            return reject("polarity must be normal or invert")
+        }
+        c.Invert = value == "invert"
+        bit = 2
+    } else if field == "stereo" {
+        if value != "balance" && value != "mono" && value != "dual" {
+            return reject("stereo must be balance, mono or dual")
+        }
+        c.Mono = value == "mono"
+        c.Dual = value == "dual"
+        bit = 4
+    } else if field == "pan_left" || field == "pan_right" {
+        var v = text.ParseF64Prefix(value.bytes())
+        if v.ok && v.consumed + 1 == value.len && value[v.consumed] == 37 {
+            v = text.ParseF64Scaled(value.bytes()[..v.consumed], -2)
+        } else if v.consumed != value.len {
+            return reject("pan_left and pan_right must be -1 to 1")
+        }
+        if !v.ok || v.val < -1.0 || v.val > 1.0 {
+            return reject("pan_left and pan_right must be -1 to 1")
+        }
+        if field == "pan_left" {
+            c.Left = v.val
+            bit = 8
+        } else {
+            c.Right = v.val
+            bit = 16
+        }
+    }
+    if bit == 0 || (c.Seen & bit) != 0 {
+        return reject("unsupported or repeated channel strip setting")
+    }
+    c.Seen = c.Seen | bit
+    strip_settings[track] = c
+    return true
+}
+
+struct strip_pair {
+    Left: f32,
+    Right: f32,
+}
+
+// Avoid leaving a residual from cos(pi / 2) on a hard-panned channel.
+func strip_gains(pan: f64) -> strip_pair {
+    if pan <= -1.0 {
+        return strip_pair.{ Left: 1.0 }
+    }
+    if pan >= 1.0 {
+        return strip_pair.{ Right: 1.0 }
+    }
+    let angle = (pan + 1.0) * 3.141592653589793 / 4.0
+    return strip_pair.{ Left: math.CosRadiansF64(angle) as f32, Right: math.SinRadiansF64(angle) as f32 }
+}
+
+func strip_valid(track: usize, pan: f64) -> bool {
+    let c = strip_settings[track]
+    if !c.Dual && (c.Seen & 24) != 0 {
+        return reject("pan_left and pan_right need stereo = dual")
+    }
+    if c.Dual && pan != 0.0 {
+        return reject("pan must be 0 or absent with stereo = dual")
+    }
+    var s = ChannelStrip.{ Mono: c.Mono, Dual: c.Dual, Input: c.Trim != 0.0 || c.Invert }
+    if s.Input {
+        s.Gain = math.PowF64(10.0, c.Trim / 20.0) as f32
+        if c.Invert {
+            s.Gain = -s.Gain
+        }
+    }
+    if s.Dual {
+        let l = strip_gains(c.Left)
+        let r = strip_gains(c.Right)
+        s.LL = l.Left
+        s.LR = l.Right
+        s.RL = r.Left
+        s.RR = r.Right
+    }
+    strips[track] = s
+    return true
+}

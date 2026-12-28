@@ -1,0 +1,75 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    proeffectsdsp
+)
+
+// Each gate retains a 20 ms detector window and up to 10 ms of aligned
+// stereo audio at 96 kHz. Rings advance across page boundaries.
+struct GateHistory {
+    Frames: [1920]u64,
+    Peaks: [1920]f64,
+    Left: [961]f32,
+    Right: [961]f32,
+    KeyL: [961]f32,
+    KeyR: [961]f32,
+}
+
+var gate_data: [192]GateHistory
+
+var gate_next: usize
+
+func prepare_gate(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    s.GateParams = proeffectsdsp.GateParams.{
+        Threshold: p.Threshold,
+        Range: p.Range,
+        Slope: p.Ratio - 1.0,
+        Hysteresis: p.Hysteresis,
+        Attack: 1.0 - math.ExpF64(-1.0 / (p.Attack * 0.001 * sr)),
+        Release: 1.0 - math.ExpF64(-1.0 / (p.Release * 0.001 * sr)),
+        Highpass: 1.0 - math.ExpF64(-6.283185307179586 * p.KeyHigh / sr),
+        Lowpass: 1.0 - math.ExpF64(-6.283185307179586 * p.KeyLow / sr),
+        Decay: math.ExpF64(-1.0 / (0.008 * sr)),
+        HoldFrames: (p.Hold * 0.001 * sr + 0.5) as u32,
+        Flush: true,
+    }
+    s.Gate.Open = true
+    s.Sidechain = p.Sidechain
+    s.Buffer = gate_next
+    gate_data[gate_next] = GateHistory.{  }
+    gate_next += 1
+    if p.Latency > 0 {
+        s.AudioLen = p.Latency + 1
+    }
+    if p.KeyDelay > 0 {
+        s.DelayLen = p.KeyDelay + 1
+    }
+}
+
+func gate_block(s: &mut InsertState, h: &mut GateHistory, left: []mut f32, right: []mut f32) {
+    var key: usize = 0
+    if s.Sidechain != 0 {
+        key = left.len
+    }
+    let window = (fx_rate as usize) / 50
+    let n = proeffectsdsp.Gate(
+        &mut s.Gate,
+        &s.GateParams,
+        left,
+        right,
+        key_l[..key],
+        key_r[..key],
+        h.Frames[..window],
+        h.Peaks[..window],
+        h.Left[..s.AudioLen],
+        h.Right[..s.AudioLen],
+        h.KeyL[..s.DelayLen],
+        h.KeyR[..s.DelayLen],
+    )
+    if n != left.len {
+        fx_fault = true
+    }
+}

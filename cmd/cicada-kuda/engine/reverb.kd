@@ -1,0 +1,64 @@
+// Reserve the predelay, both banks of four diffusers and the eight
+// feedback lines in the same order as the shared block processor.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+    sendfxdsp
+)
+
+var room_next: usize
+
+var room_data: [360000]f64
+
+func prepare_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
+    let sr = rate as f64
+    let pre = p.Predelay * sr / 1000.0
+    let damp = 1.0 - math.ExpF64(-6.283185307179586 * p.Damp / sr)
+    let high = math.ExpF64(-6.283185307179586 * p.Highpass / sr)
+    var control: sendfxdsp.ReverbParams = sendfxdsp.ReverbParams.{
+        PreSize: rate / 5 + 2,
+        OldPre: pre,
+        NewPre: pre,
+        Smooth: 1.0 - math.ExpF64(-1.0 / (0.005 * sr)),
+        FadeStep: 1.0 / (0.005 * sr),
+        Damp: damp,
+        Highpass: high,
+        Mix: p.Mix,
+        PhaseStep: 0.6 / sr,
+        Flush: true,
+    }
+    var state = sendfxdsp.ReverbState.{ LengthFade: 1.0, PreFade: 1.0, Damp: damp, Highpass: high, Mix: p.Mix }
+    let diffuser: [4]f64 = [142.0, 107.0, 379.0, 277.0]
+    let base: [8]f64 = [1237.0, 1381.0, 1607.0, 1753.0, 1871.0, 2053.0, 2237.0, 2411.0]
+    var offset = 2 * control.PreSize
+    for i in 0..8 {
+        let frames = (diffuser[i % 4] * sr / 48000.0 + 0.5) as u32
+        state.Diffuser[i] = sendfxdsp.Cursor.{ Start: offset, Size: frames }
+        offset += frames
+    }
+    for i in 0..8 {
+        let frames = (math.CeilF64(base[i] * 1.5 * sr / 48000.0) as u32) + 8
+        state.Line[i] = sendfxdsp.Cursor.{ Start: offset, Size: frames }
+        offset += frames
+        let delay_frames = base[i] * p.Size * sr / 48000.0
+        control.OldLength[i] = delay_frames
+        control.NewLength[i] = delay_frames
+        let gain = math.PowF64(10.0, -3.0 * delay_frames / (p.Decay / 1000.0 * sr))
+        control.Gain[i] = gain
+        state.Gain[i] = gain
+    }
+    s.Buffer = room_next
+    room_next += offset as usize
+    if room_next > room_data.len {
+        fx_fault = true
+        return
+    }
+    for i in s.Buffer..room_next {
+        room_data[i] = 0.0
+    }
+    s.BankEnd = room_next
+    s.Reverb = control
+    s.Room = state
+}

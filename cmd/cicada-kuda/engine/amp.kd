@@ -1,0 +1,113 @@
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    kudadsp
+    lib.math
+    lib.sci
+)
+
+struct AmpChannel {
+    Dry: [31]f64,
+    Input: effectsdsp.AmpInputState,
+    Up1: [86]f64,
+    Up2: [86]f64,
+    Down1: [86]f64,
+    Down2: [86]f64,
+    U1: usize,
+    U2: usize,
+    D1: usize,
+    D2: usize,
+    Phase: f64,
+    Tone: f64,
+    History: [96]f64,
+}
+
+struct AmpState {
+    Channels: [2]AmpChannel,
+    Response: [96]f64,
+    Alpha: f64,
+    Gain: f64,
+    Norm: f64,
+    Tone: f64,
+    Output: f64,
+    Bypass: f64,
+    Frames: usize,
+}
+
+func prepare_amp(s: &mut AmpState, p: &schedule.Insert, rate: u32) {
+    if !sci.KaiserHalfbandF64(drive_coeff[..], 6.5) {
+        fx_fault = true
+        return
+    }
+    let sr = rate as f64
+    s.Alpha = math.ExpF64(-6.283185307179586 * 20.0 / sr)
+    s.Gain = 1.0 + 12.0 * p.Drive
+    s.Norm = 1.0 / math.TanhF64(s.Gain)
+    s.Tone = 1.0 - math.ExpF64(-6.283185307179586 * (1200.0 + 6800.0 * p.Tone) / sr)
+    s.Output = math.PowF64(10.0, p.Output / 20.0)
+    if p.Bypass {
+        s.Bypass = 1.0
+    }
+    let freq: [3]f64 = [2600.0, 1800.0, 3600.0]
+    let decay: [3]f64 = [0.00065, 0.00085, 0.00048]
+    let cab = p.Cabinet as usize
+    var total = 0.0
+    for i in 0..s.Response.len {
+        let t = (i as f64) / sr
+        let pair = math.SinCosF64(6.283185307179586 * freq[cab] * t)
+        s.Response[i] = math.ExpF64(-t / decay[cab]) * (1.0 + 0.25 * pair.cos)
+        total += s.Response[i]
+    }
+    for i in 0..s.Response.len {
+        s.Response[i] = s.Response[i] / total
+    }
+}
+
+// Keep the 96 filtered samples in chronological order. This makes the
+// history independent of the page size and channel processing order.
+func amp_channel(s: &mut AmpState, channel: usize, samples: []mut f32) {
+    let c = &mut s.Channels[channel]
+    let n = samples.len
+    var wet: [224]f64
+    var twice: [256]f64
+    var four: [512]f64
+    for i in 0..96 {
+        wet[i] = c.History[i]
+    }
+    effectsdsp.AmpInput(&mut c.Input, c.Dry[..], samples, wet[96..96 + n], s.Alpha)
+    c.U1 = kudadsp.Upsample64(drive_coeff[..], c.Up1[..], c.U1, wet[96..96 + n], twice[..n * 2])
+    c.U2 = kudadsp.Upsample64(drive_coeff[..], c.Up2[..], c.U2, twice[..n * 2], four[..n * 4])
+    c.Phase = effectsdsp.AmpSaturate(four[..n * 4], s.Gain, s.Norm, c.Phase)
+    c.D2 = kudadsp.Decimate64(drive_coeff[..], c.Down2[..], c.D2, four[..n * 4], twice[..n * 2])
+    c.D1 = kudadsp.Decimate64(drive_coeff[..], c.Down1[..], c.D1, twice[..n * 2], wet[96..96 + n])
+    c.Tone = kudadsp.CabinetBlock(s.Response[..], wet[..96 + n], samples, s.Tone, c.Tone, s.Output, s.Bypass)
+    for i in 0..96 {
+        c.History[i] = wet[n + i]
+    }
+}
+
+func amp_block(s: &mut AmpState, left: []mut f32, right: []mut f32) {
+    var at: usize = 0
+    while at < left.len {
+        var n = 255 - (s.Frames % 256)
+        if n == 0 {
+            for i in 0..2 {
+                s.Channels[i].Input.DC = math.FlushSubnormalF64(s.Channels[i].Input.DC)
+                s.Channels[i].Tone = math.FlushSubnormalF64(s.Channels[i].Tone)
+            }
+            n = 1
+        }
+        if n > 128 {
+            n = 128
+        }
+        if n > left.len - at {
+            n = left.len - at
+        }
+        amp_channel(s, 0, left[at..at + n])
+        amp_channel(s, 1, right[at..at + n])
+        s.Frames += n
+        at += n
+    }
+}
