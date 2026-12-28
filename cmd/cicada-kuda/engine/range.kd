@@ -151,3 +151,46 @@ func ReadRange(opts: &Options, offset: usize, dst: []mut u8) -> usize {
     }
     return used
 }
+
+// Chromium looks for chunks after data before starting playback. With
+// cica last, even a small probe near EOF has to run the whole DSP chain.
+// Present fmt, cica, data to the player. Only three source spans move.
+// Exports keep their original file order, including the exact same PCM.
+func ReadPlayback(opts: &Options, offset: usize, dst: []mut u8) -> usize {
+    let size = Layout(opts)
+    if offset >= size || dst.len == 0 {
+        return 0
+    }
+    let frames = schedule.Frames() + opts.Tail - schedule.BarFrame(opts.From)
+    let trailer = wav.HeaderBytes + frames * ((opts.Bits as usize) / 4)
+    let extra = size - trailer
+    let data = wav.HeaderBytes - 8
+    var count = dst.len
+    if count > size - offset {
+        count = size - offset
+    }
+    var used = 0usize
+    while used < count {
+        let pos = offset + used
+        var start = pos
+        var end = offset + count
+        if pos < data {
+            if end > data {
+                end = data
+            }
+        } else if pos < data + extra {
+            start = trailer + (pos - data)
+            if end > data + extra {
+                end = data + extra
+            }
+        } else {
+            start = pos - extra
+        }
+        let n = end - pos
+        if ReadRange(opts, start, dst[used..used + n]) != n {
+            return 0
+        }
+        used += n
+    }
+    return used
+}

@@ -36,11 +36,54 @@ func read_window(options: &engine.Options, size: usize, offset: usize, length: u
     return true
 }
 
+// Derive the chunk boundary from the CLI WAV's data length, independently
+// of the schedule. Split reads within both chunk headers and PCM frames.
+func player_matches(opts: &engine.Options, size: usize) -> bool {
+    var audio = 0usize
+    for i in 0..4 {
+        audio = audio * 256 + buffer[43 - i] as usize
+    }
+    let trailer = 44 + audio
+    if trailer >= size {
+        return false
+    }
+    let extra = size - trailer
+    let spans: [7]usize = [35, 3, 2, 19, 5, 17793, 151907]
+    var pos = 0usize
+    var part = 0usize
+    while pos < size {
+        let length = spans[part]
+        let n = engine.ReadPlayback(opts, pos, excerpt[..length])
+        if n == 0 || n > length || n > size - pos {
+            return false
+        }
+        for i in 0..n {
+            let at = pos + i
+            var expected = at
+            if at >= 36 + extra {
+                expected = at - extra
+            } else if at >= 36 {
+                expected = trailer + (at - 36)
+            }
+            if excerpt[i] != buffer[expected] {
+                return false
+            }
+        }
+        pos += n
+        part = (part + 1) % spans.len
+    }
+    return engine.ReadPlayback(opts, size, excerpt[..1]) == 0
+}
+
 func range_pages_match(opts: &engine.Options) -> bool {
     let size = engine.Layout(opts)
     if size == 0 || engine.Render(buffer[..], opts) != size {
         return false
     }
+    if !player_matches(opts, size) {
+        return false
+    }
+    engine.ResetRange()
     // Format probes and metadata-only suffix requests can precede
     // playback. Follow with a full read in uneven, unaligned pieces.
     if !read_window(opts, size, 0, 2) || !read_window(opts, size, 42, 2) || !read_window(opts, size, size - 24, 100) {

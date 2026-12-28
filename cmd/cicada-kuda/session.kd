@@ -148,7 +148,12 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
         if count > 65536 {
             count = 65536
         }
-        let n = engine.ReadRange(&opts, at, result[..count])
+        var n = 0usize
+        if span.Playback {
+            n = engine.ReadPlayback(&opts, at, result[..count])
+        } else {
+            n = engine.ReadRange(&opts, at, result[..count])
+        }
         if n == 0 || !studio.Send(fd, result[..n]) {
             return
         }

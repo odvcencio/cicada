@@ -47,6 +47,9 @@ func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
     } else {
         if path.as_str().starts_with("/preview.wav") {
             n = text.Put(req[..], n, b"Range: bytes=6188-12331\r\n")
+        } else if path.as_str().starts_with("/play.wav") {
+            // This score has 24 timing bytes before the player's data chunk.
+            n = text.Put(req[..], n, b"Range: bytes=6212-12355\r\n")
         }
         n = text.Put(req[..], n, b"\r\n")
     }
@@ -126,6 +129,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if text.Put(saved[..], 0, body()) != saved.len {
         return 4
     }
+    if !send(b"/play.wav?r=1", b"", 206) || !text.Equal(body(), saved[..]) {
+        return 15
+    }
     if !state(b"revision=1&action=apply&source=tempo+999", 422, b"1", b"false", b"false") {
         return 5
     }
@@ -145,6 +151,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !send(first, b"", 409) || !preview(b"/preview.wav?r=2", false) {
         return 10
     }
+    if !send(b"/play.wav?r=1", b"", 409) {
+        return 16
+    }
     if !state(b"revision=2&action=undo", 200, b"3", b"false", b"true") {
         return 11
     }
@@ -156,6 +165,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !preview(b"/preview.wav?r=3", true) || !text.Equal(body(), saved[..]) {
         return 14
+    }
+    if !send(b"/play.wav?r=3", b"", 206) || !text.Equal(body(), saved[..]) {
+        return 17
     }
     return 0
 }

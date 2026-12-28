@@ -183,6 +183,7 @@ func readEdit(query: []u8, frames: usize, edit: &mut clip.Edit) -> bool {
 struct ByteSpan {
     first: usize,
     end: usize,
+    Playback: bool,
 }
 
 func ByteRange(value: []u8, size: usize) -> ByteSpan {

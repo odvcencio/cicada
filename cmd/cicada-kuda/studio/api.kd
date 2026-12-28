@@ -99,8 +99,11 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
         ScoreState(fd, file, 200, "")
     } else {
         let download = text.Equal(path, b"/export.wav")
-        if file.Size != 0 && (download || text.Equal(path, b"/preview.wav")) {
-            return waveHeader(fd, file.Size, download, web.Header(req, msg.headers, b"Range"), true)
+        let playback = text.Equal(path, b"/play.wav")
+        if file.Size != 0 && (download || playback || text.Equal(path, b"/preview.wav")) {
+            var span = waveHeader(fd, file.Size, download, web.Header(req, msg.headers, b"Range"), true)
+            span.Playback = playback
+            return span
         }
         Problem(fd, 404, b"")
     }

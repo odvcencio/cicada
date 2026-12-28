@@ -64,6 +64,11 @@ before retrying. Pin downloads and playback to that revision with `?r=N`
 on `/score.cicada`, `/preview.wav` or `/export.wav`. The preview accepts a
 single HTTP byte range. Requests without a revision use the active score.
 
+The browser plays `/play.wav?r=N`. It places the `cica` timing chunk before
+the audio so Chromium can start without seeking to the end. The samples and
+timing bytes are identical. Byte offsets differ. Use `/preview.wav` for
+ranges that must match the CLI or downloaded WAV.
+
 ## Check or export a score
 
 ```sh

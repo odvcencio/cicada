@@ -163,7 +163,7 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
     if file.Size > 0 {
         http.Write(
             &mut w,
-            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/preview.wav?r=",
+            b" &middot; 48 kHz / 24-bit</div></div><div class='transport'><audio controls preload='metadata' aria-label='Score playback' src='/play.wav?r=",
         )
         http.WriteU64(&mut w, editor.Revision())
         http.Write(&mut w, b"'></audio><a class='save' href='/export.wav?r=")
