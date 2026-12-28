@@ -1,0 +1,147 @@
+pkg cicada.wind
+
+import (
+    lib.math
+    vocalwinddsp
+)
+
+const choir_track: u8 = 1
+const wind_track: u8 = 2
+
+var roles: [32]u8
+var choirs: [32]vocalwinddsp.ChoirState
+var winds: [32]vocalwinddsp.WindState
+var sections: [32]vocalwinddsp.ChoirProfile
+var models: [32]vocalwinddsp.WindProfile
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= roles.len { return false }
+    roles[track] = 0
+    if rate < 8000 || rate > 384000 || !Valid(p) { return false }
+    prepare_tables(p.IsChoir)
+    let x = seed ^ (((track + 1) as u32) * 0x9e3779b9u32)
+    if p.IsChoir {
+        begin_choir(track, rate as f64, x, &p.Choir)
+        roles[track] = choir_track
+    } else {
+        begin_wind(track, rate as f64, x, &p.Wind)
+        roles[track] = wind_track
+    }
+    return true
+}
+
+func pole(cut: f64, rate: f64) -> f64 {
+    return 1.0 - math.ExpF64((-2.0 * pi) * math.min(0.45, cut / rate))
+}
+
+func alpha(seconds: f64, rate: f64) -> f64 {
+    return 1.0 - math.ExpF64(-1.0 / (seconds * rate))
+}
+
+func dc(rate: f64) -> vocalwinddsp.DCBlocker {
+    return vocalwinddsp.DCBlocker.{ R: math.ExpF64(-94.2477796076938 / rate) }
+}
+
+func choir_cutoff(c: &mut vocalwinddsp.ChoirState, profile: &vocalwinddsp.ChoirProfile) {
+    var lift = 0.0
+    if c.Params.Vowel == 3 { lift = 0.45 }
+    let tilt = profile.TiltBaseHz * math.Exp2F64(1.30 * (0.5 - c.WarmthSmooth) + 0.55 * (c.PressureSmooth - 0.5) + lift)
+    c.TiltAlpha = pole(math.ClampF64(tilt, 650.0, 0.38 * c.SampleRate), c.SampleRate)
+    c.OutLPAlpha = pole(11800.0 - 5000.0 * c.WarmthSmooth, c.SampleRate)
+}
+
+func begin_choir(track: usize, fs: f64, seed: u32, p: &vocalwinddsp.ChoirParams) {
+    var rng = seed
+    if rng == 0 { rng = 0x9e3779b9u32 }
+    sections[track] = section_profile(p.Section)
+    let tail = math.max(32.0, 0.008 * fs)
+    choirs[track] = vocalwinddsp.ChoirState.{
+        SampleRate: fs,
+        Params: *p,
+        Seed: seed,
+        Rng: rng,
+        PressureTarget: 0.5,
+        PressureSmooth: 0.5,
+        BreathSmooth: p.Breath,
+        VibratoSmooth: p.Vibrato,
+        WarmthSmooth: p.Warmth,
+        SpreadSmooth: p.Spread,
+        ParamAlpha: alpha(0.012, fs),
+        PressAlpha: alpha(0.018, fs),
+        GlideAlpha: alpha(0.022, fs),
+        AttackAlpha: alpha(p.AttackMs * 0.001 * 0.42, fs),
+        ReleaseAlpha: alpha(p.ReleaseMs * 0.001 * 0.32, fs),
+        PuffDecay: math.ExpF64(-1.0 / (0.065 * fs)),
+        BreathHPAlpha: math.ExpF64(-3267.256359733385 / fs),
+        BreathLPAlpha: pole(5200.0, fs),
+        AirLPAlpha: pole(7400.0, fs),
+        ChestLPAlpha: pole(360.0, fs),
+        StealFrames: tail as i64,
+        TailDecay: math.ExpF64(-5.5 / tail),
+        DeskNorm: 1.0 / math.sqrt(p.Desks as f64),
+        Dc: dc(fs),
+        Flush: true,
+    }
+    choir_cutoff(&mut choirs[track], &sections[track])
+}
+
+func wind_cutoff(w: &mut vocalwinddsp.WindState, profile: &vocalwinddsp.WindProfile) {
+    let cut = profile.OutLPBaseHz * math.Exp2F64(0.8 * (w.BrightSmooth - 0.5) + 0.65 * (w.PressureSmooth - 0.5))
+    w.OutLPAlpha = pole(math.ClampF64(cut, 1800.0, 0.42 * w.SampleRate), w.SampleRate)
+}
+
+func begin_wind(track: usize, fs: f64, seed: u32, p: &vocalwinddsp.WindParams) {
+    var rng = seed
+    if rng == 0 { rng = 0x85ebca6bu32 }
+    models[track] = model_profile(p.Model)
+    let profile = &models[track]
+    let tail = math.max(32.0, 0.006 * fs)
+    var glide = 1.0
+    if p.GlideMs > 0.1 { glide = alpha(p.GlideMs * 0.001 * 0.25, fs) }
+    winds[track] = vocalwinddsp.WindState.{
+        SampleRate: fs,
+        Params: *p,
+        Seed: seed,
+        Rng: rng,
+        PressureTarget: 0.5,
+        PressureSmooth: 0.5,
+        BreathSmooth: p.Breath,
+        VibratoSmooth: p.Vibrato,
+        BrightSmooth: p.Brightness,
+        SpreadSmooth: p.Spread,
+        ParamAlpha: alpha(0.012, fs),
+        PressAlpha: alpha(0.016, fs),
+        GlideAlpha: glide,
+        AttackAlpha: alpha(profile.AttackSec * 0.45, fs),
+        ReleaseAlpha: alpha(profile.ReleaseSec * 0.35, fs),
+        ChiffDecay: math.ExpF64(-1.0 / (profile.ChiffDecayS * fs)),
+        ScoopDecay: math.ExpF64(-1.0 / (0.018 * fs)),
+        AsymDCR: math.ExpF64(-157.07963267948966 / fs),
+        SideHPAlpha: math.ExpF64(-2010.6192982974676 / fs),
+        RoomDelaySamp: math.ClampF64(0.00075 * fs, 8.0, 126.0) as i64,
+        StealFrames: tail as i64,
+        TailDecay: math.ExpF64(-5.5 / tail),
+        Dc: dc(fs),
+        Flush: true,
+    }
+    wind_cutoff(&mut winds[track], profile)
+}
+
+func Pressure(track: usize, value: f32) {
+    if track >= roles.len || !math.IsFiniteF32(value) { return }
+    let x = math.ClampF64(value as f64, 0.0, 1.0)
+    if roles[track] == choir_track { choirs[track].PressureTarget = x }
+    if roles[track] == wind_track { winds[track].PressureTarget = x }
+}
+
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if track >= roles.len || left.len != right.len { return false }
+    if roles[track] == choir_track {
+        vocalwinddsp.ChoirBlock(&mut choirs[track], &sections[track], &tables, left, right)
+    } else if roles[track] == wind_track {
+        vocalwinddsp.WindBlock(&mut winds[track], &models[track], &tables, left, right)
+    } else {
+        return false
+    }
+    return true
+}

@@ -1,0 +1,234 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    lib.text
+    percdsp
+)
+
+const tau: f64 = 6.283185307179586
+
+// PercControls uses shared smoothing channels. Room and tightness occupy
+// the body and decay channels for a hand-percussion track.
+struct Params {
+    Target: percdsp.Controls,
+    seen: u32,
+    Model: u8,
+    Orchestral: bool,
+}
+
+func HandDefaults() -> Params {
+    return Params.{ Target: percdsp.Controls.{ Tone: 0.5, Width: 0.75, Body: 0.35, Decay: 0.5 } }
+}
+
+func OrchDefaults() -> Params {
+    return Params.{
+        Orchestral: true,
+        Target: percdsp.Controls.{ Tone: 0.55, Width: 0.6, Body: 0.55, Decay: 0.55 },
+    }
+}
+
+func unit(x: f64) -> bool {
+    return math.IsFiniteF64(x) && x >= 0.0 && x <= 1.0
+}
+
+func Valid(p: &Params) -> bool {
+    let c = &p.Target
+    return (p.Model < 4 || (p.Orchestral && p.Model == 4)) && unit(c.Tone) && unit(c.Width) && unit(c.Body) && unit(c.Decay)
+}
+
+func control(orch: bool, field: str) -> u32 {
+    if field == "tone" {
+        return 1
+    }
+    if field == "width" {
+        return 2
+    }
+    if (orch && field == "body") || (!orch && field == "room") {
+        return 4
+    }
+    if (orch && field == "decay") || (!orch && field == "tightness") {
+        return 8
+    }
+    return 0
+}
+
+func assign(p: &mut Params, bit: u32, x: f64) -> bool {
+    if !unit(x) || bit == 0 {
+        return false
+    }
+    if bit == 1 {
+        p.Target.Tone = x
+    }
+    if bit == 2 {
+        p.Target.Width = x
+    }
+    if bit == 4 {
+        p.Target.Body = x
+    }
+    if bit == 8 {
+        p.Target.Decay = x
+    }
+    return true
+}
+
+func Set(p: &mut Params, field: str, value: str) -> bool {
+    if (p.Orchestral && field == "model") || (!p.Orchestral && field == "kit") {
+        if (p.seen & 16) != 0 {
+            return false
+        }
+        let orch: [5]str = ["harp", "celesta", "timpani", "kalimba", "glockenspiel"]
+        let kits: [4]str = ["studio", "latin", "acoustic", "cinematic"]
+        for i in 0..orch.len {
+            if (p.Orchestral && orch[i] == value) || (!p.Orchestral && i < kits.len && kits[i] == value) {
+                p.Model = i as u8
+                p.seen = p.seen | 16
+                return true
+            }
+        }
+        return false
+    }
+    let bit = control(p.Orchestral, field)
+    if bit == 0 || (p.seen & bit) != 0 {
+        return false
+    }
+    var x = text.ParseF64Prefix(value.bytes())
+    if x.ok && x.consumed + 1 == value.len && value[x.consumed] == 37 {
+        x = text.ParseF64Scaled(value.bytes()[..x.consumed], -2)
+    } else if x.consumed != value.len {
+        return false
+    }
+    if !x.ok || !assign(p, bit, x.val) {
+        return false
+    }
+    p.seen = p.seen | bit
+    return true
+}
+
+struct Track {
+    patch: Params,
+    smooth: percdsp.Controls,
+    rate: f64,
+    alpha: f64,
+    phase: usize,
+    seed: u32,
+    count: u32,
+}
+
+var tracks: [32]Track
+
+func pole(hz: f64, fs: f64) -> f64 {
+    return 1.0 - math.ExpF64(-tau * (math.ClampF64(hz, 1.0, 0.45 * fs) / fs))
+}
+
+func ready(track: usize) -> bool {
+    return track < tracks.len && tracks[track].rate != 0.0
+}
+
+func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {
+    if track >= tracks.len || rate < 8000 || rate > 192000 || !Valid(p) {
+        return false
+    }
+    let fs = rate as f64
+    tracks[track] = Track.{
+        patch: *p,
+        smooth: p.Target,
+        rate: fs,
+        alpha: pole(13.5, fs),
+        seed: seed ^ (((track + 1) as u32) * 0x9e3779b9u32),
+    }
+    if p.Orchestral {
+        init_orch(track, p.Model, fs)
+    } else {
+        init_hand(track, p.Model, fs)
+    }
+    return true
+}
+
+func Change(track: usize, field: str, value: f64) -> bool {
+    if !ready(track) || !unit(value) {
+        return false
+    }
+    let bit = control(tracks[track].patch.Orchestral, field)
+    return assign(&mut tracks[track].patch, bit, (value as f32) as f64)
+}
+
+func NoteOn(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    if !ready(track) {
+        return
+    }
+    if tracks[track].patch.Orchestral {
+        start_orch(track, note, velocity, slide, accent)
+        return
+    }
+    let i = hand_lane(note)
+    if i < 11 && velocity != 0 {
+        hit(track, i, velocity, accent)
+    }
+}
+
+func NoteOff(track: usize, note: u8) {
+    if !ready(track) {
+        return
+    }
+    if tracks[track].patch.Orchestral {
+        release_orch(track, pitch(note), false)
+        return
+    }
+    let i = hand_lane(note)
+    if i < 11 {
+        choke(&mut strikes[track][i], tracks[track].rate * 0.022)
+    }
+}
+
+func ReleaseAll(track: usize) {
+    if !ready(track) {
+        return
+    }
+    if tracks[track].patch.Orchestral {
+        release_orch(track, 0, true)
+        return
+    }
+    for i in 0..11 {
+        choke(&mut strikes[track][i], tracks[track].rate * 0.022)
+    }
+}
+
+@assert_fact(allocates == none)
+func Block(track: usize, left: []mut f32, right: []mut f32) -> bool {
+    if !ready(track) || left.len != right.len {
+        return false
+    }
+    var scratch: [256]percdsp.Frame
+    let t = &mut tracks[track]
+    var pos = 0usize
+    while pos < left.len {
+        var n = 256 - t.phase
+        if n > left.len - pos {
+            n = left.len - pos
+        }
+        let frames = scratch[..n]
+        let target = t.patch.Target
+        percdsp.PercControls(&mut t.smooth, &target, t.alpha, frames)
+        if t.patch.Orchestral {
+            orch_block(track, frames, left[pos..pos + n], right[pos..pos + n])
+        } else {
+            hand_block(track, frames, left[pos..pos + n], right[pos..pos + n])
+        }
+        t.phase += n
+        if t.phase == 256 {
+            t.phase = 0
+            t.smooth.Tone = math.FlushSubnormalF64(t.smooth.Tone)
+            t.smooth.Width = math.FlushSubnormalF64(t.smooth.Width)
+            t.smooth.Body = math.FlushSubnormalF64(t.smooth.Body)
+            t.smooth.Decay = math.FlushSubnormalF64(t.smooth.Decay)
+            if t.patch.Orchestral {
+                flush_orch(track)
+            } else {
+                flush_hand(track)
+            }
+        }
+        pos += n
+    }
+    return true
+}

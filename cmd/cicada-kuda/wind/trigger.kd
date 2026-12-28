@@ -1,0 +1,281 @@
+pkg cicada.wind
+
+import (
+    lib.math
+    vocalwinddsp
+)
+
+func random_sample(state: &mut u32) -> f64 {
+    var x = *state
+    if x == 0 { x = 0x6d2b79f5u32 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    *state = x
+    return ((x as i32) as f64) / 2147483648.0
+}
+
+func voice_seed(state: &mut u32, note: i64, id: usize, seq: u64, fallback: u32) -> u32 {
+    let seat = (id + 1) as u32
+    let x = *state ^ ((note as u32) * 1315423911u32) ^ (seat * 2654435761u32) ^ ((seq as u32) * 2246822519u32)
+    random_sample(state)
+    if x == 0 { return fallback ^ seat }
+    return x
+}
+
+// Slides choose the newest held note. A reed can also glide out of a
+// release. Ordinary attacks retrigger their pitch, then take a free
+// slot, then steal the oldest released or held voice in that order.
+struct Allocation {
+    Slot: usize,
+    Rank: u32,
+    Age: u64,
+    Order: u64,
+}
+
+func consider(
+    a: &mut Allocation,
+    i: usize,
+    active: bool,
+    held: bool,
+    same: bool,
+    slide: bool,
+    allow_release: bool,
+    age: u64,
+    order: u64,
+) {
+    var rank = 1u32
+    if !held { rank = 2 }
+    if !active { rank = 3 }
+    if active && same { rank = 4 }
+    if slide && active && allow_release { rank = 5 }
+    if slide && active && held { rank = 6 }
+    if rank > a.Rank || (rank == a.Rank && ((rank <= 2 && age > a.Age) || (rank >= 5 && order >= a.Order))) {
+        a.Slot = i
+        a.Rank = rank
+        a.Age = age
+        a.Order = order
+    }
+}
+
+func configure_desks(c: &mut vocalwinddsp.ChoirState, slot: usize, profile: &vocalwinddsp.ChoirProfile, fresh: bool) {
+    let detune: [8]f64 = [-3.0, 3.0, -1.3, 1.3, -4.2, 4.2, -2.1, 2.1]
+    let tract: [8]f64 = [0.962, 1.038, 0.982, 1.018, 0.946, 1.054, 0.972, 1.028]
+    let vibrato: [8]f64 = [-0.28, 0.24, 0.11, -0.17, 0.34, -0.35, -0.06, 0.18]
+    let delay: [8]f64 = [0.195, 0.235, 0.210, 0.250, 0.185, 0.265, 0.220, 0.245]
+    let position: [8]f64 = [-0.85, 0.85, -0.35, 0.35, -1.0, 1.0, -0.60, 0.60]
+    let phase: [8]f64 = [0.0, 0.13, 0.27, 0.81, 0.07, 0.42, 0.64, 0.91]
+    let count = c.Params.Desks as usize
+    var mean = 0.0
+    for i in 0..count { mean += detune[i] }
+    mean /= count as f64
+    let base = 0.5 + 0.5 * random_sample(&mut c.Rng)
+    let v = &mut c.Voices[slot]
+    for i in 0..count {
+        let d = &mut v.Desks[i]
+        if count == 1 {
+            d.DetuneCents = 0.0
+            d.TractScale = profile.TractScale
+            d.PanTargetL = 0.70710678
+            d.PanTargetR = 0.70710678
+            d.GenderBias = 0.0
+        } else {
+            d.DetuneCents = detune[i] - mean
+            d.TractScale = profile.TractScale * tract[i]
+            var pan = position[i] * c.Params.Spread * 0.92
+            if count == 2 {
+                pan = 0.82 * c.Params.Spread
+                if i == 0 { pan = -pan }
+            }
+            let angle = (pan + 1.0) * (pi * 0.25)
+            d.PanTargetL = math.CosRadiansF64(angle)
+            d.PanTargetR = math.SinRadiansF64(angle)
+            d.GenderBias = 0.18
+            if i % 2 == 0 { d.GenderBias = -0.18 }
+        }
+        d.VibRateHz = profile.VibRateBase + vibrato[i]
+        d.VibDelaySec = delay[i]
+        d.DriftRate = 0.24 + 0.055 * (i as f64)
+        if fresh || d.Rng == 0 {
+            d.PanL = d.PanTargetL
+            d.PanR = d.PanTargetR
+            d.Rng = voice_seed(&mut c.Rng, v.Note, i, c.NoteSeq, 0x5f3759dfu32)
+            let initial = base + phase[i] + 0.03 * random_sample(&mut d.Rng)
+            d.Phase = initial - math.FloorF64(initial)
+            d.VibPhase = 0.5 + 0.5 * random_sample(&mut d.Rng)
+            d.DriftPhase = 0.5 + 0.5 * random_sample(&mut d.Rng)
+            d.DriftVal = 0.0
+            d.DriftTarget = random_sample(&mut d.Rng)
+        }
+    }
+}
+
+func choir_on(track: usize, note: i64, vel: f64, slide: bool, accent: bool) {
+    let c = &mut choirs[track]
+    c.NoteSeq += 1
+    var a: Allocation
+    for i in 0..c.Voices.len {
+        let x = &c.Voices[i]
+        consider(&mut a, i, x.Active, x.Held, x.Note == note, slide, false, x.Age, x.Order)
+    }
+    let fresh = a.Rank < 4
+    if fresh {
+        let old = &c.Voices[a.Slot]
+        if old.Active {
+            c.TailL += old.LastL
+            c.TailR += old.LastR
+            c.TailFrames = c.StealFrames
+        }
+        c.Voices[a.Slot] = vocalwinddsp.ChoirVoice.{ CurrentMidi: note as f64 }
+    }
+    let v = &mut c.Voices[a.Slot]
+    v.Note = note
+    v.TargetMidi = note as f64
+    v.VelNorm = vel
+    v.Accent = accent
+    v.Order = c.NoteSeq
+    v.TickRem = 0
+    v.VelAmp = 0.28 + 0.76 * math.PowF64(vel, 1.15)
+    if accent { v.VelAmp *= 1.14 }
+    if a.Rank >= 5 { return }
+    v.Age = 0
+    v.Active = true
+    v.Held = true
+    v.BreathPuff = 0.25 + 0.55 * vel
+    if accent { v.BreathPuff *= 1.35 }
+    configure_desks(c, a.Slot, &sections[track], fresh)
+    vocalwinddsp.PrepareChoirVoice(c, a.Slot, &sections[track], &tables)
+}
+
+func configure_pan(w: &mut vocalwinddsp.WindState, slot: usize, fresh: bool) {
+    let positions: [4]f64 = [0.0, 0.26, -0.26, 0.42]
+    let pan = positions[slot] * w.Params.Spread * 0.85
+    let v = &mut w.Voices[slot]
+    if pan == 0.0 {
+        v.PanTargetL = 0.7071067811865476
+        v.PanTargetR = 0.7071067811865476
+    } else {
+        let angle = (pan + 1.0) * (pi * 0.25)
+        v.PanTargetL = math.CosRadiansF64(angle)
+        v.PanTargetR = math.SinRadiansF64(angle)
+    }
+    if fresh {
+        v.PanL = v.PanTargetL
+        v.PanR = v.PanTargetR
+    }
+}
+
+func wind_on(track: usize, note: i64, vel: f64, slide: bool, accent: bool) {
+    let w = &mut winds[track]
+    w.NoteSeq += 1
+    var a: Allocation
+    for i in 0..w.Voices.len {
+        let x = &w.Voices[i]
+        consider(&mut a, i, x.Active, x.Held, x.Note == note, slide, true, x.Age, x.Order)
+    }
+    let fresh = a.Rank < 4
+    if fresh {
+        let old = &w.Voices[a.Slot]
+        if old.Active {
+            w.TailL += old.LastL
+            w.TailR += old.LastR
+            w.TailFrames = w.StealFrames
+        }
+        let rng = voice_seed(&mut w.Rng, note, a.Slot, w.NoteSeq, 0x27d4eb2du32)
+        w.Voices[a.Slot] = vocalwinddsp.WindVoice.{ CurrentMidi: note as f64, Rng: rng }
+    }
+    let v = &mut w.Voices[a.Slot]
+    v.Active = true
+    v.Held = true
+    v.Note = note
+    v.TargetMidi = note as f64
+    v.VelNorm = vel
+    v.Accent = accent
+    v.Order = w.NoteSeq
+    v.TickRem = 0
+    v.VelAmp = 0.32 + 0.72 * math.PowF64(vel, 1.10)
+    if accent { v.VelAmp *= 1.15 }
+    if a.Rank >= 5 {
+        v.ChiffEnv = math.max(v.ChiffEnv, 0.14 * vel)
+        return
+    }
+    v.Age = 0
+    if fresh {
+        v.VibPhase = 0.5 + 0.5 * random_sample(&mut v.Rng)
+        v.DriftPhase = 0.5 + 0.5 * random_sample(&mut v.Rng)
+        v.DriftTarget = random_sample(&mut v.Rng)
+    }
+    v.ChiffEnv = 0.35 + 0.65 * vel
+    if accent { v.ChiffEnv *= 1.38 }
+    v.ScoopCents = 0.0
+    if w.Params.Model == 0 { v.ScoopCents = -10.0 * (0.4 + 0.6 * vel) }
+    if w.Params.Model >= 3 { v.ScoopCents = -7.0 * (0.4 + 0.6 * vel) }
+    configure_pan(w, a.Slot, fresh)
+    vocalwinddsp.PrepareWindVoice(w, a.Slot, &models[track], &tables, fresh)
+}
+
+func NoteOn(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    if track >= roles.len { return }
+    if velocity == 0 {
+        NoteOff(track, note)
+        return
+    }
+    let midi = math.min(note as f64, 127.0) as i64
+    let vel = math.min(velocity as f64, 127.0) / 127.0
+    if roles[track] == choir_track { choir_on(track, midi, vel, slide, accent) }
+    if roles[track] == wind_track { wind_on(track, midi, vel, slide, accent) }
+}
+
+func release(track: usize, key: i64) {
+    if track >= roles.len { return }
+    if roles[track] == choir_track {
+        for i in 0..choirs[track].Voices.len {
+            let v = &mut choirs[track].Voices[i]
+            if key < 0 || v.Note == key { v.Held = false }
+        }
+    } else if roles[track] == wind_track {
+        for i in 0..winds[track].Voices.len {
+            let v = &mut winds[track].Voices[i]
+            if key < 0 || v.Note == key { v.Held = false }
+        }
+    }
+}
+
+func NoteOff(track: usize, note: u8) {
+    release(track, note as i64)
+}
+
+func ReleaseAll(track: usize) {
+    release(track, -1)
+}
+
+// Automation arrives at binary32 precision. Recompute targets now,
+// retaining the ongoing envelopes, oscillator phases and filter state.
+func Change(track: usize, field: str, value: f64) -> bool {
+    if track >= roles.len || !unit(value) { return false }
+    let x = (value as f32) as f64
+    if roles[track] == choir_track {
+        let c = &mut choirs[track]
+        if !choir_control(&mut c.Params, field, x) { return false }
+        choir_cutoff(c, &sections[track])
+        for i in 0..c.Voices.len {
+            if c.Voices[i].Active {
+                configure_desks(c, i, &sections[track], false)
+                c.Voices[i].TickRem = 0
+            }
+        }
+    } else if roles[track] == wind_track {
+        let w = &mut winds[track]
+        if !wind_control(&mut w.Params, field, x) { return false }
+        wind_cutoff(w, &models[track])
+        for i in 0..w.Voices.len {
+            if w.Voices[i].Active {
+                configure_pan(w, i, false)
+                w.Voices[i].TickRem = 0
+            }
+        }
+    } else {
+        return false
+    }
+    return true
+}

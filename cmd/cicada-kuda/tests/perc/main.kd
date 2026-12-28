@@ -1,0 +1,157 @@
+pkg perctest
+
+import (
+    cicada.perc
+    lib.math
+)
+
+var l: [4096]f32
+
+var r: [4096]f32
+
+var ll: [4096]f32
+
+var rr: [4096]f32
+
+func audible() -> bool {
+    var total = 0.0
+    for j in 0..l.len {
+        if !math.IsFiniteF32(l[j]) || !math.IsFiniteF32(r[j]) || math.abs(l[j]) > 1.0 || math.abs(r[j]) > 1.0 {
+            return false
+        }
+        total += math.abs(l[j] as f64) + math.abs(r[j] as f64)
+    }
+    return total > 0.1
+}
+
+// A restart must reproduce every bit while crossing block, sweep and
+// delay-line boundaries at unrelated offsets.
+func split(p: &perc.Params, note: u8, rate: u32) -> bool {
+    if !perc.Begin(3, rate, 89, p) {
+        return false
+    }
+    perc.NoteOn(3, note, 96, false, true)
+    if !perc.Block(3, l[..], r[..]) || !audible() {
+        return false
+    }
+    if !perc.Begin(3, rate, 89, p) {
+        return false
+    }
+    perc.NoteOn(3, note, 96, false, true)
+    var at = 0usize
+    while at < ll.len {
+        var end = at + 127
+        if end > ll.len {
+            end = ll.len
+        }
+        if !perc.Block(3, ll[at..end], rr[at..end]) {
+            return false
+        }
+        at = end
+    }
+    for i in 0..l.len {
+        if math.f32_bits(l[i]) != math.f32_bits(ll[i]) || math.f32_bits(r[i]) != math.f32_bits(rr[i]) {
+            return false
+        }
+    }
+    // Retrigger, exercise a live control and decay to silence.
+    perc.NoteOn(3, note, 127, false, false)
+    if !perc.Change(3, "tone", 0.87) || !perc.Block(3, l[..], r[..]) || !audible() {
+        return false
+    }
+    perc.NoteOff(3, note)
+    for i in 0..32 {
+        if !perc.Block(3, l[..], r[..]) {
+            return false
+        }
+    }
+    for i in 0..l.len {
+        if !math.IsFiniteF32(l[i]) || !math.IsFiniteF32(r[i]) || math.abs(l[i]) > 0.0001 || math.abs(r[i]) > 0.0001 {
+            return false
+        }
+    }
+    return true
+}
+
+func controls() -> bool {
+    var kit = perc.HandDefaults()
+    var orch = perc.OrchDefaults()
+    if !perc.Set(&mut kit, "tightness", "25%") || kit.Target.Decay != 0.25 || perc.Set(&mut kit, "tightness", "0.8") || perc.Set(&mut kit, "model", "harp") || perc.Set(&mut kit, "room", "1.1") || perc.Set(&mut kit, "tone", "1s") || perc.Set(&mut orch, "kit", "latin") || perc.Set(&mut orch, "room", "0.2") || perc.Set(&mut orch, "decay", "100ms") || perc.Set(&mut orch, "model", "unknown") {
+        return false
+    }
+    if !perc.Set(&mut orch, "model", "timpani") || perc.Set(&mut orch, "model", "harp") {
+        return false
+    }
+    if perc.Begin(32, 48000, 0, &kit) || perc.Begin(0, 7999, 0, &kit) || perc.Begin(0, 192001, 0, &orch) {
+        return false
+    }
+    if !perc.Begin(0, 48000, 0, &kit) || perc.Block(0, l[..5], r[..6]) || perc.Change(0, "decay", 0.5) {
+        return false
+    }
+    // A closed stroke chokes the open shaker. With no room send, a
+    // following explicit release must also remove the remaining dry tail.
+    if !perc.Set(&mut kit, "room", "0") || !perc.Begin(0, 48000, 0, &kit) {
+        return false
+    }
+    perc.NoteOn(0, 46, 100, false, false)
+    if !perc.Block(0, l[..], r[..]) || !audible() {
+        return false
+    }
+    perc.NoteOn(0, 42, 100, false, false)
+    perc.NoteOff(0, 42)
+    if !perc.Block(0, l[..], r[..]) || !perc.Block(0, l[..], r[..]) {
+        return false
+    }
+    for i in 0..l.len {
+        if math.abs(l[i]) > 0.0001 || math.abs(r[i]) > 0.0001 {
+            return false
+        }
+    }
+    return true
+}
+
+func main() -> i32 {
+    if !controls() {
+        return 90
+    }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    let kits: [4]str = ["studio", "latin", "acoustic", "cinematic"]
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    for k in 0..kits.len {
+        var p = perc.HandDefaults()
+        if !perc.Set(&mut p, "kit", kits[k]) {
+            return 1
+        }
+        for j in 0..rates.len {
+            if !split(&p, 38, rates[j]) {
+                return (60 + k) as i32
+            }
+        }
+        for i in 0..notes.len {
+            if !perc.Begin(3, 48000, 42, &p) {
+                return 2
+            }
+            perc.NoteOn(3, notes[i], 112, false, true)
+            if !perc.Block(3, l[..], r[..]) || !audible() {
+                return (3 + 11 * k + i) as i32
+            }
+        }
+    }
+    let models: [5]str = ["harp", "celesta", "timpani", "kalimba", "glockenspiel"]
+    for i in 0..models.len {
+        var p = perc.OrchDefaults()
+        if !perc.Set(&mut p, "model", models[i]) || !perc.Begin(3, 48000, 42, &p) {
+            return 49
+        }
+        for j in 0..rates.len {
+            if !split(&p, 69, rates[j]) {
+                return (70 + i) as i32
+            }
+        }
+        perc.NoteOn(3, 69, 112, false, true)
+        if !perc.Block(3, l[..], r[..]) || !audible() {
+            return (50 + i) as i32
+        }
+    }
+    return 0
+}

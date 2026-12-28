@@ -1,0 +1,161 @@
+// Voicing coefficients from Cicada’s choir sections and woodwind models.
+pkg cicada.wind
+
+import vocalwinddsp
+
+func section_profile(index: u8) -> vocalwinddsp.ChoirProfile {
+    // ChoirMixed
+    if index == 0 { return vocalwinddsp.ChoirProfile.{
+        FemaleMix: -1.0, TractScale: 1.00, TiltBaseHz: 2650.0, BreathMult: 1.00,
+        AirHalo: 0.15, ChestWarmth: 0.080, VibRateBase: 5.35, VibDepthMul: 1.00, OutTrim: 0.60,
+    } }
+    // ChoirSoprano
+    if index == 1 { return vocalwinddsp.ChoirProfile.{
+        FemaleMix: 1.0, TractScale: 1.06, TiltBaseHz: 3250.0, BreathMult: 1.05,
+        AirHalo: 0.22, ChestWarmth: 0.04, VibRateBase: 5.60, VibDepthMul: 1.08, OutTrim: 0.62,
+    } }
+    // ChoirAlto
+    if index == 2 { return vocalwinddsp.ChoirProfile.{
+        FemaleMix: 1.0, TractScale: 0.95, TiltBaseHz: 2450.0, BreathMult: 1.00,
+        AirHalo: 0.14, ChestWarmth: 0.080, VibRateBase: 5.30, VibDepthMul: 1.00, OutTrim: 0.58,
+    } }
+    // ChoirTenor
+    if index == 3 { return vocalwinddsp.ChoirProfile.{
+        FemaleMix: 0.0, TractScale: 1.00, TiltBaseHz: 2550.0, BreathMult: 0.95,
+        AirHalo: 0.14, ChestWarmth: 0.090, VibRateBase: 5.25, VibDepthMul: 0.98, OutTrim: 0.60,
+    } }
+    // ChoirBass
+    if index == 4 { return vocalwinddsp.ChoirProfile.{
+        FemaleMix: 0.0, TractScale: 0.89, TiltBaseHz: 1950.0, BreathMult: 0.88,
+        AirHalo: 0.09, ChestWarmth: 0.13, VibRateBase: 5.05, VibDepthMul: 0.86, OutTrim: 0.54,
+    } }
+    // ChoirAir
+    return vocalwinddsp.ChoirProfile.{
+        FemaleMix: 0.72, TractScale: 1.03, TiltBaseHz: 1750.0, BreathMult: 2.10,
+        AirHalo: 0.42, ChestWarmth: 0.055, VibRateBase: 5.15, VibDepthMul: 0.72, OutTrim: 0.60,
+    }
+}
+
+func model_profile(index: u8) -> vocalwinddsp.WindProfile {
+    // WindFlute
+    if index == 0 { return vocalwinddsp.WindProfile.{
+        AttackSec: 0.042, ReleaseSec: 0.095,
+        VibRateHz: 5.40, VibDelaySec: 0.175, VibMaxCents: 24.0, VibTremDepth: 0.095,
+        ChiffDecayS: 0.036, ChiffGain: 0.52, ChiffFreqHz: 2350.0, ChiffBWHz: 1100.0,
+        BreathGain: 0.24, BreathFreqHz: 2650.0, BreathBWHz: 1850.0,
+        DirectMix: 0.80, FormantMix: 0.26,
+        FormFreq: [460.0, 1120.0, 2250.0, 3850.0],
+        FormBW: [240.0, 360.0, 560.0, 950.0],
+        FormGain: [0.65, 0.35, 0.26, 0.15],
+        FormBright: [0.0, 0.15, 0.45, 0.65],
+        SatDrive: 0.0, SatAsym: 0.0,
+        OutLPBaseHz: 9200.0, OutTrim: 0.268,
+    } }
+    // WindClarinet
+    if index == 1 { return vocalwinddsp.WindProfile.{
+        AttackSec: 0.034, ReleaseSec: 0.088,
+        VibRateHz: 5.05, VibDelaySec: 0.235, VibMaxCents: 15.0, VibTremDepth: 0.055,
+        ChiffDecayS: 0.018, ChiffGain: 0.28, ChiffFreqHz: 1550.0, ChiffBWHz: 780.0,
+        BreathGain: 0.13, BreathFreqHz: 1850.0, BreathBWHz: 1350.0,
+        DirectMix: 0.60, FormantMix: 0.46,
+        FormFreq: [390.0, 1180.0, 2520.0, 3950.0],
+        FormBW: [170.0, 270.0, 440.0, 820.0],
+        FormGain: [0.72, 0.58, 0.34, 0.16],
+        FormBright: [0.0, 0.15, 0.55, 0.70],
+        SatDrive: 0.20, SatAsym: 0.0,
+        OutLPBaseHz: 7600.0, OutTrim: 0.290,
+    } }
+    // WindOboe
+    if index == 2 { return vocalwinddsp.WindProfile.{
+        AttackSec: 0.024, ReleaseSec: 0.075,
+        VibRateHz: 5.65, VibDelaySec: 0.195, VibMaxCents: 22.0, VibTremDepth: 0.085,
+        ChiffDecayS: 0.020, ChiffGain: 0.44, ChiffFreqHz: 1850.0, ChiffBWHz: 950.0,
+        BreathGain: 0.12, BreathFreqHz: 2450.0, BreathBWHz: 1400.0,
+        DirectMix: 0.12, FormantMix: 0.96,
+        FormFreq: [520.0, 1100.0, 2700.0, 4250.0],
+        FormBW: [195.0, 195.0, 310.0, 560.0],
+        FormGain: [0.26, 1.48, 1.12, 0.30],
+        FormBright: [0.0, 0.18, 0.72, 0.85],
+        SatDrive: 0.35, SatAsym: 0.04,
+        OutLPBaseHz: 9800.0, OutTrim: 0.535,
+    } }
+    // WindAltoSax
+    if index == 3 { return vocalwinddsp.WindProfile.{
+        AttackSec: 0.032, ReleaseSec: 0.100,
+        VibRateHz: 5.30, VibDelaySec: 0.210, VibMaxCents: 24.0, VibTremDepth: 0.090,
+        ChiffDecayS: 0.024, ChiffGain: 0.28, ChiffFreqHz: 1400.0, ChiffBWHz: 820.0,
+        BreathGain: 0.17, BreathFreqHz: 1180.0, BreathBWHz: 860.0,
+        DirectMix: 0.40, FormantMix: 0.68,
+        FormFreq: [520.0, 960.0, 2150.0, 3400.0],
+        FormBW: [210.0, 300.0, 480.0, 780.0],
+        FormGain: [1.08, 0.90, 0.40, 0.14],
+        FormBright: [0.0, 0.45, 0.85, 0.80],
+        SatDrive: 0.68, SatAsym: 0.075,
+        OutLPBaseHz: 6000.0, OutTrim: 0.320,
+    } }
+    // WindTenorSax
+    return vocalwinddsp.WindProfile.{
+        AttackSec: 0.038, ReleaseSec: 0.115,
+        VibRateHz: 4.95, VibDelaySec: 0.225, VibMaxCents: 22.0, VibTremDepth: 0.085,
+        ChiffDecayS: 0.028, ChiffGain: 0.30, ChiffFreqHz: 1100.0, ChiffBWHz: 740.0,
+        BreathGain: 0.20, BreathFreqHz: 940.0, BreathBWHz: 760.0,
+        DirectMix: 0.40, FormantMix: 0.68,
+        FormFreq: [340.0, 740.0, 1650.0, 2750.0],
+        FormBW: [165.0, 250.0, 400.0, 680.0],
+        FormGain: [1.14, 0.92, 0.38, 0.12],
+        FormBright: [0.0, 0.42, 0.82, 0.78],
+        SatDrive: 0.74, SatAsym: 0.085,
+        OutLPBaseHz: 5200.0, OutTrim: 0.305,
+    }
+}
+
+func prepare_vowels(t: &mut vocalwinddsp.VocalTables) {
+    t.Male[0] = vocalwinddsp.VowelSpec.{
+        Freq: [690.0, 1170.0, 2520.0, 3050.0, 3750.0],
+        Bw: [130.0, 165.0, 200.0, 235.0, 290.0],
+        Gain: [1.00, 0.95, 0.58, 0.38, 0.18],
+        Trim: 0.86,
+    }
+    t.Male[1] = vocalwinddsp.VowelSpec.{
+        Freq: [300.0, 660.0, 2280.0, 2850.0, 3450.0],
+        Bw: [88.0, 105.0, 175.0, 220.0, 280.0],
+        Gain: [0.96, 0.28, 0.08, 0.045, 0.020],
+        Trim: 0.72,
+    }
+    t.Male[2] = vocalwinddsp.VowelSpec.{
+        Freq: [265.0, 920.0, 2120.0, 2820.0, 3450.0],
+        Bw: [115.0, 185.0, 225.0, 260.0, 310.0],
+        Gain: [0.96, 0.15, 0.05, 0.025, 0.012],
+        Trim: 0.56,
+    }
+    t.Male[3] = vocalwinddsp.VowelSpec.{
+        Freq: [305.0, 2260.0, 2960.0, 3520.0, 4200.0],
+        Bw: [105.0, 175.0, 210.0, 255.0, 310.0],
+        Gain: [0.21, 3.85, 3.20, 1.95, 0.85],
+        Trim: 1.42,
+    }
+    t.Female[0] = vocalwinddsp.VowelSpec.{
+        Freq: [770.0, 1300.0, 2780.0, 3360.0, 4150.0],
+        Bw: [140.0, 175.0, 215.0, 250.0, 310.0],
+        Gain: [1.00, 0.95, 0.60, 0.40, 0.19],
+        Trim: 0.86,
+    }
+    t.Female[1] = vocalwinddsp.VowelSpec.{
+        Freq: [335.0, 750.0, 2550.0, 3150.0, 3850.0],
+        Bw: [94.0, 115.0, 185.0, 230.0, 290.0],
+        Gain: [0.96, 0.30, 0.09, 0.05, 0.022],
+        Trim: 0.80,
+    }
+    t.Female[2] = vocalwinddsp.VowelSpec.{
+        Freq: [295.0, 1040.0, 2400.0, 3120.0, 3820.0],
+        Bw: [120.0, 195.0, 235.0, 270.0, 320.0],
+        Gain: [0.96, 0.16, 0.055, 0.03, 0.014],
+        Trim: 0.65,
+    }
+    t.Female[3] = vocalwinddsp.VowelSpec.{
+        Freq: [345.0, 2540.0, 3240.0, 3860.0, 4550.0],
+        Bw: [110.0, 185.0, 225.0, 270.0, 330.0],
+        Gain: [0.21, 4.05, 3.35, 2.05, 0.90],
+        Trim: 1.56,
+    }
+}

@@ -217,10 +217,14 @@ func note_target(track: usize, slot: usize, local: usize) -> bool {
     return cells[step].Count == 1 && fires(step_draw(track, slot, local), cells[step].Chance[0])
 }
 
+func drum_pattern(kind: u32) -> bool {
+    return kind == 1 || kind == Hand
+}
+
 func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, restart: bool, restart_next: bool) -> bool {
     if slot < 2 { return true }
     var target = false
-    if tracks[track].Kind != 1 && next >= 2 {
+    if !drum_pattern(tracks[track].Kind) && next >= 2 {
         if !load_pattern(next - 2) { return false }
         var at = end / grid
         if restart_next { at = 0 }
@@ -228,7 +232,7 @@ func segment(track: usize, slot: usize, start: usize, end: usize, next: usize, r
     }
     if !load_pattern(slot - 2) { return false }
     if is_performance { return performance_events(track, start, end, next, restart) }
-    let drums = tracks[track].Kind == 1
+    let drums = drum_pattern(tracks[track].Kind)
     let kind = tracks[track].Kind
     let keys = !drums && kind != 6 && kind != 36 && kind != 41 && !StudioVoice(kind)
     let first = tracks[track].Count

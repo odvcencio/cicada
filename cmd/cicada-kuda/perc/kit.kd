@@ -1,0 +1,111 @@
+pkg cicada.perc
+
+struct Kit {
+    bd_hz: f64,
+    bd_drop: f64,
+    bd_decay: f64,
+    sd_hz: f64,
+    sd_wire_mix: f64,
+    sd_metal_mix: f64,
+    shaker_hz: f64,
+    clave_hz: f64,
+    lt_hz: f64,
+    mt_hz: f64,
+    ht_hz: f64,
+    cb_hz: f64,
+    cb_ratio: f64,
+    chime_tree: bool,
+    room_sec: f64,
+    room_damp_hz: f64,
+    room_mix_max: f64,
+    out_trim: f64,
+}
+
+func kit_for(index: u8) -> Kit {
+    if index == 0 {
+        return Kit.{
+            bd_hz: 68,
+            bd_drop: 0.56,
+            bd_decay: 0.22,
+            sd_hz: 242,
+            sd_wire_mix: 0.82,
+            sd_metal_mix: 0.0,
+            shaker_hz: 4600,
+            clave_hz: 2180,
+            lt_hz: 158,
+            mt_hz: 212,
+            ht_hz: 345,
+            cb_hz: 560,
+            cb_ratio: 1.495,
+            chime_tree: false,
+            room_sec: 0.52,
+            room_damp_hz: 9200,
+            room_mix_max: 0.56,
+            out_trim: 1.00,
+        }
+    }
+    if index == 1 {
+        return Kit.{
+            bd_hz: 58,
+            bd_drop: 0.42,
+            bd_decay: 0.36,
+            sd_hz: 330,
+            sd_wire_mix: 0.14,
+            sd_metal_mix: 0.78,
+            shaker_hz: 5500,
+            clave_hz: 2480,
+            lt_hz: 168,
+            mt_hz: 234,
+            ht_hz: 388,
+            cb_hz: 640,
+            cb_ratio: 1.508,
+            chime_tree: true,
+            room_sec: 0.46,
+            room_damp_hz: 10500,
+            room_mix_max: 0.52,
+            out_trim: 0.98,
+        }
+    }
+    if index == 2 {
+        return Kit.{
+            bd_hz: 76,
+            bd_drop: 0.58,
+            bd_decay: 0.28,
+            sd_hz: 308,
+            sd_wire_mix: 0.0,
+            sd_metal_mix: 0.0,
+            shaker_hz: 3500,
+            clave_hz: 1220,
+            lt_hz: 142,
+            mt_hz: 196,
+            ht_hz: 318,
+            cb_hz: 510,
+            cb_ratio: 1.490,
+            chime_tree: false,
+            room_sec: 0.44,
+            room_damp_hz: 7800,
+            room_mix_max: 0.50,
+            out_trim: 1.02,
+        }
+    }
+    return Kit.{
+        bd_hz: 49,
+        bd_drop: 0.65,
+        bd_decay: 0.52,
+        sd_hz: 510,
+        sd_wire_mix: 0.10,
+        sd_metal_mix: 0.92,
+        shaker_hz: 3900,
+        clave_hz: 820,
+        lt_hz: 112,
+        mt_hz: 162,
+        ht_hz: 292,
+        cb_hz: 440,
+        cb_ratio: 1.580,
+        chime_tree: true,
+        room_sec: 0.78,
+        room_damp_hz: 8400,
+        room_mix_max: 0.68,
+        out_trim: 0.96,
+    }
+}

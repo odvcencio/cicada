@@ -122,7 +122,27 @@ func checked() -> bool {
     return wavesdsp.WaveFrames(bank[..], voiceslots[..], &mut state, &params, l[..], r[..]) == 0 && state.Fault
 }
 
+func automated() -> bool {
+    let p = voices.TextureDefaults(35)
+    if !voices.ResetTexture(48000, &p) { return false }
+    if voices.GrainChange(1, 1.01) || voices.GrainChange(4, 0.25) { return false }
+    voices.TextureOn(64, 100, false)
+    if span(false) == 0 { return false }
+    voices.Save(1)
+    let dry = span(false)
+    for lane in 1..4 {
+        voices.Load(1)
+        if !voices.GrainChange(lane as u32, 0.78) { return false }
+        let moved = span(false)
+        if moved == 0 || moved == dry { return false }
+        voices.Load(1)
+        if !voices.GrainChange(lane as u32, 0.78) || span(true) != moved { return false }
+    }
+    return true
+}
+
 func main() -> !i32 uses /fs:ro {
+    if !automated() { return 21 }
     if !checked() {
         return 1
     }

@@ -98,6 +98,30 @@ func reset_grains(rate: f64, p: &Texture) {
     }
 }
 
+// Moving a zero-valued control must also prepare a previously dry cloud.
+// Leave the note pool, envelopes and grain clock in place.
+@assert_fact(allocates == none)
+func GrainChange(field: u32, value: f64) -> bool {
+    if instrument != 35 || field < 1 || field > 3 || !unit(value) { return false }
+    if !cloud.Studio.Active {
+        if value == 0.0 { return true }
+        var dry: Texture
+        studio(cloud.Params.Rate, &dry)
+    }
+    if field == 1 {
+        if value > 0.0 {
+            prepare_source(10)
+            prepare_source(11)
+        }
+        cloud.Studio.TargetShimmer = value
+    } else if field == 2 {
+        cloud.Studio.TargetWarmth = value
+    } else {
+        cloud.Studio.TargetWidth = value
+    }
+    return true
+}
+
 func grain_slot(note: u8) -> usize {
     var repeat = cloud.State.Voices.len
     var oldest = 0usize

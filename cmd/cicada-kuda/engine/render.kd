@@ -5,6 +5,8 @@ pkg cicada.engine
 import (
     cicada.acid
     cicada.analog
+    cicada.perc
+    cicada.wind
     cicada.pluck
     cicada.drums
     cicada.sampler
@@ -141,6 +143,8 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             if base + at < stop && base + end > stop { end = stop - base }
             if base + at == stop {
                 if kind == schedule.Analog { analog.ReleaseAll(track) }
+                else if kind == schedule.Wind || kind == schedule.Choir { wind.ReleaseAll(track) }
+                else if kind == schedule.Hand || kind == schedule.Orch { perc.ReleaseAll(track) }
                 else { pluck.ReleaseAll(track) }
             }
         }
@@ -158,9 +162,15 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 else { voices.PianoSustain(change.Value as f32) }
             } else if change.Kind == schedule.GraphChange {
                 if kind != 41 || !graph_change(track, change.Lane, change.Value as f32) { return false }
+            } else if change.Kind == schedule.GrainChange {
+                if !voices.GrainChange(change.Lane, change.Value) { return false }
             } else if change.Kind == schedule.StudioChange {
                 let field = schedule.StudioField(change.Lane)
-                if kind == schedule.Analog {
+                if kind == schedule.Hand || kind == schedule.Orch {
+                    if !perc.Change(track, field, change.Value) { return false }
+                } else if kind == schedule.Wind || kind == schedule.Choir {
+                    if !wind.Change(track, field, change.Value) { return false }
+                } else if kind == schedule.Analog {
                     if !analog.Change(track, field, change.Value) { return false }
                 } else if !pluck.Change(track, field, change.Value) { return false }
             } else if change.Kind == schedule.GuitarChange {
@@ -218,6 +228,14 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                     }
                     if !event.On && !event.Expression { acid.NoteOff() }
                 }
+            } else if kind == schedule.Hand || kind == schedule.Orch {
+                if event.On { perc.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+                if !event.On && kind == schedule.Hand { perc.ReleaseAll(track) }
+                else if !event.On { perc.NoteOff(track, event.Note) }
+            } else if kind == schedule.Wind || kind == schedule.Choir {
+                if event.On { wind.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
+                if event.On || event.HasExpression { wind.Pressure(track, event.Pressure) }
+                if !event.On && !event.Expression { wind.NoteOff(track, event.Note) }
             } else if kind == schedule.Analog {
                 if event.On { analog.NoteOn(track, event.Note, event.Velocity, event.Slide, event.Accent) }
                 if event.On || event.HasExpression { analog.Pressure(track, event.Pressure) }
@@ -261,6 +279,10 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 graph_block(track, base + at, left, right)
             } else if kind == 42 {
                 if !sampler.Block(track, left, right) { return false }
+            } else if kind == schedule.Hand || kind == schedule.Orch {
+                if !perc.Block(track, left, right) { return false }
+            } else if kind == schedule.Wind || kind == schedule.Choir {
+                if !wind.Block(track, left, right) { return false }
             } else if kind == schedule.Analog {
                 if !analog.Block(track, left, right) { return false }
             } else if kind == schedule.Pluck || kind == schedule.Bass {

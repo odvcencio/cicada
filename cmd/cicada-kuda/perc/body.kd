@@ -1,0 +1,157 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    percdsp
+)
+
+struct Body {
+    modes_hz: [4]f64,
+    modes_q: [4]f64,
+    modes_gain: [4]f64,
+    body_mix_base: f64,
+    dry_mix_base: f64,
+    lp_base_hz: f64,
+    lp_q: f64,
+    hp_hz: f64,
+    stereo_scale: f64,
+    output_trim: f64,
+    mono_low: bool,
+}
+
+func body_for(model: u8) -> Body {
+    if model == 0 {
+        return Body.{
+            modes_hz: [118, 224, 412, 790],
+            modes_q: [5.2, 5.0, 4.4, 3.8],
+            modes_gain: [0.82, 0.90, 0.62, 0.36],
+            body_mix_base: 0.68,
+            dry_mix_base: 0.68,
+            lp_base_hz: 6400,
+            lp_q: 0.70,
+            hp_hz: 32,
+            stereo_scale: 0.78,
+            mono_low: false,
+            output_trim: 0.84,
+        }
+    }
+    if model == 1 {
+        return Body.{
+            modes_hz: [195, 390, 820, 1720],
+            modes_q: [4.2, 4.0, 3.4, 2.8],
+            modes_gain: [0.58, 0.62, 0.44, 0.32],
+            body_mix_base: 0.36,
+            dry_mix_base: 0.90,
+            lp_base_hz: 11500,
+            lp_q: 0.70,
+            hp_hz: 55,
+            stereo_scale: 0.82,
+            mono_low: false,
+            output_trim: 0.34,
+        }
+    }
+    if model == 2 {
+        return Body.{
+            modes_hz: [84, 146, 268, 460],
+            modes_q: [4.6, 4.2, 3.4, 2.8],
+            modes_gain: [0.92, 0.74, 0.44, 0.22],
+            body_mix_base: 0.52,
+            dry_mix_base: 0.84,
+            lp_base_hz: 1450,
+            lp_q: 0.72,
+            hp_hz: 28,
+            stereo_scale: 0.42,
+            mono_low: true,
+            output_trim: 0.41,
+        }
+    }
+    if model == 3 {
+        return Body.{
+            modes_hz: [235, 445, 760, 1280],
+            modes_q: [6.0, 5.4, 4.6, 3.8],
+            modes_gain: [0.84, 0.92, 0.64, 0.42],
+            body_mix_base: 0.62,
+            dry_mix_base: 0.76,
+            lp_base_hz: 7800,
+            lp_q: 0.74,
+            hp_hz: 62,
+            stereo_scale: 0.76,
+            mono_low: false,
+            output_trim: 0.68,
+        }
+    }
+    return Body.{
+        modes_hz: [480, 1180, 2650, 5200],
+        modes_q: [3.2, 3.0, 2.8, 2.6],
+        modes_gain: [0.24, 0.28, 0.36, 0.40],
+        body_mix_base: 0.18,
+        dry_mix_base: 0.96,
+        lp_base_hz: 16500,
+        lp_q: 0.70,
+        hp_hz: 90,
+        stereo_scale: 0.88,
+        mono_low: false,
+        output_trim: 0.27,
+    }
+}
+
+func resonance(hz: f64, q: f64, gain: f64, fs: f64) -> percdsp.Resonance {
+    let fc = math.ClampF64(hz, 30.0, 0.40 * fs)
+    let r = math.min(0.9985, math.ExpF64(-3.141592653589793 * fc / (q * fs)))
+    let cs = math.CosRadiansF64(tau * (fc / fs))
+    return percdsp.Resonance.{ B0: gain * ((1.0 - r) * 0.5), A1: -2.0 * (r * cs), A2: r * r }
+}
+
+func highpass(hz: f64, fs: f64) -> percdsp.Biquad {
+    let sc = math.SinCosF64(tau * (hz / fs))
+    let alpha = sc.sin / (2.0 * 0.70710678)
+    let inv = 1.0 / (1.0 + alpha)
+    let b0 = (1.0 + sc.cos) * 0.5 * inv
+    return percdsp.Biquad.{
+        B0: b0,
+        B1: -(1.0 + sc.cos) * inv,
+        B2: b0,
+        A1: -2.0 * sc.cos * inv,
+        A2: (1.0 - alpha) * inv,
+    }
+}
+
+func init_orch(track: usize, model: u8, fs: f64) {
+    let spec = body_for(model)
+    let hp = highpass(spec.hp_hz, fs)
+    buses[track] = percdsp.OrchBus.{
+        HPL: hp,
+        HPR: hp,
+        MonoHP: highpass(175.0, fs),
+        MonoAlpha: pole(175.0, fs),
+        AirHP: highpass(340.0, fs),
+        BodyMix: spec.body_mix_base,
+        DryMix: spec.dry_mix_base,
+        Scale: spec.stereo_scale,
+        Rate: fs,
+        BaseHz: spec.lp_base_hz,
+        Q: spec.lp_q,
+        Tone: -1.0,
+        MonoLow: spec.mono_low,
+        TailDecay: math.ExpF64(-1.0 / (0.0045 * fs)),
+        Output: percdsp.Output.{
+            Pole: math.ExpF64(-94.2477796076938 / fs),
+            Ceiling: 0.92,
+            Trim: spec.output_trim,
+            Flush: true,
+        },
+    }
+    let l: [4]f64 = [1.05, 1.03, 0.95, 0.92]
+    let r: [4]f64 = [0.95, 0.97, 1.05, 1.08]
+    for i in 0..4 {
+        let hz = spec.modes_hz[i]
+        let q = spec.modes_q[i]
+        let gain = spec.modes_gain[i]
+        buses[track].BodyL[i] = resonance(hz, q, gain * l[i], fs)
+        buses[track].BodyR[i] = resonance(hz * 1.032, q, gain * r[i], fs)
+    }
+    for i in 0..12 {
+        voices[track][i] = percdsp.OrchVoice.{  }
+        sequence[track][i] = 0
+    }
+}

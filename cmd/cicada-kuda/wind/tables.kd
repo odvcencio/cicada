@@ -1,0 +1,99 @@
+pkg cicada.wind
+
+import (
+    lib.math
+    vocalwinddsp
+)
+
+const pi: f64 = 3.141592653589793
+
+var tables: vocalwinddsp.VocalTables
+var prepared: bool
+var glottal_ready: bool
+
+func prepare_tables(choir: bool) {
+    if !prepared {
+        // Fixed harmonic divisors and one period plus its wrap sample.
+        for k in 1..21 {
+            let x = k as f64
+            tables.FluteDivisor[k] = math.PowF64(x / 4.0, 2.6)
+            tables.ClarinetScale[k] = 1.0 / (0.58 + 0.42 * math.PowF64(x, 1.05))
+        }
+        for i in 0..1024 {
+            tables.Sin.Samples[i] = math.SinRadiansF64((2.0 * pi) * (i as f64) / 1024.0)
+        }
+        tables.Sin.Samples[1024] = tables.Sin.Samples[0]
+        prepared = true
+    }
+    if choir && !glottal_ready {
+        prepare_vowels(&mut tables)
+        prepare_glottal()
+        glottal_ready = true
+    }
+}
+
+// Sample one open/close pulse on a 512-point grid. The opening peaks
+// at 44 percent of the period and the glottis closes at 62 percent.
+func prepare_glottal() {
+    var pulse: [512]f64
+    for n in 0..pulse.len {
+        let t = (n as f64) / 512.0
+        if t < 0.44 {
+            pulse[n] = (pi / 0.88) * math.SinRadiansF64(pi * (t / 0.44))
+        } else if t < 0.62 {
+            pulse[n] = -(pi / 0.36) * math.SinRadiansF64((0.5 * pi) * ((t - 0.44) / 0.18))
+        }
+    }
+    var re: [65]f64
+    var im: [65]f64
+    for k in 1..65 {
+        var x = 0.0
+        var y = 0.0
+        for n in 0..pulse.len {
+            let index = (k * n * 2) & 1023
+            x += pulse[n] * tables.Sin.Samples[(index + 256) & 1023]
+            y -= pulse[n] * tables.Sin.Samples[index]
+        }
+        let ratio = (k as f64) / 4.5
+        let roll = 1.0 / math.PowF64(1.0 + ratio * ratio, 0.58)
+        let scale = (2.0 / 512.0) * roll
+        re[k] = x * scale
+        im[k] = y * scale
+    }
+    // Taper every band at its own cutoff, retaining the first band's
+    // normalization so a change of register preserves relative power.
+    let limits: [10]i64 = [64, 45, 32, 22, 16, 11, 8, 5, 3, 2]
+    var rms = 1.0
+    for band in 0..limits.len {
+        tables.MaxK[band] = limits[band]
+        let last = limits[band] as usize
+        let start = (last as f64) * 0.72
+        var weight: [65]f64
+        for k in 1..last + 1 {
+            weight[k] = 1.0
+            if last > 3 && (k as f64) > start {
+                let u = ((k as f64) - start) / ((last as f64) - start + 1.0)
+                weight[k] = 0.5 * (1.0 + math.CosRadiansF64(pi * u))
+            }
+        }
+        var power = 0.0
+        for i in 0..1024 {
+            var value = 0.0
+            for k in 1..last + 1 {
+                let index = (k * i) & 1023
+                let c = tables.Sin.Samples[(index + 256) & 1023]
+                let s = tables.Sin.Samples[index]
+                value += weight[k] * (re[k] * c - im[k] * s)
+            }
+            tables.Glottal[band].Samples[i] = value
+            power += value * value
+        }
+        if band == 0 {
+            rms = math.sqrt(power / 1024.0)
+            if rms < 1.0e-9 { rms = 1.0 }
+        }
+        let inverse = 1.0 / rms
+        for i in 0..1024 { tables.Glottal[band].Samples[i] *= inverse }
+        tables.Glottal[band].Samples[1024] = tables.Glottal[band].Samples[0]
+    }
+}

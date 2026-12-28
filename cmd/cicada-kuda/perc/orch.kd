@@ -1,0 +1,213 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    percdsp
+)
+
+var buses: [32]percdsp.OrchBus
+
+var voices: [32][12]percdsp.OrchVoice
+
+var strings: [32][12]percdsp.Harp
+
+var waveguide: [32][12][8192]f32
+
+var sequence: [32][12]u32
+
+var keys: [32][12]u8
+
+func pitch(note: u8) -> u8 {
+    if note < 24 {
+        return 24
+    }
+    if note > 108 {
+        return 108
+    }
+    return note
+}
+
+func release_orch(track: usize, key: u8, all: bool) {
+    for i in 0..12 {
+        let v = &mut voices[track][i]
+        if v.Active && v.Held && (all || keys[track][i] == key) {
+            v.Held = false
+            v.ReleaseAge = 0
+            strings[track][i].Tick = 0
+        }
+    }
+}
+
+// Retrigger a matching pitch in place. Otherwise use a free slot,
+// then the quietest release tail, then the oldest held note.
+func choose(track: usize, key: u8) -> usize {
+    var best = 0usize
+    var free = 12usize
+    for i in 0..12 {
+        let v = &voices[track][i]
+        if v.Active && keys[track][i] == key {
+            return i
+        }
+        if !v.Active && free == 12 {
+            free = i
+        }
+        let old = &voices[track][best]
+        if !v.Held && (old.Held || v.Peak < old.Peak) {
+            best = i
+        }
+        if v.Held && old.Held && sequence[track][i] < sequence[track][best] {
+            best = i
+        }
+    }
+    if free != 12 {
+        return free
+    }
+    return best
+}
+
+func slide_harp(track: usize, key: u8) -> bool {
+    var slot = 12usize
+    for i in 0..12 {
+        let v = &voices[track][i]
+        if v.Active && v.Held && (slot == 12 || sequence[track][i] >= sequence[track][slot]) {
+            slot = i
+        }
+    }
+    if slot == 12 {
+        return false
+    }
+    let h = &mut strings[track][slot]
+    h.Target = key as f64
+    h.Glide = 1.0 - math.ExpF64(-1.0 / (0.018 * tracks[track].rate))
+    h.Tick = 0
+    keys[track][slot] = key
+    sequence[track][slot] = tracks[track].count
+    return true
+}
+
+func harp(
+    v: &mut percdsp.OrchVoice,
+    h: &mut percdsp.Harp,
+    fs: f64,
+    knobs: &percdsp.Controls,
+    vel: f64,
+    accent: bool,
+) {
+    let tone = knobs.Tone
+    h.Beta = 0.28 - 0.08 * tone
+    let delay = percdsp.HarpTune(h, fs, true, tone, knobs.Decay)
+    h.Delay = delay
+    let level = math.min(1.0, vel)
+    var ms = 4.8 - 1.6 * level - 0.8 * tone
+    if accent {
+        ms *= 0.88
+    }
+    h.ExcTotal = math.max(8.0, math.min(h.Period * 0.72, math.max(2.0, ms) * 0.001 * fs)) as u32
+    let comp = math.min(8.0, math.sqrt(h.Period / (h.ExcTotal as f64)))
+    let gain = 0.16 + 0.84 * math.PowF64(vel, 1.38)
+    let reg = 0.88 + 0.24 * unit_clamp((h.Current - 36.0) / 48.0)
+    h.ExcAmp = (0.76 * gain) * (comp * reg)
+    let bright = 0.48 + 1.18 * math.PowF64(level, 1.4)
+    let cutoff = 2150.0 * math.Exp2F64((tone - 0.55) * 2.1) * bright
+    h.ExcAlpha = pole(math.min(0.38 * fs, math.max(2.5 * h.Frequency, cutoff)), fs)
+    h.NoiseMix = unit_clamp(0.22 * (0.55 + 0.65 * level) * (0.7 + 0.6 * tone))
+    v.Contact.Amp = 0.16 * ((0.35 + 0.65 * level) * (0.5 + 0.7 * tone))
+    v.Contact.Decay = math.ExpF64(-1.0 / (0.0055 * fs))
+    v.Contact.HPAlpha = pole(750.0, fs)
+    v.Contact.LPAlpha = pole(2600.0 + 1400.0 * tone, fs)
+    v.Contact.Gain = 0.58
+}
+
+func start_orch(track: usize, note: u8, velocity: u8, slide: bool, accent: bool) {
+    let key = pitch(note)
+    if velocity == 0 {
+        release_orch(track, key, false)
+        return
+    }
+    let t = &mut tracks[track]
+    let fs = t.rate
+    let model = t.patch.Model
+    t.count += 1
+    if model == 0 && slide && slide_harp(track, key) {
+        return
+    }
+    let slot = choose(track, key)
+    if voices[track][slot].Active {
+        buses[track].TailL += voices[track][slot].LastL
+        buses[track].TailR += voices[track][slot].LastR
+    }
+    var seed = t.seed ^ 0x6d2b79f5u32 ^ (t.count * 0x9e3779b1u32) ^ ((key as u32) * 0x85ebca6bu32)
+    if seed == 0 {
+        seed = 0x13579bdfu32
+    }
+    let midi = key as f64
+    var pan = (midi - 60.0) / 22.0
+    if model == 3 {
+        var side = -0.52
+        if (key & 1) == 1 {
+            side = 0.52
+        }
+        pan = side * 0.72 + ((midi - 64.0) / 30.0) * 0.28
+    } else if model == 2 {
+        pan = (midi - 47.0) / 14.0
+    } else if (slot & 1) == 1 {
+        pan += 0.14
+    } else {
+        pan -= 0.14
+    }
+    sequence[track][slot] = t.count
+    keys[track][slot] = key
+    voices[track][slot] = percdsp.OrchVoice.{
+        Active: true,
+        Held: true,
+        Contact: percdsp.Contact.{ Rng: seed },
+        Pan: math.ClampF64(pan, -0.92, 0.92),
+    }
+    let v = &mut voices[track][slot]
+    var vel = math.min(127.0, velocity as f64) / 127.0
+    if accent {
+        vel *= 1.22
+    }
+    if model == 0 {
+        strings[track][slot] = percdsp.Harp.{ Current: midi, Target: midi, Glide: 1.0 }
+        for j in 0..8192 {
+            waveguide[track][slot][j] = 0.0
+        }
+        harp(v, &mut strings[track][slot], fs, &t.smooth, vel, accent)
+        return
+    }
+    let freq = math.ClampF64(440.0 * math.Exp2F64((midi - 69.0) / 12.0), 26.0, 0.36 * fs)
+    if model == 1 {
+        celesta(v, fs, &t.smooth, freq, midi, vel, accent)
+    }
+    if model == 2 {
+        timpani(v, fs, &t.smooth, freq, midi, vel, accent)
+    }
+    if model == 3 {
+        kalimba(v, fs, &t.smooth, freq, midi, vel, accent)
+    }
+    if model == 4 {
+        glock(v, fs, &t.smooth, freq, midi, vel, accent)
+    }
+}
+
+func orch_block(track: usize, frames: []mut percdsp.Frame, left: []mut f32, right: []mut f32) {
+    var length = 0usize
+    if tracks[track].patch.Model == 0 {
+        length = 8192
+    }
+    let bus = &mut buses[track]
+    for i in 0..12 {
+        if voices[track][i].Active {
+            percdsp.OrchVoiceBlock(
+                &mut voices[track][i],
+                &mut strings[track][i],
+                waveguide[track][i][..length],
+                bus.Rate,
+                bus.Scale,
+                frames,
+            )
+        }
+    }
+    percdsp.OrchMix(bus, frames, left, right)
+}

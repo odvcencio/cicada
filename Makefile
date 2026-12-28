@@ -219,7 +219,7 @@ kuda-dsp: kuda-grammar
 	mkdir -p build/kuda-dsp/vocalwinddsp build/kuda-dsp/banddsp build/kuda-dsp/solodsp
 	$(call pack_module,$(KERNELS)/vocalwind.kd,build/kuda-dsp/vocalwinddsp/vocalwind.kd,WindBlock ChoirBlock PrepareChoirVoice PrepareWindVoice)
 	$(call pack_module,$(KERNELS)/band.kd,build/kuda-dsp/banddsp/band.kd,ChimeBlock AttackBlock BowedBlock BrassBlock)
-	$(call pack_module,$(KERNELS)/solo.kd,build/kuda-dsp/solodsp/solo.kd,SoloControls SoloBow SoloMix SoloWorld)
+	$(call pack_module,$(KERNELS)/solo.kd,build/kuda-dsp/solodsp/solo.kd,SoloControls BowBlock ChamberBlock WorldBlock WorldTune BowTick)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)
@@ -276,6 +276,8 @@ test-kuda: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/neural
 	"$(KUDA)" run cmd/cicada-kuda/tests/analog
 	"$(KUDA)" run cmd/cicada-kuda/tests/pluck
+	"$(KUDA)" run cmd/cicada-kuda/tests/wind
+	"$(KUDA)" run cmd/cicada-kuda/tests/perc
 	"$(KUDA)" run cmd/cicada-kuda/tests/acid
 	"$(KUDA)" run cmd/cicada-kuda/tests/strip
 	"$(KUDA)" run cmd/cicada-kuda/tests/engine

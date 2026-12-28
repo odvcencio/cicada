@@ -14,7 +14,7 @@ func amp_isolated(rate: u32, model: u32) -> bool {
     var l: [1051]f32
     var r: [1051]f32
     var swap: [1051]f32
-    let p = schedule.Insert.{ Drive: 0.35, Tone: 0.5, Amp: schedule.AmpControls.{ Model: model, Presence: 0.7 } }
+    let p = schedule.Insert.{ Kind: schedule.AmpCab, Drive: 0.35, Tone: 0.5, Amp: schedule.AmpControls.{ Model: model, Presence: 0.7 } }
     l[0] = 0.5
     swap[0] = 0.5
     if !engine.StudioAmpInit(&mut s, &p, rate, empty[..0]) || !engine.StudioAmpBlock(&mut s, empty[..0], l[..], r[..]) {
@@ -46,6 +46,7 @@ func amp_reflections(rate: u32, spring: f64) -> bool {
     var a: [4801]f32
     var b: [4801]f32
     var p = schedule.Insert.{
+        Kind: schedule.AmpCab,
         Drive: 0.6,
         Tone: 0.7,
         Amp: schedule.AmpControls.{ Model: 3, Presence: 0.4, Mic: 0.6, Spring: spring },

@@ -1,0 +1,313 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    percdsp
+)
+
+// A strike keeps its own set of damped partials, contact noise and
+// rattles. Alternate strokes vary pitch and brightness deterministically.
+struct Hit {
+    velocity: f64,
+    gain: f64,
+    pitch: f64,
+    length: f64,
+    bright: f64,
+    index: u32,
+    cinematic: bool,
+}
+
+func samples(n: f64) -> u32 {
+    return n as u32
+}
+
+func mode(s: &mut percdsp.Strike, fs: f64, hz: f64, amp: f64, t60: f64, delay: u32, pan: f64) {
+    let limit = 0.40 * fs
+    if amp <= 0.000001 || hz <= 18.0 || hz >= limit || s.Count >= 6 {
+        return
+    }
+    let start = 0.33 * fs
+    var gain = amp
+    if hz > start {
+        gain *= (limit - hz) / (limit - start)
+    }
+    let sc = math.SinCosF64(tau * (hz / fs))
+    let r = math.ExpF64(-6.907755 / (math.max(t60, 0.012) * fs))
+    s.Modes[s.Count as usize] = percdsp.Mode.{ Active: true, Y: 1.0, C: sc.cos, S: sc.sin, Hold: r, Gain: gain, Pan: pan, Delay: delay }
+    s.Count += 1
+}
+
+func bandpass(fc: f64, q: f64, fs: f64) -> percdsp.Biquad {
+    let sc = math.SinCosF64(tau * (math.ClampF64(fc, 20.0, 0.42 * fs) / fs))
+    let alpha = sc.sin / (2.0 * q)
+    let inv = 1.0 / (1.0 + alpha)
+    return percdsp.Biquad.{ B0: alpha * inv, B2: -alpha * inv, A1: -2.0 * sc.cos * inv, A2: (1.0 - alpha) * inv }
+}
+
+func bd(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let f0 = (kit.bd_hz * v.pitch)
+    let t60 = (kit.bd_decay * v.length)
+    mode(s, fs, f0, (0.96 * v.gain), t60, 0, 0.0)
+    mode(s, fs, (f0 * 1.54), (0.28 * (v.gain * v.bright)), (t60 * 0.52), 0, 0.0)
+    mode(s, fs, (f0 * 2.18), (0.18 * (v.gain * v.bright)), (t60 * 0.36), 0, 0.0)
+    mode(s, fs, (f0 * 3.15), (0.08 * (v.gain * v.bright)), (t60 * 0.22), 0, 0.0)
+    s.Bend = (kit.bd_drop * (0.65 + (0.45 * v.velocity)))
+    s.BendDecay = math.ExpF64(-1.0 / (0.011 * fs))
+    s.Contact.Amp = (0.42 * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0055 * fs))
+    s.Contact.HPAlpha = pole(240.0, fs)
+    s.Contact.LPAlpha = pole(math.min((0.36 * fs), (1150.0 * v.bright)), fs)
+    s.Contact.Gain = 0.72
+    s.Drive = 1.25
+    s.Attack = samples(math.max(10.0, (0.0012 * fs)))
+    s.Lifetime = samples((math.min(2.2, math.max(0.35, (t60 * 1.8))) * fs))
+}
+
+func sd(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let f0 = (kit.sd_hz * v.pitch)
+    let t60 = (0.15 * v.length)
+    if kit.sd_metal_mix > 0.5 {
+        mode(s, fs, f0, (0.62 * v.gain), (t60 * 1.15), 0, 0.0)
+        mode(s, fs, (f0 * 2.12), (0.46 * (v.gain * v.bright)), (t60 * 0.95), 0, -0.15)
+        mode(s, fs, (f0 * 3.76), (0.34 * (v.gain * v.bright)), (t60 * 0.65), 0, 0.18)
+        mode(s, fs, (f0 * 5.34), (0.20 * (v.gain * v.bright)), (t60 * 0.42), 0, -0.18)
+        s.Bend = 0.14
+        s.BendDecay = math.ExpF64(-1.0 / (0.005 * fs))
+    } else {
+        mode(s, fs, f0, (0.68 * v.gain), t60, 0, 0.0)
+        mode(s, fs, (f0 * 1.88), (0.38 * (v.gain * v.bright)), (t60 * 0.58), 0, 0.0)
+        mode(s, fs, (f0 * 3.12), (0.22 * (v.gain * v.bright)), (t60 * 0.34), 0, 0.0)
+        s.Bend = (0.24 * (0.7 + (0.4 * v.velocity)))
+        s.BendDecay = math.ExpF64(-1.0 / (0.006 * fs))
+    }
+    if kit.sd_wire_mix > 0.05 {
+        s.Noise = ((0.95 * kit.sd_wire_mix) * (v.gain * v.bright))
+        s.NoiseDecay = math.ExpF64(-1.0 / ((0.048 * v.length) * fs))
+        s.Rise = samples(math.max(4.0, (0.0008 * fs)))
+        s.Band[0] = bandpass(math.min((0.36 * fs), (2500.0 * v.bright)), 1.6, fs)
+        s.Band[1] = bandpass(math.min((0.38 * fs), (5400.0 * v.bright)), 1.8, fs)
+        s.Mix[0] = 0.72
+        s.Mix[1] = 0.88
+        s.NoiseGain = 1.15
+    } else {
+        s.Noise = (0.68 * (v.gain * v.bright))
+        s.NoiseDecay = math.ExpF64(-1.0 / ((0.022 * v.length) * fs))
+        s.Rise = samples(math.max(4.0, (0.0006 * fs)))
+        s.Band[0] = bandpass(math.min((0.36 * fs), (1950.0 * v.bright)), 2.0, fs)
+        s.Band[1] = bandpass(math.min((0.38 * fs), (3600.0 * v.bright)), 2.2, fs)
+        s.Mix[0] = 0.85
+        s.Mix[1] = 0.65
+        s.NoiseGain = 0.95
+    }
+    s.Contact.Amp = (0.75 * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0028 * fs))
+    s.Contact.HPAlpha = pole(1200.0, fs)
+    s.Contact.LPAlpha = pole(math.min((0.38 * fs), (5200.0 * v.bright)), fs)
+    s.Contact.Gain = 0.92
+    s.Drive = 1.32
+    s.Attack = samples(math.max(6.0, (0.0006 * fs)))
+    s.Lifetime = samples((math.min(1.2, math.max(0.22, (t60 * 2.4))) * fs))
+}
+
+func ch(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let is_back = (v.index & 1) == 1
+    var amp_scale: f64
+    var freq_scale: f64
+    var rise_ms: f64
+    var dec_ms: f64
+    if !is_back {
+        amp_scale = 1.12
+        freq_scale = 1.13
+        rise_ms = 3.8
+        dec_ms = 34.0
+    } else {
+        amp_scale = 0.72
+        freq_scale = 0.86
+        rise_ms = 10.5
+        dec_ms = 46.0
+    }
+    let f_lo = math.min((0.34 * fs), ((kit.shaker_hz * freq_scale) * v.bright))
+    let f_hi = math.min((0.38 * fs), (f_lo * 1.68))
+    s.Noise = ((1.45 * amp_scale) * v.gain)
+    s.Rise = samples(math.max(12.0, (rise_ms * 0.001) * fs))
+    s.NoiseDecay = math.ExpF64(-1.0 / ((dec_ms * 0.001 * v.length) * fs))
+    s.GrainStep = ((48.0 + (18.0 * v.velocity)) / fs)
+    s.GrainDepth = 0.24
+    s.Band[0] = bandpass(f_lo, 2.3, fs)
+    s.Band[1] = bandpass(f_hi, 2.6, fs)
+    s.Mix[0] = 0.82
+    s.Mix[1] = 0.95
+    s.NoiseGain = 1.25
+    if !is_back {
+        s.Contact.Amp = (0.45 * (v.gain * v.bright))
+        s.Contact.Decay = math.ExpF64(-1.0 / (0.0045 * fs))
+        s.Contact.HPAlpha = pole(math.min((0.30 * fs), 3200.0), fs)
+        s.Contact.LPAlpha = pole(math.min((0.38 * fs), (8200.0 * v.bright)), fs)
+        s.Contact.Gain = 0.72
+    }
+    s.Drive = 1.05
+    s.Attack = samples(math.max(8.0, (0.0008 * fs)))
+    s.Lifetime = samples((math.min(0.8, math.max(0.14, (dec_ms * 0.008 * v.length))) * fs))
+}
+
+func oh(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let f_lo = math.min((0.33 * fs), ((kit.shaker_hz * 0.95) * v.bright))
+    let f_hi = math.min((0.38 * fs), (f_lo * 1.74))
+    let f_mid = math.min((0.28 * fs), (f_lo * 0.58))
+    let dec_sec = (0.165 * v.length)
+    s.Noise = (1.38 * v.gain)
+    s.Rise = samples(math.max(48.0, ((0.026 - (0.008 * v.velocity)) * fs)))
+    s.NoiseDecay = math.ExpF64(-1.0 / (dec_sec * fs))
+    s.GrainStep = 26.0 / fs
+    s.GrainDepth = 0.30
+    s.Band[0] = bandpass(f_lo, 2.2, fs)
+    s.Band[1] = bandpass(f_hi, 2.5, fs)
+    s.Band[2] = bandpass(f_mid, 2.4, fs)
+    s.Mix[0] = 0.85
+    s.Mix[1] = 0.92
+    s.Mix[2] = 0.35
+    s.NoiseGain = 1.18
+    s.Drive = 1.05
+    s.Attack = samples(math.max(12.0, (0.0015 * fs)))
+    s.Lifetime = samples((math.min(1.6, math.max(0.32, (dec_sec * 5.2))) * fs))
+}
+
+func cp(s: &mut percdsp.Strike, fs: f64, v: &Hit) {
+    let frame_hz = (255.0 * v.pitch)
+    mode(s, fs, frame_hz, (0.46 * v.gain), (0.036 * v.length), 0, 0.0)
+    mode(s, fs, (frame_hz * 2.18), (0.24 * v.gain), (0.022 * v.length), 0, 0.0)
+    s.Jingles = true
+    var jingle_decay = (0.145 * v.length)
+    if v.cinematic {
+        jingle_decay = (jingle_decay * 1.45)
+    }
+    s.Jingle = (0.68 * (v.gain * v.bright))
+    s.JingleDecay = math.ExpF64(-1.0 / (jingle_decay * fs))
+    let base_freqs: [6]f64 = [3420, 910, 4870, 1340, 6180, 1690]
+    for i in 0..6 {
+        let f = math.min((0.34 * fs), (base_freqs[i] * v.pitch))
+        s.Step[i] = f / fs
+        s.Phase[i] = (i as f64) * 0.17
+    }
+    s.HPAlpha = pole(math.min((0.26 * fs), 2800.0), fs)
+    s.RattleTime = [0, samples((0.014 * fs)), samples((0.031 * fs)), samples((0.052 * fs))]
+    s.RattleGain = [1.0, 0.68, 0.44, 0.26]
+    s.Noise = (0.95 * (v.gain * v.bright))
+    s.Rise = samples(math.max(6.0, (0.001 * fs)))
+    s.NoiseDecay = math.ExpF64(-1.0 / ((jingle_decay * 0.92) * fs))
+    s.Band[0] = bandpass(math.min((0.35 * fs), (5400.0 * v.bright)), 2.2, fs)
+    s.Band[1] = bandpass(math.min((0.38 * fs), (8600.0 * v.bright)), 2.4, fs)
+    s.Mix[0] = 0.78
+    s.Mix[1] = 0.92
+    s.NoiseGain = 1.05
+    s.Drive = 1.12
+    s.Attack = samples(math.max(6.0, (0.0006 * fs)))
+    s.Lifetime = samples((math.min(1.6, math.max(0.30, (jingle_decay * 6.0))) * fs))
+}
+
+func rs(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let f1 = math.min((0.34 * fs), (kit.clave_hz * v.pitch))
+    let f2 = (f1 * 2.66)
+    var t60 = (0.052 * v.length)
+    if v.cinematic {
+        t60 = (t60 * 1.65)
+    }
+    mode(s, fs, f1, (0.92 * v.gain), t60, 0, 0.0)
+    mode(s, fs, f2, (0.34 * (v.gain * v.bright)), (t60 * 0.46), 0, 0.0)
+    mode(s, fs, (f1 * 0.58), (0.14 * v.gain), (t60 * 0.38), 0, 0.0)
+    s.Contact.Amp = (0.72 * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0014 * fs))
+    s.Contact.HPAlpha = pole(math.min((0.24 * fs), (f1 * 0.65)), fs)
+    s.Contact.LPAlpha = pole(math.min((0.38 * fs), (f1 * 2.8)), fs)
+    s.Contact.Gain = 0.78
+    s.Drive = 1.18
+    s.Attack = samples(math.max(4.0, (0.00035 * fs)))
+    s.Lifetime = samples((math.min(0.6, math.max(0.10, (t60 * 4.0))) * fs))
+}
+
+func conga(
+    s: &mut percdsp.Strike,
+    fs: f64,
+    v: &Hit,
+    f0: f64,
+    base_decay: f64,
+    bend_amt: f64,
+    crisp_scale: f64,
+) {
+    var t60 = (base_decay * v.length)
+    if v.cinematic {
+        t60 = (t60 * 1.45)
+    }
+    mode(s, fs, f0, (0.92 * v.gain), t60, 0, 0.0)
+    mode(s, fs, (f0 * 1.56), (0.32 * (v.gain * v.bright)), (t60 * 0.54), 0, -0.10)
+    mode(s, fs, (f0 * 2.18), (0.19 * (v.gain * v.bright)), (t60 * 0.36), 0, 0.12)
+    mode(s, fs, (f0 * 2.94), (0.09 * (v.gain * v.bright)), (t60 * 0.24), 0, 0.0)
+    s.Bend = (bend_amt * (0.65 + (0.50 * v.velocity)))
+    s.BendDecay = math.ExpF64(-1.0 / (0.009 * fs))
+    s.Contact.Amp = ((0.48 * crisp_scale) * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0038 * fs))
+    s.Contact.HPAlpha = pole(math.min((0.24 * fs), (f0 * 2.4)), fs)
+    s.Contact.LPAlpha = pole(math.min((0.38 * fs), (2800.0 * crisp_scale)), fs)
+    s.Contact.Gain = 0.78
+    s.Drive = 1.24
+    s.Attack = samples(math.max(6.0, (0.0007 * fs)))
+    s.Lifetime = samples((math.min(1.6, math.max(0.24, (t60 * 2.2))) * fs))
+}
+
+func cb(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    let f1 = (kit.cb_hz * v.pitch)
+    let f2 = (f1 * kit.cb_ratio)
+    var t60 = (0.16 * v.length)
+    if v.cinematic {
+        t60 = (t60 * 1.9)
+    }
+    mode(s, fs, f1, (0.76 * v.gain), t60, 0, -0.10)
+    mode(s, fs, f2, (0.68 * v.gain), (t60 * 0.92), 0, 0.12)
+    mode(s, fs, (f1 * 2.36), (0.26 * (v.gain * v.bright)), (t60 * 0.42), 0, -0.18)
+    mode(s, fs, (f2 * 2.14), (0.18 * (v.gain * v.bright)), (t60 * 0.34), 0, 0.18)
+    mode(s, fs, (f1 * 3.82), (0.10 * (v.gain * v.bright)), (t60 * 0.20), 0, 0.0)
+    s.Contact.Amp = (0.64 * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0022 * fs))
+    s.Contact.HPAlpha = pole(1600.0, fs)
+    s.Contact.LPAlpha = pole(math.min((0.38 * fs), 6200.0), fs)
+    s.Contact.Gain = 0.80
+    s.Drive = 1.48
+    s.Attack = samples(math.max(4.0, (0.0004 * fs)))
+    s.Lifetime = samples((math.min(1.6, math.max(0.24, (t60 * 2.6))) * fs))
+}
+
+func cy(s: &mut percdsp.Strike, fs: f64, v: &Hit, kit: &Kit) {
+    var base_t60 = (0.88 * v.length)
+    if v.cinematic {
+        base_t60 = (base_t60 * 1.45)
+    }
+    if kit.chime_tree {
+        let chime_hz: [6]f64 = [2489, 3136, 3951, 4699, 5588, 6645]
+        let chime_ms: [6]f64 = [0, 19, 40, 64, 90, 120]
+        let chime_pan: [6]f64 = [-0.65, -0.38, -0.10, 0.18, 0.44, 0.68]
+        for i in 0..6 {
+            let f = (chime_hz[i] * v.pitch)
+            let d_samp = samples((chime_ms[i] * 0.001) * fs)
+            let amp = ((0.36 * (0.88 + (0.18 * v.bright))) * v.gain)
+            mode(s, fs, f, amp, (base_t60 * (1.0 - (0.07 * (i as f64)))), d_samp, chime_pan[i])
+        }
+    } else {
+        let zill_hz: [6]f64 = [3120, 3129, 4860, 4872, 6940, 9180]
+        let zill_gain: [6]f64 = [0.44, 0.34, 0.30, 0.22, 0.18, 0.12]
+        let zill_dec: [6]f64 = [1.0, 0.94, 0.72, 0.68, 0.48, 0.32]
+        let zill_pan: [6]f64 = [-0.22, 0.24, 0.30, -0.30, -0.35, 0.35]
+        for i in 0..6 {
+            let f = (zill_hz[i] * v.pitch)
+            let amp = ((zill_gain[i] * v.gain) * v.bright)
+            mode(s, fs, f, amp, (base_t60 * zill_dec[i]), 0, zill_pan[i])
+        }
+    }
+    s.Contact.Amp = (0.42 * (v.gain * v.bright))
+    s.Contact.Decay = math.ExpF64(-1.0 / (0.0032 * fs))
+    s.Contact.HPAlpha = pole(math.min((0.28 * fs), 3600.0), fs)
+    s.Contact.LPAlpha = pole(math.min((0.38 * fs), 10500.0), fs)
+    s.Contact.Gain = 0.72
+    s.Drive = 1.04
+    s.Attack = samples(math.max(6.0, (0.0006 * fs)))
+    s.Lifetime = samples((math.min(2.8, math.max(0.6, (base_t60 * 2.4))) * fs))
+}

@@ -121,6 +121,10 @@ func add_track(node: usize) -> bool {
     if kind == "bell_keys" { t.Kind = 5 }
     if kind == "acid" { t.Kind = 6 }
     if kind == "audio" { t.Kind = AudioTrack }
+    if kind == "handperc" { t.Kind = Hand }
+    if kind == "orch" { t.Kind = Orch }
+    if kind == "wind" { t.Kind = Wind }
+    if kind == "choir" { t.Kind = Choir }
     if kind == "analog" { t.Kind = Analog }
     if kind == "pluck" { t.Kind = Pluck }
     if kind == "bass" { t.Kind = Bass }
@@ -192,7 +196,7 @@ func add_track(node: usize) -> bool {
         if t.Kind == 42 && (field == "octave" || field == "voices") {
             return reject("sampler tracks accept mixer settings only")
         }
-        if field == "octave" && t.Kind != 1 && !seen {
+        if field == "octave" && !drum_pattern(t.Kind) && !seen {
             let n = text.ParseU64(value.bytes())
             if !n.ok || n.val > 6 { return reject("octave must be 0 to 6") }
             t.Octave = n.val as i32
@@ -285,7 +289,7 @@ func find_scene(name: str) -> usize {
 func bind_pattern(t: usize, p: usize) -> bool {
     if p == pattern_count { return reject("unknown pattern in scene") }
     if tracks[t].Kind == AudioTrack { return reject("audio tracks cannot play note or drum patterns") }
-    if patterns[p].Drums != (tracks[t].Kind == 1) {
+    if patterns[p].Drums != drum_pattern(tracks[t].Kind) {
         return reject("pattern does not match track kind")
     }
     if tracks[t].Kind == 41 { bind_graph_pattern(t, patterns[p].Node) }

@@ -1,0 +1,125 @@
+pkg cicada.wind
+
+import (
+    lib.text
+    vocalwinddsp
+)
+
+struct Params {
+    Choir: vocalwinddsp.ChoirParams,
+    Wind: vocalwinddsp.WindParams,
+    seen: u32,
+    IsChoir: bool,
+}
+
+func Defaults(choir: bool) -> Params {
+    return Params.{
+        IsChoir: choir,
+        Choir: vocalwinddsp.ChoirParams.{
+            Desks: 4, Breath: 0.32, Vibrato: 0.45, Warmth: 0.55,
+            Spread: 0.75, AttackMs: 140.0, ReleaseMs: 320.0,
+        },
+        Wind: vocalwinddsp.WindParams.{
+            Breath: 0.4, Vibrato: 0.45, Brightness: 0.55, GlideMs: 28.0, Spread: 0.25,
+        },
+    }
+}
+
+func unit(x: f64) -> bool {
+    return x >= 0.0 && x <= 1.0
+}
+
+func Valid(p: &Params) -> bool {
+    if p.IsChoir {
+        let c = &p.Choir
+        return c.Section < 6 && c.Vowel < 5 && c.Desks >= 1 && c.Desks <= 8 &&
+            unit(c.Breath) && unit(c.Vibrato) && unit(c.Warmth) && unit(c.Spread) &&
+            c.AttackMs >= 10.0 && c.AttackMs <= 1500.0 && c.ReleaseMs >= 30.0 && c.ReleaseMs <= 2500.0
+    }
+    let w = &p.Wind
+    return w.Model < 5 && unit(w.Breath) && unit(w.Vibrato) && unit(w.Brightness) &&
+        unit(w.Spread) && w.GlideMs >= 0.0 && w.GlideMs <= 300.0
+}
+
+func parse_number(token: str, duration: bool) -> text.ParseF64Result {
+    let n = text.ParseF64Prefix(token.bytes())
+    if !n.ok { return n }
+    let suffix = str.slice(token, n.consumed, token.len)
+    if duration {
+        if suffix == "ms" || suffix == "MS" || suffix == "mS" || suffix == "Ms" { return n }
+        if suffix == "s" || suffix == "S" { return text.ParseF64Scaled(token.bytes()[..n.consumed], 3) }
+    } else {
+        if suffix.len == 0 { return n }
+        if suffix == "%" { return text.ParseF64Scaled(token.bytes()[..n.consumed], -2) }
+    }
+    return text.ParseF64Result.{}
+}
+
+func choice(options: []str, value: str) -> u8 {
+    for i in 0..options.len {
+        if options[i] == value { return i as u8 }
+    }
+    return 255
+}
+
+func choir_control(c: &mut vocalwinddsp.ChoirParams, field: str, x: f64) -> bool {
+    if field == "breath" { c.Breath = x }
+    else if field == "vibrato" { c.Vibrato = x }
+    else if field == "spread" { c.Spread = x }
+    else if field == "warmth" { c.Warmth = x }
+    else { return false }
+    return true
+}
+
+func wind_control(w: &mut vocalwinddsp.WindParams, field: str, x: f64) -> bool {
+    if field == "breath" { w.Breath = x }
+    else if field == "vibrato" { w.Vibrato = x }
+    else if field == "spread" { w.Spread = x }
+    else if field == "brightness" { w.Brightness = x }
+    else { return false }
+    return true
+}
+
+// A failed edit leaves the value and its duplicate-field check untouched.
+func Set(p: &mut Params, field: str, value: str) -> bool {
+    let fields: [12]str = [
+        "breath", "vibrato", "spread", "warmth", "brightness", "section",
+        "vowel", "desks", "model", "attack", "release", "glide",
+    ]
+    let id = choice(fields[..], field)
+    if id == 255 { return false }
+    let bit = 1u32 << (id as u32)
+    if (p.seen & bit) != 0 { return false }
+    var next = *p
+    if field == "section" && p.IsChoir {
+        let names: [6]str = ["mixed", "soprano", "alto", "tenor", "bass", "air"]
+        next.Choir.Section = choice(names[..], value)
+    } else if field == "vowel" && p.IsChoir {
+        let names: [5]str = ["aah", "ooh", "mmm", "eeh", "swell"]
+        next.Choir.Vowel = choice(names[..], value)
+    } else if field == "desks" && p.IsChoir {
+        let n = text.ParseF64Prefix(value.bytes())
+        if !n.ok || n.consumed != value.len || !(n.val >= 1.0 && n.val <= 8.0) { return false }
+        next.Choir.Desks = n.val as i64
+        if (next.Choir.Desks as f64) != n.val { return false }
+    } else if field == "model" && !p.IsChoir {
+        let names: [5]str = ["flute", "clarinet", "oboe", "alto_sax", "tenor_sax"]
+        next.Wind.Model = choice(names[..], value)
+    } else {
+        let n = parse_number(value, field == "attack" || field == "release" || field == "glide")
+        if !n.ok { return false }
+        if p.IsChoir {
+            if field == "attack" { next.Choir.AttackMs = n.val }
+            else if field == "release" { next.Choir.ReleaseMs = n.val }
+            else if !choir_control(&mut next.Choir, field, n.val) { return false }
+        } else {
+            if field == "glide" { next.Wind.GlideMs = n.val }
+            else if !wind_control(&mut next.Wind, field, n.val) { return false }
+        }
+    }
+    if !Valid(&next) { return false }
+    p.Choir = next.Choir
+    p.Wind = next.Wind
+    p.seen = p.seen | bit
+    return true
+}

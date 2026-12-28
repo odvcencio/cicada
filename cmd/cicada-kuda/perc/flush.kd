@@ -1,0 +1,137 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    percdsp
+)
+
+func flush_filter(b: &mut percdsp.Biquad) {
+    b.Z1 = math.FlushSubnormalF64(b.Z1)
+    b.Z2 = math.FlushSubnormalF64(b.Z2)
+}
+
+func flush_output(s: &mut percdsp.Output) {
+    s.InL = math.FlushSubnormalF64(s.InL)
+    s.InR = math.FlushSubnormalF64(s.InR)
+    s.OutL = math.FlushSubnormalF64(s.OutL)
+    s.OutR = math.FlushSubnormalF64(s.OutR)
+}
+
+func flush_contact(c: &mut percdsp.Contact) {
+    c.Amp = math.FlushSubnormalF64(c.Amp)
+    c.HP = math.FlushSubnormalF64(c.HP)
+    c.LP = math.FlushSubnormalF64(c.LP)
+}
+
+func flush_modes(m: []mut percdsp.Mode) {
+    for i in 0..m.len {
+        m[i].X = math.FlushSubnormalF64(m[i].X)
+        m[i].Y = math.FlushSubnormalF64(m[i].Y)
+    }
+}
+
+func flush_strike(s: &mut percdsp.Strike) {
+    if !s.Active {
+        return
+    }
+    s.Bend = math.FlushSubnormalF64(s.Bend)
+    s.Noise = math.FlushSubnormalF64(s.Noise)
+    s.Jingle = math.FlushSubnormalF64(s.Jingle)
+    s.HP = math.FlushSubnormalF64(s.HP)
+    flush_contact(&mut s.Contact)
+    for j in 0..3 {
+        flush_filter(&mut s.Band[j])
+    }
+    flush_modes(s.Modes[..s.Count as usize])
+}
+
+func sweep(ring: []mut f64, head: u32) {
+    var pos = head as usize
+    for i in 0..256 {
+        if i == ring.len {
+            break
+        }
+        if pos == 0 {
+            pos = ring.len
+        }
+        pos -= 1
+        ring[pos] = math.FlushSubnormalF64(ring[pos])
+    }
+}
+
+func flush_hand(track: usize) {
+    let b = &mut rooms[track]
+    b.InL = math.FlushSubnormalF64(b.InL)
+    b.InR = math.FlushSubnormalF64(b.InR)
+    b.OutL = math.FlushSubnormalF64(b.OutL)
+    b.OutR = math.FlushSubnormalF64(b.OutR)
+    flush_filter(&mut b.ToneL)
+    flush_filter(&mut b.ToneR)
+    flush_output(&mut b.Output)
+    sweep(early_l[track][..], b.EarlyPos)
+    sweep(early_r[track][..], b.EarlyPos)
+    for i in 0..4 {
+        b.LP[i] = math.FlushSubnormalF64(b.LP[i])
+        sweep(tails[track][i * 8192..i * 8192 + (b.Length[i] as usize)], b.Pos[i])
+    }
+    for i in 0..11 {
+        flush_strike(&mut strikes[track][i])
+        flush_strike(&mut fading[track][i])
+    }
+}
+
+func flush_body(b: &mut percdsp.Resonance) {
+    b.Z1 = math.FlushSubnormalF64(b.Z1)
+    b.Z2 = math.FlushSubnormalF64(b.Z2)
+}
+
+func flush_orch(track: usize) {
+    let b = &mut buses[track]
+    b.TailL = math.FlushSubnormalF64(b.TailL)
+    b.TailR = math.FlushSubnormalF64(b.TailR)
+    b.Prev1L = math.FlushSubnormalF64(b.Prev1L)
+    b.Prev1R = math.FlushSubnormalF64(b.Prev1R)
+    b.Prev2L = math.FlushSubnormalF64(b.Prev2L)
+    b.Prev2R = math.FlushSubnormalF64(b.Prev2R)
+    b.MonoLP = math.FlushSubnormalF64(b.MonoLP)
+    b.AirX = math.FlushSubnormalF64(b.AirX)
+    b.AirZ = math.FlushSubnormalF64(b.AirZ)
+    flush_filter(&mut b.LPL)
+    flush_filter(&mut b.LPR)
+    flush_filter(&mut b.HPL)
+    flush_filter(&mut b.HPR)
+    flush_filter(&mut b.MonoHP)
+    flush_filter(&mut b.AirHP)
+    flush_output(&mut b.Output)
+    for i in 0..4 {
+        flush_body(&mut b.BodyL[i])
+        flush_body(&mut b.BodyR[i])
+    }
+    for i in 0..12 {
+        let v = &mut voices[track][i]
+        if !v.Active {
+            continue
+        }
+        v.Bend = math.FlushSubnormalF64(v.Bend)
+        v.ThumpX = math.FlushSubnormalF64(v.ThumpX)
+        v.ThumpY = math.FlushSubnormalF64(v.ThumpY)
+        v.Peak = math.FlushSubnormalF64(v.Peak)
+        v.LastL = math.FlushSubnormalF64(v.LastL)
+        v.LastR = math.FlushSubnormalF64(v.LastR)
+        flush_contact(&mut v.Contact)
+        flush_modes(v.Modes[..v.Count as usize])
+        if tracks[track].patch.Model == 0 {
+            let h = &mut strings[track][i]
+            h.LP = math.FlushSubnormalF64(h.LP)
+            h.APX = math.FlushSubnormalF64(h.APX)
+            h.APY = math.FlushSubnormalF64(h.APY)
+            h.ExcLP1 = math.FlushSubnormalF64(h.ExcLP1)
+            h.ExcLP2 = math.FlushSubnormalF64(h.ExcLP2)
+            h.Prev = math.FlushSubnormalF64(h.Prev)
+            for j in 0..256 {
+                let n = ((h.Pos as usize) + 8191 - j) & 8191
+                waveguide[track][i][n] = math.FlushSubnormalF32(waveguide[track][i][n])
+            }
+        }
+    }
+}

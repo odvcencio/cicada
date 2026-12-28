@@ -1,0 +1,177 @@
+pkg cicada.perc
+
+import (
+    lib.math
+    percdsp
+)
+
+// Each lane can carry one old strike through a five-millisecond fade.
+var strikes: [32][11]percdsp.Strike
+
+var fading: [32][11]percdsp.Strike
+
+var lanes: [32][11]percdsp.Lane
+
+var counts: [32][11]u32
+
+var kits: [32]Kit
+
+var rooms: [32]percdsp.HandBus
+
+var early_l: [32][6144]f64
+
+var early_r: [32][6144]f64
+
+var tails: [32][32768]f64
+
+func hand_lane(note: u8) -> usize {
+    let notes: [11]u8 = [36, 38, 42, 46, 39, 37, 45, 47, 50, 56, 49]
+    for i in 0..notes.len {
+        if notes[i] == note {
+            return i
+        }
+    }
+    return notes.len
+}
+
+func init_hand(track: usize, model: u8, fs: f64) {
+    let pan: [11]f64 = [0.0, -0.06, -0.42, -0.36, 0.34, 0.20, 0.46, 0.14, -0.24, 0.38, -0.50]
+    let send: [11]f64 = [0.26, 0.72, 0.54, 0.64, 0.82, 0.76, 0.74, 0.74, 0.70, 0.68, 0.90]
+    let trim: [11]f64 = [0.66, 0.64, 0.62, 0.52, 0.64, 0.62, 0.62, 0.60, 0.62, 0.58, 0.44]
+    for i in 0..11 {
+        lanes[track][i] = percdsp.Lane.{ Rate: fs, Pan: pan[i], Trim: trim[i], Send: send[i], FadeFrames: (0.005 * fs) as u32 }
+        strikes[track][i] = percdsp.Strike.{  }
+        fading[track][i] = percdsp.Strike.{  }
+        counts[track][i] = 0
+    }
+    kits[track] = kit_for(model)
+    let k = &kits[track]
+    // An out-of-range initial tone makes HandMix design the shelf on
+    // its first frame. Delay lengths all fit up to 192 kHz.
+    rooms[track] = percdsp.HandBus.{
+        Rate: fs,
+        Tone: -1.0,
+        RoomMax: k.room_mix_max,
+        Pole: math.ExpF64(-848.2300164692441 / fs),
+        Damping: pole(k.room_damp_hz, fs),
+        EarlyGain: [0.34, 0.29, 0.25, 0.22, 0.19, 0.16, 0.13, 0.11],
+        Output: percdsp.Output.{ Pole: math.ExpF64(-94.2477796076938 / fs), Ceiling: 0.92, Trim: k.out_trim, Flush: true },
+    }
+    let r = &mut rooms[track]
+    let taps: [8]f64 = [4.7, 7.3, 10.9, 13.8, 17.2, 20.6, 23.4, 26.8]
+    for i in 0..8 {
+        r.EarlyTaps[i] = (taps[i] * 0.001 * fs) as u32
+    }
+    for i in 0..6144 {
+        early_l[track][i] = 0.0
+        early_r[track][i] = 0.0
+    }
+    let times: [4]f64 = [18.7, 24.3, 30.9, 38.3]
+    for i in 0..4 {
+        r.Length[i] = (times[i] * 0.001 * fs) as u32
+        let period = (r.Length[i] as f64) / fs
+        r.Gain[i] = math.min(math.ExpF64(-6.907755 * period / k.room_sec), 0.92)
+        for j in 0..8192 {
+            tails[track][i * 8192 + j] = 0.0
+        }
+    }
+}
+
+func choke(s: &mut percdsp.Strike, frames: f64) {
+    if s.Active && s.Choke == 0 {
+        s.Choke = frames as u32
+        s.ChokeFrames = s.Choke
+    }
+}
+
+func hit(track: usize, lane: usize, velocity: u8, accent: bool) {
+    let t = &mut tracks[track]
+    let fs = t.rate
+    if lane == 2 {
+        choke(&mut strikes[track][3], 0.012 * fs)
+    }
+    if strikes[track][lane].Active {
+        fading[track][lane] = strikes[track][lane]
+        lanes[track][lane].Fade = lanes[track][lane].FadeFrames
+    }
+    let index = counts[track][lane]
+    counts[track][lane] += 1
+    t.count += 1
+    var seed = t.seed ^ 0x517cc1b7u32 ^ (t.count * 0x9e3779b1u32) ^ ((lane as u32) * 0x85ebca6bu32) ^ (index * 0x27d4eb2du32)
+    if seed == 0 {
+        seed = 0x2468ace1u32
+    }
+    let vel = math.min(velocity as f64, 127.0) / 127.0
+    var attack = 0.72 + 0.46 * vel
+    var gain = 1.0
+    if accent {
+        attack *= 1.12
+        gain = 1.18
+    }
+    let pitch: [4]f64 = [1.0, 1.012, 0.989, 1.006]
+    let length: [4]f64 = [1.0, 0.955, 1.045, 0.978]
+    let tone: [4]f64 = [1.0, 1.045, 0.958, 1.022]
+    let j = (index & 3) as usize
+    let v = Hit.{
+        velocity: vel,
+        gain: 0.18 + 0.82 * math.PowF64(vel, 1.30),
+        pitch: pitch[j],
+        length: math.Exp2F64((0.5 - t.smooth.Decay) * 1.45) * length[j],
+        bright: attack * tone[j] * (0.76 + 0.48 * t.smooth.Tone),
+        index: index,
+        cinematic: t.patch.Model == 3,
+    }
+    strikes[track][lane] = percdsp.Strike.{ Active: true, Accent: gain, Contact: percdsp.Contact.{ Rng: seed } }
+    let s = &mut strikes[track][lane]
+    let k = &kits[track]
+    if lane == 0 {
+        bd(s, fs, &v, k)
+    }
+    if lane == 1 {
+        sd(s, fs, &v, k)
+    }
+    if lane == 2 {
+        ch(s, fs, &v, k)
+    }
+    if lane == 3 {
+        oh(s, fs, &v, k)
+    }
+    if lane == 4 {
+        cp(s, fs, &v)
+    }
+    if lane == 5 {
+        rs(s, fs, &v, k)
+    }
+    if lane == 6 {
+        conga(s, fs, &v, k.lt_hz * v.pitch, 0.28, 0.13, 1.0)
+    }
+    if lane == 7 {
+        conga(s, fs, &v, k.mt_hz * v.pitch, 0.24, 0.15, 1.05)
+    }
+    if lane == 8 {
+        conga(s, fs, &v, k.ht_hz * v.pitch, 0.145, 0.20, 1.25)
+    }
+    if lane == 9 {
+        cb(s, fs, &v, k)
+    }
+    if lane == 10 {
+        cy(s, fs, &v, k)
+    }
+}
+
+func hand_block(track: usize, frames: []mut percdsp.Frame, left: []mut f32, right: []mut f32) {
+    for i in 0..11 {
+        if strikes[track][i].Active || lanes[track][i].Fade != 0 {
+            percdsp.HandLane(&mut strikes[track][i], &mut fading[track][i], &mut lanes[track][i], frames)
+        }
+    }
+    percdsp.HandMixFlat(
+        &mut rooms[track],
+        frames,
+        early_l[track][..],
+        early_r[track][..],
+        tails[track][..],
+        left,
+        right,
+    )
+}

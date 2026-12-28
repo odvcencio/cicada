@@ -1,0 +1,137 @@
+// Check the oscillators with isolated numeric controls. No recording
+// or prior render is used as an oracle.
+pkg windtest
+
+import (
+    cicada.wind
+    lib.math
+)
+
+func parameters() -> bool {
+    var c = wind.Defaults(true)
+    if !wind.Valid(&c) || c.Choir.Desks != 4 || c.Choir.ReleaseMs != 320.0 { return false }
+    if wind.Set(&mut c, "brightness", "1") || wind.Set(&mut c, "model", "flute") { return false }
+    if wind.Set(&mut c, "desks", "3.4") || wind.Set(&mut c, "desks", "9") { return false }
+    if !wind.Set(&mut c, "desks", "8") || wind.Set(&mut c, "desks", "4") { return false }
+    if wind.Set(&mut c, "attack", "5ms") || wind.Set(&mut c, "release", "500") { return false }
+    if !wind.Set(&mut c, "attack", "0.180s") || !wind.Set(&mut c, "release", "420ms") { return false }
+    if !wind.Set(&mut c, "section", "alto") || !wind.Set(&mut c, "vowel", "swell") { return false }
+    if c.Choir.AttackMs != 180.0 || c.Choir.ReleaseMs != 420.0 || c.Choir.Section != 2 || c.Choir.Vowel != 4 { return false }
+    var w = wind.Defaults(false)
+    if !wind.Valid(&w) || w.Wind.GlideMs != 28.0 { return false }
+    if wind.Set(&mut w, "vowel", "aah") || wind.Set(&mut w, "warmth", "0.5") { return false }
+    if wind.Set(&mut w, "model", "sax") || !wind.Set(&mut w, "model", "tenor_sax") { return false }
+    if wind.Set(&mut w, "glide", "301ms") || !wind.Set(&mut w, "glide", "36ms") { return false }
+    if wind.Set(&mut w, "breath", "-0.1") || !wind.Set(&mut w, "breath", "44%") { return false }
+    if w.Wind.Model != 4 || w.Wind.GlideMs != 36.0 || w.Wind.Breath != 0.44 { return false }
+    if wind.Begin(32, 48000, 0, &c) || wind.Begin(0, 0, 0, &w) { return false }
+    w.Wind.Brightness = math.f64_from_bits(0x7ff8000000000000u64)
+    return !wind.Begin(31, 48000, 0, &w)
+}
+
+func sequence(p: &wind.Params, rate: u32, split: bool, l: []mut f32, r: []mut f32) -> bool {
+    if !wind.Begin(31, rate, 17, p) { return false }
+    l[0] = 3.0
+    if wind.Block(31, l[..1], r[..0]) || l[0] != 3.0 { return false }
+    if !wind.Block(31, l[..33], r[..33]) { return false }
+    for i in 0..33 { if l[i] != 0.0 || r[i] != 0.0 { return false } }
+    wind.NoteOn(31, 69, 97, false, false)
+    let cuts: [6]usize = [0, 257, 1024, 1437, 2111, 4096]
+    for i in 1..cuts.len {
+        let start = cuts[i - 1]
+        let end = cuts[i]
+        if i == 2 {
+            wind.Pressure(31, 0.8)
+            if !wind.Change(31, "spread", 0.7) || wind.Change(31, "spread", 1.1) { return false }
+            if p.IsChoir {
+                if !wind.Change(31, "warmth", 0.8) || wind.Change(31, "brightness", 0.8) { return false }
+            } else {
+                if !wind.Change(31, "brightness", 0.8) || wind.Change(31, "warmth", 0.8) { return false }
+            }
+        }
+        if i == 3 { wind.NoteOn(31, 70, 110, true, true) }
+        if i == 4 { wind.NoteOn(31, 70, 65, false, false) }
+        if i == 5 { wind.NoteOff(31, 70) }
+        var at = start
+        while at < end {
+            var stop = end
+            if split && end - at > 31 { stop = at + 31 }
+            if !wind.Block(31, l[at..stop], r[at..stop]) { return false }
+            at = stop
+        }
+    }
+    return true
+}
+
+func playback(p: &wind.Params, rate: u32) -> bool {
+    var l: [4096]f32
+    var r: [4096]f32
+    var a: [4096]f32
+    var b: [4096]f32
+    if !sequence(p, rate, false, l[..], r[..]) || !sequence(p, rate, true, a[..], b[..]) { return false }
+    var power = 0.0
+    var stereo = false
+    for i in 0..l.len {
+        if l[i] != a[i] || r[i] != b[i] || !math.IsFiniteF32(l[i]) || !math.IsFiniteF32(r[i]) { return false }
+        if l[i] != r[i] { stereo = true }
+        power += (l[i] as f64) * (l[i] as f64)
+    }
+    return power > 0.00001 && stereo
+}
+
+// At 44 kHz the fundamental period of an A4 test signal is exactly
+// 100 samples. A full-period lag should be a close match, while a
+// half-period lag reveals the odd harmonics.
+func pitch_probe(choir: bool) -> bool {
+    var p = wind.Defaults(choir)
+    if !wind.Set(&mut p, "vibrato", "0") || !wind.Set(&mut p, "breath", "0") { return false }
+    if !wind.Set(&mut p, "spread", "0") { return false }
+    if choir {
+        if !wind.Set(&mut p, "desks", "1") || !wind.Set(&mut p, "release", "30ms") { return false }
+    }
+    if !wind.Begin(0, 44000, 123, &p) { return false }
+    wind.NoteOn(0, 69, 100, false, false)
+    var l: [4096]f32
+    var r: [4096]f32
+    for i in 0..5 { if !wind.Block(0, l[..], r[..]) { return false } }
+    var period = 0.0
+    var half = 0.0
+    for i in 100..l.len {
+        if l[i] != r[i] { return false }
+        let full_error = (l[i] - l[i - 100]) as f64
+        let half_error = (l[i] - l[i - 50]) as f64
+        period += full_error * full_error
+        half += half_error * half_error
+    }
+    if half < 0.01 || period >= 0.01 * half { return false }
+    // Overfill both pools and release every voice. The declick tails
+    // and the resonator histories must decay even when no note is held.
+    for i in 0..14 { wind.NoteOn(0, (48 + i) as u8, 89, false, false) }
+    if !wind.Block(0, l[..], r[..]) { return false }
+    wind.ReleaseAll(0)
+    for i in 0..9 { if !wind.Block(0, l[..], r[..]) { return false } }
+    for i in 0..l.len {
+        if !(math.abs(l[i] as f64) < 0.000001 && math.abs(r[i] as f64) < 0.000001) { return false }
+    }
+    return true
+}
+
+func main() -> i32 {
+    if !parameters() { return 1 }
+    if !pitch_probe(false) { return 2 }
+    if !pitch_probe(true) { return 3 }
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0usize..6usize {
+        var c = wind.Defaults(true)
+        c.Choir.Section = i as u8
+        c.Choir.Vowel = (i % 5) as u8
+        c.Choir.Desks = (3 + i) as i64
+        if !playback(&c, rates[i % 3]) { return 10 + (i as i32) }
+    }
+    for i in 0usize..5usize {
+        var w = wind.Defaults(false)
+        w.Wind.Model = i as u8
+        if !playback(&w, rates[i % 3]) { return 20 + (i as i32) }
+    }
+    return 0
+}
