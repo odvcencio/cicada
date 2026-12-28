@@ -145,7 +145,7 @@ build-clap-freeze: build-plugin-worker
 # The converter and the app are both compiled by the same Kuda compiler.
 # Extract the tested inputs from sibling Git repositories without changing
 # their current branches. An explicit root opts into local source edits.
-KUDA_REV := 99b09bca893fe4f06b082ebc8e3ab0ca46f3863e
+KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
