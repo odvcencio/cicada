@@ -1,0 +1,177 @@
+// One bounded stereo WAV meter. Start resets all history, Feed accepts
+// arbitrary partitions of the input, and Finish freezes the readings.
+pkg cicada.loudness
+
+import (
+    lib.math
+    loudnessdsp
+)
+
+// Linear peaks and RMS include silence. Each Has field marks a finite
+// logarithmic reading. Missing readings are zero and must not be printed.
+struct Metrics {
+    Frames: u64,
+    SamplePeak: f64,
+    SamplePeakDBFS: f64,
+    TruePeak: f64,
+    TruePeakDBTP: f64,
+    RMS: f64,
+    RMSDBFS: f64,
+    MomentaryLUFS: f64,
+    MaxMomentaryLUFS: f64,
+    ShortTermLUFS: f64,
+    MaxShortTermLUFS: f64,
+    IntegratedLUFS: f64,
+    LoudnessRange: f64,
+    Valid: bool,
+    HasSamplePeak: bool,
+    HasTruePeak: bool,
+    HasRMS: bool,
+    HasMomentary: bool,
+    HasMaxMomentary: bool,
+    HasShortTerm: bool,
+    HasMaxShortTerm: bool,
+    HasIntegrated: bool,
+    HasRange: bool,
+    LRAStable: bool,
+}
+
+var state: loudnessdsp.LoudnessState
+
+var params: loudnessdsp.LoudnessParams
+
+var window: [288000]f64
+
+var peak_filter: loudnessdsp.PeakFilter
+
+var short_frames: usize
+
+var hop_frames: usize
+
+var ready: bool
+
+var result: Metrics
+
+func Start(rate: usize) -> bool {
+    ready = false
+    result = Metrics.{  }
+    if rate != 44100 && rate != 48000 && rate != 96000 {
+        return false
+    }
+    state = loudnessdsp.LoudnessState.{  }
+    params = parameters(rate)
+    short_frames = rate * 3
+    hop_frames = rate / 10
+    for i in 0..short_frames {
+        window[i] = 0.0
+    }
+    for i in 0..integrated.len {
+        integrated[i] = Bin.{  }
+        short_term[i] = Bin.{  }
+    }
+    for i in 0..peak_filter.Left.len {
+        peak_filter.Left[i] = 0.0
+        peak_filter.Right[i] = 0.0
+    }
+    design_peak(params.Phases as usize)
+    ready = true
+    return true
+}
+
+// Mismatched channels consume nothing. Nonfinite input invalidates the
+// reading until the next Start, even when a prefix has been processed.
+func Feed(left: []f32, right: []f32) -> bool {
+    if !ready || left.len != right.len {
+        return false
+    }
+    var offset = 0usize
+    while offset < left.len {
+        // Gate on the original 100 ms grid, independent of feed boundaries.
+        let next = hop_frames - ((state.Frames % (hop_frames as u64)) as usize)
+        var n = left.len - offset
+        if n > next {
+            n = next
+        }
+        let end = offset + n
+        let valid = loudnessdsp.LoudnessBlockFixed(
+            &mut state,
+            &params,
+            left[offset..end],
+            right[offset..end],
+            window[..short_frames],
+            &mut peak_filter,
+        )
+        if valid != n {
+            ready = false
+            return false
+        }
+        if n == next && state.Frames >= (params.Moment as u64) {
+            record(integrated[..], state.MomentPower / (params.Moment as f64))
+            if state.Frames >= (short_frames as u64) {
+                record(short_term[..], state.ShortPower / (short_frames as f64))
+            }
+        }
+        offset = end
+    }
+    return true
+}
+
+func drain_peak() {
+    // Resolve all 12 pending centers against silence. Only the FIR sees
+    // these virtual samples, so even a one-frame file keeps its duration.
+    for i in 0..12 {
+        state.TruePeak = loudnessdsp.LoudnessPeakFixed(0.0, 0.0, state.PeakFrames, state.TruePeak, params.Phases, &mut peak_filter)
+        state.PeakFrames += 1
+    }
+}
+
+func Finish() -> Metrics {
+    if !ready {
+        return result
+    }
+    ready = false
+    result.Valid = true
+    if state.Frames == 0 {
+        return result
+    }
+    drain_peak()
+    result.Frames = state.Frames
+    result.LRAStable = state.Frames >= ((short_frames * 20) as u64)
+    result.SamplePeak = state.SamplePeak
+    result.TruePeak = math.max(state.TruePeak, state.SamplePeak)
+    result.RMS = math.sqrt(state.SamplePower / (2.0 * (state.Frames as f64)))
+    if result.SamplePeak > 0.0 {
+        result.HasSamplePeak = true
+        result.SamplePeakDBFS = 20.0 * math.Log10F64(result.SamplePeak)
+    }
+    if result.TruePeak > 0.0 {
+        result.HasTruePeak = true
+        result.TruePeakDBTP = 20.0 * math.Log10F64(result.TruePeak)
+    }
+    if result.RMS > 0.0 {
+        result.HasRMS = true
+        result.RMSDBFS = 20.0 * math.Log10F64(result.RMS)
+    }
+    if state.Frames >= (params.Moment as u64) {
+        if state.MomentPower > 0.0 {
+            result.HasMomentary = true
+            result.MomentaryLUFS = lufs(state.MomentPower / (params.Moment as f64))
+        }
+        if state.MaxMomentPower > 0.0 {
+            result.HasMaxMomentary = true
+            result.MaxMomentaryLUFS = lufs(state.MaxMomentPower)
+        }
+    }
+    if state.Frames >= (short_frames as u64) {
+        if state.ShortPower > 0.0 {
+            result.HasShortTerm = true
+            result.ShortTermLUFS = lufs(state.ShortPower / (short_frames as f64))
+        }
+        if state.MaxShortPower > 0.0 {
+            result.HasMaxShortTerm = true
+            result.MaxShortTermLUFS = lufs(state.MaxShortPower)
+        }
+    }
+    gate_results(&mut result)
+    return result
+}

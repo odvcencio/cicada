@@ -1,0 +1,265 @@
+pkg cicada.measure
+
+import (
+    std.json
+    std.text
+)
+
+func key(i: usize) -> str {
+    let names: [15]str = [
+        "integrated_lufs",
+        "loudness_range_lu",
+        "max_momentary_lufs",
+        "max_short_term_lufs",
+        "true_peak_dbtp",
+        "sample_peak_dbfs",
+        "rms_dbfs",
+        "plr_db",
+        "crest_factor_db",
+        "max_burst_db",
+        "burst_at_seconds",
+        "burst_rms_dbfs",
+        "max_mono_loss_db",
+        "mono_loss_at_seconds",
+        "mono_loss_rms_dbfs",
+    ]
+    return names[i]
+}
+
+func bool_text(v: bool) -> str {
+    if v {
+        return "true"
+    }
+    return "false"
+}
+
+func number(v: Reading, machine: bool) uses /io/stdout:wo {
+    if !v.Present {
+        if machine {
+            print("null")
+        } else {
+            print("n/a")
+        }
+        return
+    }
+    var buf: [384]u8
+    var precision = 3usize
+    if machine {
+        precision = 16
+    }
+    let size = text.FmtF64(v.Value, precision, machine, 0, 32u8, buf[..])
+    print(buf[..size])
+}
+
+func path_json(path: str) uses /io/stdout:wo {
+    var buf: [6146]u8
+    var pos = 0usize
+    print("\"")
+    while pos < path.len {
+        var end = pos + 1024
+        if end > path.len {
+            end = path.len
+        }
+        var writer = json.JsonInit(buf.len)
+        json.StrVal(&mut writer, buf[..], path.bytes()[pos..end])
+        print(buf[1..writer.pos - 1])
+        pos = end
+    }
+    print("\"")
+}
+
+func summary(path: str, r: &Report, machine: bool) uses /io/stdout:wo {
+    let silent = !r.Values[5].Present
+    if machine {
+        print("{\"path\":")
+        path_json(path)
+        if r.Code != "" {
+            print(",\"error\":{\"code\":\"{}\",\"message\":\"{}\"}", r.Code, r.Reason)
+            print(",\"frames\":null,\"duration_seconds\":null,\"clipped_samples\":null,\"silent\":null")
+        } else {
+            print(
+                ",\"format\":\"{}\",\"encoding\":\"{}\",\"sample_rate\":{},\"bit_depth\":{},\"channels\":{}",
+                r.Format,
+                r.Encoding,
+                r.Rate,
+                r.Bits,
+                r.Channels,
+            )
+            print(
+                ",\"frames\":{},\"clipped_samples\":{},\"silent\":{},\"duration_seconds\":",
+                r.Frames,
+                r.Clipped,
+                bool_text(silent),
+            )
+            number(value((r.Frames as f64) / (r.Rate as f64)), true)
+        }
+    } else {
+        println(path)
+        if r.Code != "" {
+            println("  error {}: {}", r.Code, r.Reason)
+            return
+        }
+        println(
+            "  {} {}, {} Hz, {}-bit, {} channel(s), {} frames",
+            r.Format,
+            r.Encoding,
+            r.Rate,
+            r.Bits,
+            r.Channels,
+            r.Frames,
+        )
+        if silent {
+            println("  silent: every sample is zero")
+        }
+        println("  clipped_samples {}", r.Clipped)
+    }
+    for i in 0..r.Values.len {
+        if machine {
+            print(",\"{}\":", key(i))
+        } else {
+            print("  {}  ", key(i))
+        }
+        number(r.Values[i], machine)
+        if !machine {
+            println("")
+        }
+    }
+    if machine {
+        print(",\"dc_dbfs\":[")
+    }
+    for ch in 0..r.Channels {
+        if machine && ch > 0 {
+            print(",")
+        }
+        if !machine {
+            print("  dc ch{}  ", ch + 1)
+        }
+        number(r.DC[ch], machine)
+        if !machine {
+            println(" dBFS")
+        }
+    }
+    if machine {
+        print("]")
+    }
+}
+
+struct Check {
+    Name: str,
+    Actual: Reading,
+    Limit: Reading,
+    Tolerance: Reading,
+}
+
+func evaluate(r: &Report, o: &Options) -> bool uses /io/stdout:wo {
+    var checks: [6]Check
+    checks[0] = Check.{
+        Name: key(integrated),
+        Actual: r.Values[integrated],
+        Limit: o.LUFS,
+        Tolerance: o.Tolerance,
+    }
+    if o.CD {
+        checks[1] = Check.{ Name: "sample_rate", Actual: value(r.Rate as f64), Limit: value(44100.0) }
+        checks[2] = Check.{ Name: "bit_depth", Actual: value(r.Bits as f64), Limit: value(16.0) }
+    }
+    checks[3] = Check.{ Name: key(true_peak), Actual: r.Values[true_peak], Limit: o.Ceiling }
+    checks[4] = Check.{ Name: key(burst), Actual: r.Values[burst], Limit: o.Burst }
+    checks[5] = Check.{ Name: key(loss), Actual: r.Values[loss], Limit: o.Loss }
+    var ran = false
+    var ok = true
+    for i in 0..checks.len {
+        let c = checks[i]
+        if !c.Limit.Present {
+            continue
+        }
+        var pass = c.Actual.Present
+        if i < 3 {
+            pass = pass && math.abs(c.Actual.Value - c.Limit.Value) <= c.Tolerance.Value
+        } else {
+            pass = pass && c.Actual.Value <= c.Limit.Value
+        }
+        if !pass {
+            ok = false
+        }
+        if o.Json {
+            if ran {
+                print(",")
+            } else {
+                print(",\"checks\":[")
+            }
+            print("{\"name\":\"{}\",\"pass\":{},\"value\":", c.Name, bool_text(pass))
+            number(c.Actual, true)
+            print(",\"limit\":")
+            number(c.Limit, true)
+            if c.Tolerance.Present {
+                print(",\"tolerance\":")
+                number(c.Tolerance, true)
+            }
+            print("}")
+        } else {
+            var verdict = "pass"
+            if !pass {
+                verdict = "FAIL"
+            }
+            print("  check {}  {}  value ", c.Name, verdict)
+            number(c.Actual, false)
+            print("  limit ")
+            number(c.Limit, false)
+            if c.Tolerance.Present {
+                print("  tolerance ")
+                number(c.Tolerance, false)
+            }
+            println("")
+        }
+        ran = true
+    }
+    if o.Json && ran {
+        print("]")
+    }
+    return ok
+}
+
+func Command() -> i32 uses /fs:ro, /io/stdout:wo, /io/stderr:wo {
+    var files: [1024]usize
+    var opts: Options
+    let count = parse(&mut opts, files[..])
+    if count == 0 {
+        for i in 2..os.argc() {
+            if os.argv(i) == "--json" || os.argv(i) == "--json=true" {
+                println(
+                    b"{\"schema\":\"cicada.measure.v1\",\"files\":[],\"ok\":false,\"error\":{\"code\":\"usage\",\"message\":\"invalid measure arguments\"}}",
+                )
+                break
+            }
+        }
+        eprintln("cicada: expected measure <recording>... and valid thresholds. Run cicada-kuda help")
+        return 2
+    }
+    if opts.Json {
+        print("{\"schema\":\"cicada.measure.v1\",\"files\":[")
+    }
+    var ok = true
+    for i in 0..count {
+        let path = os.argv(files[i])
+        let r = file(path) ?? invalid("read_failed", "could not read the file")
+        if opts.Json && i > 0 {
+            print(",")
+        }
+        summary(path, &r, opts.Json)
+        if r.Code != "" || !evaluate(&r, &opts) {
+            ok = false
+        }
+        if opts.Json {
+            print("}")
+        }
+    }
+    if opts.Json {
+        print("],\"ok\":{}", bool_text(ok))
+        println("}")
+    }
+    if !ok {
+        return 1
+    }
+    return 0
+}

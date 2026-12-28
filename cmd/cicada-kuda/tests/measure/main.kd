@@ -1,0 +1,62 @@
+pkg measuretest
+
+import (
+    cicada.measure
+    shimu.audio.wav
+)
+
+var data: [480044]u8
+
+func main() -> i32 {
+    let raw = data[..]
+    if !wav.HeaderFrames(raw, 1, 48000, 16, 240000) {
+        return 1
+    }
+    let silence = measure.Measure(raw)
+    if silence.Frames != 240000 || silence.Clipped != 0 || silence.Code != "" {
+        return 2
+    }
+    for i in 0..silence.Values.len {
+        if silence.Values[i].Present {
+            return 3
+        }
+    }
+    // A constant of -0.5 has identical sample peak, RMS and DC.
+    for i in 0..240000 {
+        data[45 + 2 * i] = 192
+    }
+    let dc = measure.Measure(raw)
+    if dc.Code != "" || !dc.DC[0].Present || dc.DC[1].Present || dc.Values[12].Present {
+        return 4
+    }
+    for i in 5..7 {
+        if !dc.Values[i].Present || math.abs(dc.Values[i].Value + 6.02059991328) > 0.000001 {
+            return 5
+        }
+    }
+    if math.abs(dc.DC[0].Value - dc.Values[6].Value) > 0.000001 {
+        return 6
+    }
+    if measure.Measure(raw[..raw.len - 1]).Code != "invalid_wav" {
+        return 7
+    }
+    if measure.Measure(b"fLaC").Code != "invalid_flac" || measure.Measure(b"bad").Code != "unknown_format" {
+        return 8
+    }
+    var float: [52]u8
+    if !wav.HeaderFrames(float[..], 2, 48000, 32, 1) {
+        return 9
+    }
+    float[50] = 128
+    float[51] = 127
+    if measure.Measure(float[..]).Code != "non_finite_sample" {
+        return 10
+    }
+    if !wav.HeaderFrames(float[..], 2, 32000, 32, 1) {
+        return 11
+    }
+    if measure.Measure(float[..]).Code != "unsupported_sample_rate" {
+        return 12
+    }
+    return 0
+}

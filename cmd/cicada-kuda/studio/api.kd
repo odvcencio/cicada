@@ -97,6 +97,8 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
         score_page(fd, editor.Source(), file, name)
     } else if text.Equal(path, b"/edit") {
         EditorPage(fd, name, editor.Source(), 200, file.Reason, file.Writable)
+    } else if file.Size > 0 && text.Equal(path, b"/measure") {
+        return ByteSpan.{ Measure: true }
     } else if text.Equal(path, b"/score.cicada") {
         send_source(fd)
     } else if text.Equal(path, b"/api/v1/score") {

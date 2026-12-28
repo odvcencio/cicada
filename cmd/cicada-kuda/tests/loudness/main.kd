@@ -1,0 +1,243 @@
+// In-memory signals with analytical levels. No files or playback.
+pkg loudnesstest
+
+import (
+    cicada.loudness
+    lib.math
+)
+
+var tone: [19200]f32
+
+var silence: [19200]f32
+
+func near(actual: f64, expected: f64, tolerance: f64) -> bool {
+    return math.abs(actual - expected) <= tolerance
+}
+
+// Exactly 200 cycles of a 1 kHz test tone in a 200 ms segment.
+func prepare(rate: usize, amplitude: f64) {
+    for i in 0..(rate / 5) {
+        let phase = 2000.0 * (i as f64) / (rate as f64)
+        tone[i] = (amplitude * math.SinPiF64(phase)) as f32
+    }
+}
+
+func stereo(rate: usize, repeats: usize) -> bool {
+    let n = rate / 5
+    for i in 0..repeats {
+        if !loudness.Feed(tone[..n], tone[..n]) {
+            return false
+        }
+    }
+    return true
+}
+
+func tail(rate: usize) -> bool {
+    // Both samples are in flight when Finish runs. At 2x and 4x the
+    // midpoint gain is the sum of normalized Blackman-sinc taps 11+12.
+    // At 5x the nearest phase is 2/5. RMS includes the silent channel.
+    let pair: [2]f32 = [-0.5, -0.5]
+    var expected = 0.6317687837659631
+    var db = -3.98883673522439
+    if rate == 44100 {
+        expected = 0.6260745686182858
+        db = -4.067478741197933
+    }
+    if !loudness.Start(rate) || !loudness.Feed(silence[..2], pair[..]) {
+        return false
+    }
+    let r = loudness.Finish()
+    if !r.Valid || !r.HasTruePeak || !r.HasSamplePeak || !r.HasRMS {
+        return false
+    }
+    if r.Frames != 2 || r.SamplePeak != 0.5 || !near(r.TruePeak, expected, 1.0e-12) {
+        return false
+    }
+    if !near(r.TruePeakDBTP, db, 1.0e-9) {
+        return false
+    }
+    if !near(r.SamplePeakDBFS, -6.0205999133, 1.0e-9) || !near(r.RMSDBFS, -9.0308998699, 1.0e-9) {
+        return false
+    }
+    let again = loudness.Finish()
+    return !r.HasMomentary && !r.HasIntegrated && !r.HasRange && !r.HasShortTerm && again.TruePeak == r.TruePeak && again.Frames == 2 && !loudness.Feed(pair[..], pair[..])
+}
+
+func calibrated(rate: usize) -> bool {
+    // Stereo sums the two K-weighted powers. At 1 kHz this yields
+    // approximately -20 LUFS for a 0.1 peak sine in both channels.
+    prepare(rate, 0.1)
+    if !loudness.Start(rate) || !stereo(rate, 15) {
+        return false
+    }
+    let r = loudness.Finish()
+    if !r.Valid || !r.HasIntegrated || !r.HasMomentary || !r.HasShortTerm || !r.HasRange {
+        return false
+    }
+    if !r.HasMaxMomentary || !r.HasMaxShortTerm || r.LRAStable || r.Frames != ((3 * rate) as u64) {
+        return false
+    }
+    if !near(r.IntegratedLUFS, -20.0, 0.1) || !near(r.MomentaryLUFS, -20.0, 0.1) || !near(r.ShortTermLUFS, -20.0, 0.1) || r.LoudnessRange != 0.0 {
+        return false
+    }
+    if !near(r.RMS, 0.0707106781, 1.0e-8) || !near(r.RMSDBFS, -23.01029996, 1.0e-6) {
+        return false
+    }
+    if !loudness.Start(rate) {
+        return false
+    }
+    let n = rate / 5
+    let cuts: [6]usize = [0, 1, 13, n / 2 - 1, n / 2 + 1, n]
+    for j in 0..15 {
+        for k in 0..5 {
+            let part = tone[cuts[k]..cuts[k + 1]]
+            if !loudness.Feed(part, part) {
+                return false
+            }
+        }
+    }
+    let split = loudness.Finish()
+    if split.Frames != r.Frames || split.TruePeak != r.TruePeak || split.RMS != r.RMS || split.IntegratedLUFS != r.IntegratedLUFS || split.MaxShortTermLUFS != r.MaxShortTermLUFS || split.MaxMomentaryLUFS != r.MaxMomentaryLUFS {
+        return false
+    }
+    // A silent right channel halves K-weighted power. The last sample
+    // completes the first momentary window exactly at 400 ms.
+    if !loudness.Start(rate) {
+        return false
+    }
+    for i in 0..2 {
+        if !loudness.Feed(tone[..n], silence[..n]) {
+            return false
+        }
+    }
+    let mono = loudness.Finish()
+    return mono.HasIntegrated && mono.HasMomentary && !mono.HasShortTerm && !mono.HasRange && near(mono.MomentaryLUFS - r.MaxMomentaryLUFS, -3.0103, 0.01) && near(mono.IntegratedLUFS, -23.0103, 0.1)
+}
+
+func gates() -> bool {
+    // At -80 LUFS no 400 ms window passes the absolute gate.
+    prepare(48000, 0.0001)
+    if !loudness.Start(48000) || !stereo(48000, 15) {
+        return false
+    }
+    let quiet = loudness.Finish()
+    if !quiet.HasMomentary || !quiet.HasShortTerm || quiet.HasIntegrated || quiet.HasRange || !near(quiet.MaxShortTermLUFS, -80.0, 0.1) {
+        return false
+    }
+    // A 400 ms -65 LUFS segment passes but its 3 s average is -73.75.
+    // WAV measurement still reports a defined range of zero.
+    prepare(48000, 0.0005623413251903491)
+    if !loudness.Start(48000) || !stereo(48000, 2) {
+        return false
+    }
+    for i in 0..13 {
+        if !loudness.Feed(silence[..9600], silence[..9600]) {
+            return false
+        }
+    }
+    let brief = loudness.Finish()
+    if !brief.HasIntegrated || !brief.HasRange || brief.LoudnessRange != 0.0 || !near(brief.ShortTermLUFS, -73.75, 0.1) {
+        return false
+    }
+    // 24 s each at -20 and -36, then 12 s at -60. The -10 LU gate
+    // retains only the loud plateau and its transition. The -20 LU gate
+    // retains both upper plateaus so P95 - P10 is 16 LU.
+    prepare(48000, 0.1)
+    if !loudness.Start(48000) || !stereo(48000, 120) {
+        return false
+    }
+    prepare(48000, 0.015848931924611134)
+    if !stereo(48000, 120) {
+        return false
+    }
+    prepare(48000, 0.001)
+    if !stereo(48000, 60) {
+        return false
+    }
+    let r = loudness.Finish()
+    return r.LRAStable && r.HasIntegrated && r.HasRange && near(r.LoudnessRange, 16.0, 0.02) && near(r.IntegratedLUFS, -20.0, 0.1) && near(r.MaxMomentaryLUFS, -20.0, 0.1) && near(r.MaxShortTermLUFS, -20.0, 0.1) && near(r.MomentaryLUFS, -60.0, 0.1) && near(r.ShortTermLUFS, -60.0, 0.1)
+}
+
+// A partial final hop changes the latest sliding window. It must not
+// add another integrated block, even if only one frame is missing.
+func partial_hop() -> bool {
+    prepare(48000, 0.1)
+    if !loudness.Start(48000) || !stereo(48000, 2) {
+        return false
+    }
+    let first = loudness.Finish()
+    if !loudness.Start(48000) || !stereo(48000, 2) {
+        return false
+    }
+    if !loudness.Feed(silence[..4799], silence[..4799]) {
+        return false
+    }
+    let last = loudness.Finish()
+    if last.IntegratedLUFS != first.MomentaryLUFS || last.Frames != 23999 {
+        return false
+    }
+    // The last 400 ms retain 3/4 of the initial power.
+    if !near(last.MomentaryLUFS - first.MomentaryLUFS, -1.2494, 0.01) {
+        return false
+    }
+    if !loudness.Start(48000) || !stereo(48000, 14) || !loudness.Feed(tone[..9599], tone[..9599]) {
+        return false
+    }
+    let short = loudness.Finish()
+    return short.Frames == 143999 && short.HasIntegrated && !short.HasRange && !short.HasShortTerm && !short.HasMaxShortTerm
+}
+
+func boundaries() -> bool {
+    if loudness.Start(32000) || loudness.Feed(tone[..1], tone[..1]) || loudness.Finish().Valid {
+        return false
+    }
+    if !loudness.Start(48000) || !loudness.Feed(tone[..0], silence[..0]) {
+        return false
+    }
+    if loudness.Feed(tone[..1], tone[..2]) {
+        return false
+    }
+    if !loudness.Feed(tone[..19199], tone[..19199]) {
+        return false
+    }
+    let short = loudness.Finish()
+    if short.Frames != 19199 || short.HasMomentary || short.HasMaxMomentary || short.HasIntegrated {
+        return false
+    }
+    tone[19000] = math.f32_from_bits(0x7fc00000u32)
+    if !loudness.Start(48000) || loudness.Feed(silence[..], tone[..]) || loudness.Finish().Valid {
+        return false
+    }
+    if loudness.Feed(silence[..], silence[..]) || !loudness.Start(48000) {
+        return false
+    }
+    for i in 0..8 {
+        if !loudness.Feed(silence[..], silence[..]) {
+            return false
+        }
+    }
+    let zero = loudness.Finish()
+    return zero.Valid && zero.Frames == 153600 && !zero.HasIntegrated && !zero.HasRange && !zero.HasSamplePeak && !zero.HasTruePeak && !zero.HasRMS && !zero.HasShortTerm && !zero.HasMomentary && !zero.HasMaxMomentary && !zero.HasMaxShortTerm
+}
+
+func main() -> i32 {
+    let rates: [3]usize = [44100, 48000, 96000]
+    for i in 0..3 {
+        if !tail(rates[i]) {
+            return 1 + (i as i32)
+        }
+        if !calibrated(rates[i]) {
+            return 4 + (i as i32)
+        }
+    }
+    if !gates() {
+        return 7
+    }
+    if !boundaries() {
+        return 8
+    }
+    if !partial_hop() {
+        return 9
+    }
+    return 0
+}

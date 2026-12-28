@@ -1,0 +1,95 @@
+pkg cicada.loudness
+
+import (
+    lib.math
+    loudnessdsp
+)
+
+// Invert the bilinear transform of the 48 kHz K-weighting filters and
+// evaluate it at the actual sample rate. Normalize the denominator to 1.
+func resample(f: loudnessdsp.LoudnessFilter, rate: f64) -> loudnessdsp.LoudnessFilter {
+    let src = 48000.0
+    let n0 = f.B0 + f.B1 + f.B2
+    let n1 = (f.B0 - f.B2) / src
+    let n2 = (f.B0 - f.B1 + f.B2) / (4.0 * src * src)
+    let d0 = 1.0 + f.A1 + f.A2
+    let d1 = (1.0 - f.A2) / src
+    let d2 = (1.0 - f.A1 + f.A2) / (4.0 * src * src)
+    let scale = d2 * 4.0 * rate * rate + d1 * 2.0 * rate + d0
+    return loudnessdsp.LoudnessFilter.{
+        B0: (n2 * 4.0 * rate * rate + n1 * 2.0 * rate + n0) / scale,
+        B1: (-n2 * 8.0 * rate * rate + 2.0 * n0) / scale,
+        B2: (n2 * 4.0 * rate * rate - n1 * 2.0 * rate + n0) / scale,
+        A1: (-d2 * 8.0 * rate * rate + 2.0 * d0) / scale,
+        A2: (d2 * 4.0 * rate * rate - d1 * 2.0 * rate + d0) / scale,
+    }
+}
+
+func parameters(rate: usize) -> loudnessdsp.LoudnessParams {
+    let shelf = loudnessdsp.LoudnessFilter.{
+        B0: 1.53512485958697,
+        B1: -2.69169618940638,
+        B2: 1.19839281085285,
+        A1: -1.69065929318241,
+        A2: 0.73248077421585,
+    }
+    let rlb = loudnessdsp.LoudnessFilter.{ B0: 1.0, B1: -2.0, B2: 1.0, A1: -1.99004745483398, A2: 0.99007225036621 }
+    var phases = 4u32
+    if rate == 44100 {
+        phases = 5
+    }
+    if rate == 96000 {
+        phases = 2
+    }
+    return loudnessdsp.LoudnessParams.{
+        Shelf: resample(shelf, rate as f64),
+        RLB: resample(rlb, rate as f64),
+        Moment: (rate * 4 / 10) as u32,
+        Phases: phases,
+    }
+}
+
+func design_peak(phases: usize) {
+    // The pinned 24-tap Blackman window from kernel/loudness avoids
+    // target-specific rounding in the cosine used for these coefficients.
+    let blackman: [24]f64 = [
+        -1.3877787807814457e-17,
+        0.006894908689819443,
+        0.029595500745247874,
+        0.07326403532149925,
+        0.14383305536523455,
+        0.24489508935324678,
+        0.37486633099942895,
+        0.5253829028291395,
+        0.6815497920837545,
+        0.8241321263964207,
+        0.9332099022102187,
+        0.9923763560059893,
+        0.9923763560059893,
+        0.9332099022102189,
+        0.8241321263964206,
+        0.6815497920837547,
+        0.5253829028291396,
+        0.37486633099942923,
+        0.24489508935324666,
+        0.14383305536523444,
+        0.07326403532149946,
+        0.029595500745247964,
+        0.006894908689819443,
+        -1.3877787807814457e-17,
+    ]
+    // Phase 0 is the exact sample, supplied directly by LoudnessPeak.
+    for phase in 1..phases {
+        let fraction = (phase as f64) / (phases as f64)
+        var sum = 0.0
+        for tap in 0..24 {
+            let angle = 3.141592653589793 * ((tap as f64) - 11.0 - fraction)
+            let value = math.SinRadiansF64(angle) / angle * blackman[tap]
+            peak_filter.Coeff[phase][tap] = value
+            sum += value
+        }
+        for tap in 0..24 {
+            peak_filter.Coeff[phase][tap] = peak_filter.Coeff[phase][tap] / sum
+        }
+    }
+}

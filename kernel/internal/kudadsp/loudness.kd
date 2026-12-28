@@ -1,0 +1,295 @@
+pkg loudnessdsp
+
+import std.math
+
+func peak_pair(previous: f64, l: f64, r: f64) -> f64 {
+    var peak = previous
+    if math.abs(l) > peak {
+        peak = math.abs(l)
+    }
+    if math.abs(r) > peak {
+        peak = math.abs(r)
+    }
+    return peak
+}
+
+@repr(c)
+struct PeakFilter {
+    Coeff: [8][24]f64,
+    Left: [32]f64,
+    Right: [32]f64,
+}
+
+struct PeakView {
+    Phase1: []f64,
+    Phase2: []f64,
+    Phase3: []f64,
+    Phase4: []f64,
+    Left: []mut f64,
+    Right: []mut f64,
+}
+
+func peak_view(filter: &mut PeakFilter) -> PeakView {
+    return PeakView.{
+        Phase1: filter.Coeff[1][..],
+        Phase2: filter.Coeff[2][..],
+        Phase3: filter.Coeff[3][..],
+        Phase4: filter.Coeff[4][..],
+        Left: filter.Left[..],
+        Right: filter.Right[..],
+    }
+}
+
+func array_view(coeff: &[8][24]f64, ring_l: &mut [32]f64, ring_r: &mut [32]f64) -> PeakView {
+    return PeakView.{
+        Phase1: coeff[1][..],
+        Phase2: coeff[2][..],
+        Phase3: coeff[3][..],
+        Phase4: coeff[4][..],
+        Left: ring_l[..],
+        Right: ring_r[..],
+    }
+}
+
+// The ring starts at zero. Once the look-ahead has arrived, any
+// taps before the first frame still read zero. Finish feeds 12 more
+// zeros into this same detector, without advancing the power meter.
+@assert_fact(allocates == none)
+@export("loudness_peak")
+func LoudnessPeak(
+    left: f64,
+    right: f64,
+    frame: u64,
+    previous: f64,
+    phases: u32,
+    coeff: &[8][24]f64,
+    ring_l: &mut [32]f64,
+    ring_r: &mut [32]f64,
+) -> f64 {
+    var view = array_view(coeff, ring_l, ring_r)
+    return measure_peak(left, right, frame, previous, phases, &mut view)
+}
+
+func LoudnessPeakFixed(
+    left: f64,
+    right: f64,
+    frame: u64,
+    previous: f64,
+    phases: u32,
+    peak_filter: &mut PeakFilter,
+) -> f64 {
+    var view = peak_view(peak_filter)
+    return measure_peak(left, right, frame, previous, phases, &mut view)
+}
+
+func measure_peak(
+    left: f64,
+    right: f64,
+    frame: u64,
+    previous: f64,
+    phases: u32,
+    peak_filter: &mut PeakView,
+) -> f64 {
+    if phases != 2 && phases != 4 && phases != 5 {
+        return previous
+    }
+    let slot = (frame & 31) as usize
+    peak_filter.Left[slot] = left
+    peak_filter.Right[slot] = right
+    if frame < 12 {
+        return previous
+    }
+    // The exact centre is 12 frames back. Each remaining phase
+    // sees the same 24 taps, from 23 frames back to the new sample.
+    let center = (slot + 32 - 12) & 31
+    var peak = peak_pair(previous, peak_filter.Left[center], peak_filter.Right[center])
+    let start = slot + 32 - 23
+    var l1 = 0.0
+    var r1 = 0.0
+    if phases == 2 {
+        for j in 0..24 {
+            let k = (start + j) & 31
+            l1 = l1 + peak_filter.Left[k] * peak_filter.Phase1[j]
+            r1 = r1 + peak_filter.Right[k] * peak_filter.Phase1[j]
+        }
+        return peak_pair(peak, l1, r1)
+    }
+    // Share the ring loads across phases, with one accumulator
+    // per channel and phase so every sum stays in tap order.
+    var l2 = 0.0
+    var r2 = 0.0
+    var l3 = 0.0
+    var r3 = 0.0
+    var l4 = 0.0
+    var r4 = 0.0
+    for j in 0..24 {
+        let k = (start + j) & 31
+        let x = peak_filter.Left[k]
+        let y = peak_filter.Right[k]
+        l1 = l1 + x * peak_filter.Phase1[j]
+        r1 = r1 + y * peak_filter.Phase1[j]
+        l2 = l2 + x * peak_filter.Phase2[j]
+        r2 = r2 + y * peak_filter.Phase2[j]
+        l3 = l3 + x * peak_filter.Phase3[j]
+        r3 = r3 + y * peak_filter.Phase3[j]
+        if phases == 5 {
+            l4 = l4 + x * peak_filter.Phase4[j]
+            r4 = r4 + y * peak_filter.Phase4[j]
+        }
+    }
+    peak = peak_pair(peak, l1, r1)
+    peak = peak_pair(peak, l2, r2)
+    peak = peak_pair(peak, l3, r3)
+    return peak_pair(peak, l4, r4)
+}
+
+@repr(c)
+struct LoudnessFilter {
+    B0: f64,
+    B1: f64,
+    B2: f64,
+    A1: f64,
+    A2: f64,
+}
+
+@repr(c)
+struct LoudnessHistory {
+    X1: f64,
+    X2: f64,
+    Y1: f64,
+    Y2: f64,
+}
+
+@repr(c)
+struct LoudnessParams {
+    Shelf: LoudnessFilter,
+    RLB: LoudnessFilter,
+    Moment: u32,
+    Phases: u32,
+}
+
+@repr(c)
+struct LoudnessState {
+    Frames: u64,
+    PeakFrames: u64,
+    Write: u64,
+    MomentPower: f64,
+    ShortPower: f64,
+    SamplePower: f64,
+    SamplePeak: f64,
+    MaxMomentPower: f64,
+    MaxShortPower: f64,
+    TruePeak: f64,
+    ShelfL: LoudnessHistory,
+    ShelfR: LoudnessHistory,
+    RLBL: LoudnessHistory,
+    RLBR: LoudnessHistory,
+}
+
+func weighted_sample(x: f64, p: &LoudnessFilter, h: &mut LoudnessHistory) -> f64 {
+    let y = p.B0 * x + p.B1 * h.X1 + p.B2 * h.X2 - p.A1 * h.Y1 - p.A2 * h.Y2
+    h.X2 = h.X1
+    h.X1 = x
+    h.Y2 = h.Y1
+    h.Y1 = y
+    return y
+}
+
+// A call ends at or before the next 100 ms gate. The host records
+// histograms only at a gate and only after a complete window. Stop
+// before consuming the first non-finite sample on either channel.
+@assert_fact(allocates == none)
+@export("loudness_block")
+func LoudnessBlock(
+    s: &mut LoudnessState,
+    p: &LoudnessParams,
+    left: []f32,
+    right: []f32,
+    window: []mut f64,
+    coeff: &[8][24]f64,
+    ring_l: &mut [32]f64,
+    ring_r: &mut [32]f64,
+) -> usize {
+    var view = array_view(coeff, ring_l, ring_r)
+    return measure_block(s, p, left, right, window, &mut view)
+}
+
+func LoudnessBlockFixed(
+    s: &mut LoudnessState,
+    p: &LoudnessParams,
+    left: []f32,
+    right: []f32,
+    window: []mut f64,
+    peak_filter: &mut PeakFilter,
+) -> usize {
+    var view = peak_view(peak_filter)
+    return measure_block(s, p, left, right, window, &mut view)
+}
+
+func measure_block(
+    s: &mut LoudnessState,
+    p: &LoudnessParams,
+    left: []f32,
+    right: []f32,
+    window: []mut f64,
+    peak_filter: &mut PeakView,
+) -> usize {
+    let moment = p.Moment as usize
+    if left.len != right.len || s.Write >= (window.len as u64) {
+        return 0
+    }
+    if moment == 0 || moment > window.len || window.len == 0 {
+        return 0
+    }
+    if p.Phases != 2 && p.Phases != 4 && p.Phases != 5 {
+        return 0
+    }
+    for i in 0..left.len {
+        let a = left[i]
+        let b = right[i]
+        if !math.IsFiniteF32(a) || !math.IsFiniteF32(b) {
+            return i
+        }
+        let l = a as f64
+        let r = b as f64
+        s.TruePeak = measure_peak(l, r, s.PeakFrames, s.TruePeak, p.Phases, peak_filter)
+        s.PeakFrames = s.PeakFrames + 1
+        s.SamplePeak = peak_pair(s.SamplePeak, l, r)
+        s.SamplePower = s.SamplePower + (l * l + r * r)
+        let shelf_l = weighted_sample(l, &p.Shelf, &mut s.ShelfL)
+        let shelf_r = weighted_sample(r, &p.Shelf, &mut s.ShelfR)
+        let x = weighted_sample(shelf_l, &p.RLB, &mut s.RLBL)
+        let y = weighted_sample(shelf_r, &p.RLB, &mut s.RLBR)
+        let energy = x * x + y * y
+        // The ring is the entire short-term window. Before either
+        // window fills, the samples falling out of it are still zero.
+        let index = s.Write as usize
+        var back = index + window.len - moment
+        if back >= window.len {
+            back = back - window.len
+        }
+        let old_moment = window[back]
+        let old_short = window[index]
+        window[index] = energy
+        s.Write = s.Write + 1
+        if s.Write == (window.len as u64) {
+            s.Write = 0
+        }
+        s.MomentPower = s.MomentPower + (energy - old_moment)
+        s.ShortPower = s.ShortPower + (energy - old_short)
+        s.Frames = s.Frames + 1
+        if s.Frames >= (moment as u64) {
+            let level = s.MomentPower / (moment as f64)
+            if level > s.MaxMomentPower {
+                s.MaxMomentPower = level
+            }
+        }
+        if s.Frames >= (window.len as u64) {
+            let level = s.ShortPower / (window.len as f64)
+            if level > s.MaxShortPower {
+                s.MaxShortPower = level
+            }
+        }
+    }
+    return left.len
+}

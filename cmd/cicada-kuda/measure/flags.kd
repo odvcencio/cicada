@@ -1,0 +1,116 @@
+pkg cicada.measure
+
+import (
+    lib.math
+    std.text
+)
+
+struct Options {
+    LUFS: Reading,
+    Tolerance: Reading,
+    Ceiling: Reading,
+    Burst: Reading,
+    Loss: Reading,
+    Preset: str,
+    CD: bool,
+    Json: bool,
+}
+
+func defaults(o: &mut Options) -> bool {
+    var target = -14.0
+    var ceiling = -1.0
+    var tolerance = 0.5
+    if o.Preset == "apple" {
+        target = -16.0
+    } else if o.Preset == "ebu-r128" {
+        target = -23.0
+    } else if o.Preset == "atsc-a85" {
+        target = -24.0
+        ceiling = -2.0
+        tolerance = 2.0
+    } else if o.Preset == "cd" {
+        o.CD = true
+    } else if o.Preset != "streaming" && o.Preset != "" {
+        return false
+    }
+    if o.Preset != "" {
+        if !o.LUFS.Present && !o.CD {
+            o.LUFS = value(target)
+        }
+        if !o.Ceiling.Present {
+            o.Ceiling = value(ceiling)
+        }
+    }
+    if !o.Tolerance.Present {
+        o.Tolerance = value(tolerance)
+    }
+    return true
+}
+
+func option(o: &mut Options, flag: str, raw: str) -> bool {
+    if raw == "" {
+        return false
+    }
+    if flag == "--preset" {
+        o.Preset = raw
+        return true
+    }
+    let n = text.ParseF64(raw.bytes())
+    if !n.ok || n.consumed != raw.len || !math.IsFiniteF64(n.val) {
+        return false
+    }
+    let goal = value(n.val)
+    if flag == "--lufs" {
+        o.LUFS = goal
+    } else if flag == "--true-peak-max" {
+        o.Ceiling = goal
+    } else if n.val < 0.0 {
+        return false
+    } else if flag == "--lufs-tolerance" {
+        o.Tolerance = goal
+    } else if flag == "--burst-max" {
+        o.Burst = goal
+    } else if flag == "--mono-loss-max" {
+        o.Loss = goal
+    } else {
+        return false
+    }
+    return true
+}
+
+func parse(o: &mut Options, files: []mut usize) -> usize {
+    var count = 0usize
+    var i = 2usize
+    while i < os.argc() {
+        let arg = os.argv(i)
+        i += 1
+        if arg == "--json" || arg == "--json=true" {
+            o.Json = true
+        } else if arg.starts_with("--") {
+            let at = text.SplitNextEnd(arg.bytes(), 0, 61)
+            var raw = ""
+            if at < arg.len {
+                raw = str.slice(arg, at + 1, arg.len)
+            } else {
+                if i == os.argc() {
+                    return 0
+                }
+                raw = os.argv(i)
+                i += 1
+            }
+            if !option(o, str.slice(arg, 0, at), raw) {
+                return 0
+            }
+        } else {
+            if arg == "" || !text.ValidUTF8(arg.bytes()) || count >= files.len {
+                return 0
+            }
+            files[count] = i - 1
+            count += 1
+        }
+    }
+    if !defaults(o) {
+        return 0
+    }
+    return count
+}

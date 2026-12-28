@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2026"
 
 [dependencies]
+loudnessdsp = { path = "../../build/kuda-dsp/loudnessdsp" }
 fileedit = { path = "../../build/kuda-lib/fileedit" }
 request = { path = "../../build/kuda-lib/request" }
 vocalwinddsp = { path = "../../build/kuda-dsp/vocalwinddsp" }
@@ -13,7 +14,7 @@ percdsp = { path = "../../build/kuda-dsp/percdsp" }
 pluckeddsp = { path = "../../build/kuda-dsp/pluckeddsp" }
 analogdsp = { path = "../../build/kuda-dsp/analogdsp" }
 modeldsp = { path = "../../build/kuda-dsp/modeldsp" }
-gzip = { path = "../../../kuda/lib/gzip" }
+gzip = { path = "../../build/kuda-lib/gzip" }
 studiofxdsp = { path = "../../build/kuda-dsp/studiofxdsp" }
 tapedsp = { path = "../../build/kuda-dsp/tapedsp" }
 modeleddsp = { path = "../../build/kuda-dsp/modeleddsp" }
@@ -32,7 +33,7 @@ proeffectsdsp = { path = "../../build/kuda-dsp/proeffectsdsp" }
 pcmdsp = { path = "../../build/kuda-dsp/pcmdsp" }
 synthdsp = { path = "../../build/kuda-dsp/synthdsp" }
 kudac = { path = "../../build/kuda-parser" }
-shimu = { path = "../../../shimu" }
+shimu = { path = "../../build/kuda-shimu" }
 
 [capabilities]
 allow = ["/clock:ro", "/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw"]

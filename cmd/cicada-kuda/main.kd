@@ -4,6 +4,7 @@ pkg cicada
 import (
     cicada.audio
     cicada.clip
+    cicada.measure
     cicada.studio
     kudac
     std.text
@@ -31,6 +32,9 @@ func show_help() -> i32 uses /io/stdout:wo {
     println("       cicada-kuda check [score.cicada|project] [--rate N] [--json]")
     println(
         "       cicada-kuda render [score.cicada|project] -o <output.wav> [--rate N] [--bits 16|24|32] [--from N] [--bars N] [--tail 3s] [--dither=false] [--json]",
+    )
+    println(
+        "       cicada-kuda measure <recording>... [--json] [--preset name] [--lufs N] [--lufs-tolerance N] [--true-peak-max N] [--burst-max N] [--mono-loss-max N]",
     )
     println("       cicada-kuda inspect <input.wav> [--json]")
     println("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
@@ -105,6 +109,9 @@ func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw
             return usage()
         }
         return show_help()
+    }
+    if command == "measure" {
+        return measure.Command()
     }
     if command == "symbols" {
         return symbol_command()

@@ -7,11 +7,16 @@ same Kuda renderer. Playback uses the browser's audio player.
 
 ## Build and run
 
-From the Cicada root, use Kuda 0.12.0 and sibling checkouts of Kuda and
-Shimu. Set `KUDA` to the compiler path and `KUDA_ROOT` to the Kuda checkout
-if needed. Kuda must include `lib/request` and `lib/fileedit` (commit `99b09bc` or later on
-`feat/cicada-native-kuda`). The manifest resolves Shimu at `../shimu`
-and uses its WAV and HTTP modules from `feat/cicada-shimu-audio`.
+Run these commands from the Cicada root with Kuda 0.12.0. Make looks for
+`../kuda/dist/kuda-0.12.0` and falls back to `kuda` on your path. Set
+`KUDA` to select a compiler explicitly.
+
+Make reads Kuda `99b09bc` and Shimu `c901b58` from the sibling Git
+repositories without switching branches. If either revision is missing,
+fetch the corresponding branch with `git -C ../kuda fetch origin feat/cicada-native-kuda`
+or `git -C ../shimu fetch origin feat/cicada-shimu-audio`. To test local edits,
+set `KUDA_ROOT` or `SHIMU_ROOT` to the corresponding source directory.
+Make prepares the app's dependencies under `build/`.
 
 ```sh
 make build-kuda
@@ -21,6 +26,7 @@ cd night-circuit
 "$app" fmt --check
 "$app" check
 "$app" render -o mix.wav
+"$app" measure mix.wav
 "$app" studio
 ```
 
@@ -39,6 +45,35 @@ Open [Cicada Studio](http://127.0.0.1:8461/) when the address appears.
 Studio listens on loopback. Select an index entry to find its declaration.
 Press Play to start rendering. Use `--port` to choose a port from 1024 to
 65535. Ctrl+C ends the session.
+
+### Measure a mix
+
+In Studio, choose **Measure mix** to check the 24-bit export, including
+the tail and dither. The first request renders the whole score in blocks.
+Other requests wait until it finishes. Studio reuses the report for the
+same revision and rejects stale report links. A muted score can still have
+a low dither signal. Studio labels only exact zeros as silence.
+
+```sh
+"$app" measure mix.wav --lufs -24 --lufs-tolerance 0.5 --true-peak-max -9
+"$app" measure mix.wav reference.flac --json
+```
+
+The first command checks integrated loudness within 0.5 LU of −24 LUFS
+and true peak at or below −9 dBTP. Choose defaults with `--preset` and
+one of `streaming`, `apple`, `ebu-r128`, `atsc-a85` or `cd`. Explicit flags
+override preset values. Use `--burst-max` to limit how far a 250 ms window
+rises above both adjacent 500 ms windows, and `--mono-loss-max` to limit
+the drop when folding stereo to mono. Both limits use dB.
+
+Pass up to 1,024 mono or stereo files at 44.1, 48 or 96 kHz. Shimu reads
+WAV and RF64 (16-, 24- or 32-bit PCM or 32-bit float) and FLAC. The FLAC
+reader checks frame CRCs and declared sample counts. It skips the optional
+STREAMINFO MD5. Cicada measures in blocks of up to 4,096 frames.
+
+`--json` returns `cicada.measure.v1` with one result per input. Unavailable
+measurements are `null`. A failed input or check gives exit code 1 after
+processing the remaining files. Success returns 0 and invalid usage returns 2.
 
 ### Find definitions and references
 

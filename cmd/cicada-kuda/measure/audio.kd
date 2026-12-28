@@ -1,0 +1,225 @@
+pkg cicada.measure
+
+import (
+    cicada.loudness
+    lib.math
+    shimu.audio.flac
+    shimu.audio.levels
+    shimu.audio.wav
+)
+
+struct Reading {
+    Value: f64,
+    Present: bool,
+}
+
+struct Report {
+    Format: str,
+    Encoding: str,
+    Rate: usize,
+    Bits: usize,
+    Channels: usize,
+    Frames: usize,
+    Clipped: usize,
+    Values: [15]Reading,
+    DC: [2]Reading,
+    Code: str,
+    Reason: str,
+}
+
+const integrated: usize = 0
+
+const true_peak: usize = 4
+
+const burst: usize = 9
+
+const loss: usize = 12
+
+func value(v: f64) -> Reading {
+    return Reading.{ Value: v, Present: true }
+}
+
+func db(x: f64, scale: f64) -> Reading {
+    if x <= 0.0 {
+        return Reading.{  }
+    }
+    return value(scale * math.Log10F64(x))
+}
+
+func window(r: &mut Report, at: usize, peak: &levels.Peak) {
+    if peak.Ratio > 0.0 {
+        r.Values[at] = db(peak.Ratio, 10.0)
+        r.Values[at + 1] = value((peak.Start as f64) / (r.Rate as f64))
+        r.Values[at + 2] = db(peak.Power, 10.0)
+    }
+}
+
+func finish(r: &mut Report, meter: &levels.Meter) {
+    let m = loudness.Finish()
+    if !m.Valid || meter.Frames != m.Frames || m.Frames == 0 {
+        r.Code = "read_failed"
+        r.Reason = "no complete audio frames"
+        return
+    }
+    r.Frames = m.Frames as usize
+    if !m.HasSamplePeak {
+        return
+    }
+    let frames = m.Frames as f64
+    let rms = db(meter.Squares / (frames * (r.Channels as f64)), 10.0)
+    r.Values[integrated] = Reading.{ Value: m.IntegratedLUFS, Present: m.HasIntegrated }
+    r.Values[1] = Reading.{ Value: m.LoudnessRange, Present: m.HasRange }
+    r.Values[2] = Reading.{ Value: m.MaxMomentaryLUFS, Present: m.HasMaxMomentary }
+    r.Values[3] = Reading.{ Value: m.MaxShortTermLUFS, Present: m.HasMaxShortTerm }
+    r.Values[true_peak] = Reading.{ Value: m.TruePeakDBTP, Present: m.HasTruePeak }
+    r.Values[5] = value(m.SamplePeakDBFS)
+    r.Values[6] = rms
+    if m.HasIntegrated && m.HasTruePeak {
+        r.Values[7] = value(m.TruePeakDBTP - m.IntegratedLUFS)
+    }
+    if rms.Present {
+        r.Values[8] = value(m.SamplePeakDBFS - rms.Value)
+    }
+    window(r, burst, &meter.Burst)
+    window(r, loss, &meter.MonoLoss)
+    for ch in 0..r.Channels {
+        r.DC[ch] = db(math.abs(meter.Sum[ch] / frames), 20.0)
+    }
+}
+
+// One CLI command runs serially. Neither meter retains the decoder's
+// sample buffers. Keep workspace independent of the recording length.
+var left: [4096]f32
+
+var right: [4096]f32
+
+func consume(m: &mut levels.Meter, n: usize) -> bool {
+    var width = n
+    if m.Channels == 1 {
+        width = 0
+    }
+    return levels.Feed(m, left[..n], right[..width]) == n && loudness.Feed(left[..n], right[..n])
+}
+
+func invalid(code: str, reason: str) -> Report {
+    return Report.{ Code: code, Reason: reason }
+}
+
+func lossless(src: []u8) -> Report {
+    let input = flac.Start(src)
+    if input.Rate == 0 {
+        return invalid("invalid_flac", "malformed or unsupported FLAC metadata")
+    }
+    if !loudness.Start(input.Rate) {
+        return invalid("unsupported_sample_rate", "expected 44100, 48000 or 96000 Hz")
+    }
+    var r = Report.{
+        Format: "flac",
+        Encoding: "flac",
+        Rate: input.Rate,
+        Bits: input.Bits,
+        Channels: input.Channels,
+    }
+    var meter = levels.New(r.Rate, r.Channels)
+    while true {
+        let block = flac.Read(src, left[..], right[..])
+        if block.Failed || (block.Frames == 0 && !block.Done) {
+            return invalid("invalid_flac", "malformed or truncated FLAC stream")
+        }
+        if block.Frames > 0 {
+            if !consume(&mut meter, block.Frames) {
+                return invalid("read_failed", "could not measure the decoded samples")
+            }
+            r.Clipped += block.Clipped
+        }
+        if block.Done {
+            break
+        }
+    }
+    finish(&mut r, &meter)
+    return r
+}
+
+func Measure(src: []u8) -> Report {
+    if src.len >= 4 && src[..4].as_str() == "fLaC" {
+        return lossless(src)
+    }
+    if src.len < 4 || (src[..4].as_str() != "RIFF" && src[..4].as_str() != "RF64") {
+        return invalid("unknown_format", "expected WAV or FLAC audio")
+    }
+    let input = wav.ParseLayout(src)
+    if input.Frames == 0 {
+        return invalid("invalid_wav", "unsupported or malformed WAV")
+    }
+    var pass: Pass
+    if !Begin(&mut pass, &input) {
+        return invalid("unsupported_sample_rate", "expected 44100, 48000 or 96000 Hz")
+    }
+    if !Feed(&mut pass, src, &input) {
+        return invalid("non_finite_sample", "non-finite audio sample")
+    }
+    return End(pass)
+}
+
+// A pass owns the shared loudness history until End or the next Begin.
+// Studio supplies successive pages and the CLI supplies a mapped file.
+struct Pass {
+    meter: levels.Meter,
+    clipped: usize,
+    rate: u32,
+    bits: u16,
+    encoding: u16,
+}
+
+func Begin(pass: &mut Pass, input: &wav.Wave) -> bool {
+    if !wav.Supported(input) || !loudness.Start(input.Rate as usize) {
+        return false
+    }
+    pass.rate = input.Rate
+    pass.bits = input.Bits
+    pass.encoding = input.Encoding
+    pass.clipped = 0
+    pass.meter = levels.New(input.Rate as usize, input.Channels as usize)
+    return true
+}
+
+func Feed(pass: &mut Pass, src: []u8, input: &wav.Wave) -> bool {
+    if !wav.Valid(src, input) || pass.rate != input.Rate || pass.meter.Channels != input.Channels as usize || pass.bits != input.Bits || pass.encoding != input.Encoding {
+        return false
+    }
+    var pos = 0usize
+    while pos < input.Frames {
+        let block = wav.DecodeBlock(src, input, pos, left[..], right[..])
+        if block.Frames == 0 || !consume(&mut pass.meter, block.Frames) {
+            return false
+        }
+        pass.clipped += block.Clipped
+        pos += block.Frames
+    }
+    return true
+}
+
+func End(pass: Pass) -> Report {
+    var r = Report.{
+        Format: "wav",
+        Encoding: "pcm",
+        Rate: pass.rate as usize,
+        Bits: pass.bits as usize,
+        Channels: pass.meter.Channels,
+        Clipped: pass.clipped,
+    }
+    if pass.encoding == 3 {
+        r.Encoding = "float"
+    }
+    finish(&mut r, &pass.meter)
+    return r
+}
+
+func file(path: str) -> !Report uses /fs:ro {
+    if !fs.exists(path) {
+        return invalid("file_not_found", "recording does not exist")
+    }
+    let data = fs.mmap_ro(path)?
+    defer fs.munmap(data)
+    return Measure(data)
+}

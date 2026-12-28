@@ -143,10 +143,25 @@ build-clap-freeze: build-plugin-worker
 
 # Standalone Kuda + Shimu build. Reuse the checked-in score grammar.
 # The converter and the app are both compiled by the same Kuda compiler.
-KUDA_ROOT ?= ../kuda
-KUDA ?= $(or $(wildcard $(KUDA_ROOT)/dist/kuda-0.12.0),kuda)
-.PHONY: build-kuda test-kuda kuda-grammar
-kuda-grammar:
+# Extract the tested inputs from sibling Git repositories without changing
+# their current branches. An explicit root opts into local source edits.
+KUDA_REV := 99b09bca893fe4f06b082ebc8e3ab0ca46f3863e
+SHIMU_REV := c901b58939ab7b74b5df17803c2406275542f52c
+KUDA ?= $(or $(wildcard $(KUDA_ROOT)/dist/kuda-0.12.0),$(wildcard ../kuda/dist/kuda-0.12.0),kuda)
+.PHONY: build-kuda test-kuda kuda-grammar kuda-inputs
+
+ifndef KUDA_ROOT
+KUDA_ROOT := build/kuda-input-$(KUDA_REV)
+kuda-inputs:
+	mkdir -p "$(KUDA_ROOT)"
+	git -C ../kuda archive $(KUDA_REV) -- cmd/kuda-pack cmd/kuda-grammar grammar/kuda.bin \
+		kudac/ast.kd kudac/gtsv3.kd kudac/sexpr.kd lib/gzip/gzip.kd lib/request/request.kd \
+		lib/fileedit/fileedit.kd stdlib/core.kd stdlib/math.kd stdlib/media.kd \
+		stdlib/sci.kd stdlib/text.kd > "$(KUDA_ROOT)/inputs.tar"
+	tar -xf "$(KUDA_ROOT)/inputs.tar" -C "$(KUDA_ROOT)"
+endif
+
+kuda-grammar: kuda-inputs
 	mkdir -p build/kuda-parser
 	"$(KUDA)" build --target=bin -o build/kuda-grammar "$(KUDA_ROOT)/cmd/kuda-grammar"
 	./build/kuda-grammar --self-test
@@ -166,8 +181,22 @@ define pack_module
 	mv "$(2).tmp" "$(2)"
 endef
 
-.PHONY: kuda-dsp
-kuda-dsp: kuda-grammar
+.PHONY: kuda-shimu kuda-dsp
+# Select the published Kuda modules used by the native CLI and Studio.
+# Exclude unrelated Shimu applications and their capability requirements.
+SHIMU_MODULES := audio/wav/wav.kd audio/wav/reader.kd audio/levels/levels.kd \
+	audio/flac/frame.kd audio/flac/prediction.kd audio/flac/stream.kd \
+	net/http/http.kd net/http/ranges.kd net/router/router.kd web/auth/auth.kd
+kuda-shimu:
+	mkdir -p build/kuda-shimu
+ifdef SHIMU_ROOT
+	tar -cf build/kuda-shimu/inputs.tar -C "$(SHIMU_ROOT)" $(SHIMU_MODULES)
+else
+	git -C ../shimu archive $(SHIMU_REV) -- $(SHIMU_MODULES) > build/kuda-shimu/inputs.tar
+endif
+	tar -xf build/kuda-shimu/inputs.tar -C build/kuda-shimu
+
+kuda-dsp: kuda-grammar kuda-shimu
 	"$(KUDA)" build --target=bin -o build/kuda-pack "$(KUDA_ROOT)/cmd/kuda-pack"
 	./build/kuda-grammar "$(KUDA_ROOT)/grammar/kuda.bin" > build/kuda.gtsv3raw.tmp
 	mv build/kuda.gtsv3raw.tmp build/kuda.gtsv3raw
@@ -200,7 +229,9 @@ kuda-dsp: kuda-grammar
 		std/dx/cicada.mod project/std/dx/cicada.mod \
 		std/dx project/std/dx/dx.cicada > build/kuda-libraries/scores.tmp
 	mv build/kuda-libraries/scores.tmp build/kuda-libraries/scores.kd
-	mkdir -p build/kuda-lib/request build/kuda-lib/fileedit
+	mkdir -p build/kuda-lib/request build/kuda-lib/fileedit build/kuda-lib/gzip
+	cp "$(KUDA_ROOT)/lib/gzip/gzip.kd" build/kuda-lib/gzip/gzip.kd.tmp
+	mv build/kuda-lib/gzip/gzip.kd.tmp build/kuda-lib/gzip/gzip.kd
 	cp "$(KUDA_ROOT)/lib/fileedit/fileedit.kd" build/kuda-lib/fileedit/fileedit.kd.tmp
 	mv build/kuda-lib/fileedit/fileedit.kd.tmp build/kuda-lib/fileedit/fileedit.kd
 	cp "$(KUDA_ROOT)/lib/request/request.kd" build/kuda-lib/request/request.kd.tmp
@@ -211,6 +242,8 @@ kuda-dsp: kuda-grammar
 	$(call pack_module,$(KUDA_ROOT)/stdlib/math.kd,build/kuda-lib/math/math.kd)
 	$(call pack_module,$(KUDA_ROOT)/stdlib/core.kd,build/kuda-lib/core/core.kd)
 	$(call pack_module,$(KUDA_ROOT)/stdlib/media.kd,build/kuda-lib/media/media.kd,DitherSeed NextTPDF SkipTPDF QuantizePCM16 QuantizePCM24)
+	mkdir -p build/kuda-dsp/loudnessdsp
+	$(call pack_module,$(KERNELS)/loudness.kd,build/kuda-dsp/loudnessdsp/loudness.kd,LoudnessPeakFixed LoudnessBlockFixed)
 	mkdir -p build/kuda-dsp/tapedsp build/kuda-dsp/modeleddsp
 	$(call pack_module,$(KERNELS)/tape.kd,build/kuda-dsp/tapedsp/tape.kd,TapeInterleaved)
 	$(call pack_module,$(KERNELS)/modeled.kd,build/kuda-dsp/modeleddsp/modeled.kd,ModeledBlock BatteryBlock)
@@ -361,7 +394,10 @@ test-kuda-project: build-kuda
 	"$$app" symbols --refs --json | grep -F '"role":"reference","kind":"pattern","name":"pulse","position":{"Line":31,"Column":10}' >/dev/null; \
 	"$$app" check --json | grep -F '"frames":768000'; \
 	"$$app" render -o "$$tmp/song.wav" --json | grep -F '"frames":912000'; \
-	"$$app" inspect "$$tmp/song.wav" --json | grep -F '"frames":912000'
+	"$$app" inspect "$$tmp/song.wav" --json | grep -F '"frames":912000'; \
+	"$$app" measure "$$tmp/song.wav" --lufs -24 --true-peak-max=-9 --json | grep -F '"ok":true' >/dev/null; \
+	code=0; "$$app" measure --lufs -14 "$$tmp/song.wav" --json >/dev/null || code=$$?; test "$$code" = 1; \
+	code=0; "$$app" measure --mono-loss-max=-1 "$$tmp/song.wav" >/dev/null 2>&1 || code=$$?; test "$$code" = 2
 
 .PHONY: test-kuda-fmt
 test-kuda-fmt: build-kuda
@@ -394,6 +430,8 @@ test-kuda: build-kuda test-kuda-project test-kuda-fmt
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/symbols
+	"$(KUDA)" run cmd/cicada-kuda/tests/loudness
+	"$(KUDA)" run cmd/cicada-kuda/tests/measure
 	"$(KUDA)" run cmd/cicada-kuda/tests/playback
 	"$(KUDA)" run cmd/cicada-kuda/tests/score
 	"$(KUDA)" run cmd/cicada-kuda/tests/schedule

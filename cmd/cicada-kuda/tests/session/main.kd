@@ -87,6 +87,23 @@ func navigation() -> bool uses /net:rw {
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
 }
 
+func mix_report(path: []u8, muted: bool) -> bool uses /net:rw {
+    if !send(path, b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [8192]u8
+    let n = web.Unchunk(body(), page[..])
+    if n > page.len {
+        return false
+    }
+    let text = page[..n].as_str()
+    if muted {
+        // With all tracks off, 24-bit TPDF dither still peaks at one PCM step.
+        return text.contains("Below the integrated loudness gate") && text.contains("-138.47 dBFS") && text.contains("Integrated</dt><dd>&mdash;")
+    }
+    return text.contains("-23.88 LUFS") && text.contains("-9.77 dBTP")
+}
+
 func field(key: []u8, value: []u8) -> bool {
     let src = body()
     let span = json.FindFieldValue(src, key)
@@ -138,7 +155,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !state(b"", 200, b"1", b"false", b"false") {
         return 2
     }
-    if !navigation() {
+    if !navigation() || !mix_report(b"/measure?r=1", false) {
         return 31
     }
     let first = b"/preview.wav?r=1"
@@ -181,6 +198,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     } else if !state(b"revision=2&action=save", 403, b"2", b"true", b"false") || !field(b"writable", b"false") {
         return 22
     }
+    if !send(b"/measure?r=1", b"", 409) || !mix_report(b"/measure?r=2", true) {
+        return 33
+    }
     if !state(b"revision=1&action=undo", 409, b"2", b"true", b"false") {
         return 9
     }
@@ -219,7 +239,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     if !preview(b"/preview.wav?r=3", true) || !text.Equal(body(), saved[..]) {
         return 26
     }
-    if !navigation() {
+    if !navigation() || !mix_report(b"/measure?r=3", false) {
         return 32
     }
     let compact = b"revision=3&action=format&source=track+t+drums+%7B%7D+scene+a+%7B+t+%3D+off+%7D+song+%7B+a+%7D"

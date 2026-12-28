@@ -1,0 +1,102 @@
+pkg cicada.loudness
+
+import lib.math
+
+// Kernel histogram limits are -100..+24 LUFS at 0.01 LU. Keep each
+// block's unrounded power. Only gate selection and LRA use bin centers.
+struct Bin {
+    Count: u64,
+    Power: f64,
+}
+
+var integrated: [12401]Bin
+
+var short_term: [12401]Bin
+
+func lufs(power: f64) -> f64 {
+    return -0.691 + 10.0 * math.Log10F64(power)
+}
+
+func record(mut histogram: []mut Bin, power: f64) {
+    if power <= 0.0 {
+        return
+    }
+    let level = lufs(power)
+    if level < -70.0 {
+        return
+    }
+    var i = ((level + 100.0) * 100.0) as usize
+    if i >= histogram.len {
+        i = histogram.len - 1
+    }
+    histogram[i].Count += 1
+    histogram[i].Power += power
+}
+
+func total(histogram: []Bin, first: usize) -> Bin {
+    var sum = Bin.{  }
+    for i in first..histogram.len {
+        sum.Power += histogram[i].Power
+        sum.Count += histogram[i].Count
+    }
+    return sum
+}
+
+// The absolute gate at -70 LUFS was applied when each block arrived.
+// Empty histograms and thresholds beyond the last bin select no blocks.
+func relative_gate(histogram: []Bin, below: f64) -> usize {
+    let all = total(histogram, 3000)
+    if all.Count == 0 {
+        return histogram.len
+    }
+    let threshold = math.max(-70.0, lufs(all.Power / (all.Count as f64)) - below)
+    let first = math.ceil((threshold + 100.0) * 100.0 - 0.5) as usize
+    if first >= histogram.len {
+        return histogram.len
+    }
+    return first
+}
+
+func range_lu() -> f64 {
+    let first = relative_gate(short_term[..], 20.0)
+    let gated = total(short_term[..], first)
+    if gated.Count == 0 {
+        return 0.0
+    }
+    let span = (gated.Count - 1) as f64
+    let low_rank = math.round(span * 0.10) as u64
+    let high_rank = math.round(span * 0.95) as u64
+    var seen = 0u64
+    var low = 0.0
+    for i in first..short_term.len {
+        let count = short_term[i].Count
+        if count == 0 {
+            continue
+        }
+        let center = -100.0 + ((i as f64) + 0.5) / 100.0
+        if seen <= low_rank && seen + count > low_rank {
+            low = center
+        }
+        seen += count
+        if seen > high_rank {
+            return center - low
+        }
+    }
+    return 0.0
+}
+
+func gate_results(out: &mut Metrics) {
+    let first = relative_gate(integrated[..], 10.0)
+    let gated = total(integrated[..], first)
+    if gated.Count == 0 {
+        return
+    }
+    out.HasIntegrated = true
+    out.IntegratedLUFS = lufs(gated.Power / (gated.Count as f64))
+    // Preserve WAV reporting for a brief audible section in a long file.
+    // LRA is zero if no 3 s window passes its own gate.
+    if out.Frames >= (short_frames as u64) {
+        out.HasRange = true
+        out.LoudnessRange = range_lu()
+    }
+}

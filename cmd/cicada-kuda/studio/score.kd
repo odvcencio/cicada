@@ -229,6 +229,11 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str) -> bool uses /n
             http.Write(&mut w, b"<span>Saved to disk</span>")
         }
     }
+    if file.Size > 0 {
+        http.Write(&mut w, b"<a class='edit-link' href='/measure?r=")
+        http.WriteU64(&mut w, editor.Revision())
+        http.Write(&mut w, b"'>Measure mix</a>")
+    }
     download_link(&mut w)
     http.Write(&mut w, b"</div><div class='score-grid'>")
     score_index(&mut w, src, file)
