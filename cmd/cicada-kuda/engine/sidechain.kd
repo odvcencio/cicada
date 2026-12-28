@@ -10,13 +10,14 @@ var scratch_l: [66496]f32
 
 var scratch_r: [66496]f32
 
-var raw_l: [1063936]f32
+// 32 tracks × 66,496 samples per page, including alignment.
+var raw_l: [2127872]f32
 
-var raw_r: [1063936]f32
+var raw_r: [2127872]f32
 
-var fader_l: [1063936]f32
+var fader_l: [2127872]f32
 
-var fader_r: [1063936]f32
+var fader_r: [2127872]f32
 
 func clear_keyed(count: usize) {
     for track in 0..schedule.Tracks() {

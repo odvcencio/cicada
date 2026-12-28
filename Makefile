@@ -215,7 +215,11 @@ kuda-dsp: kuda-grammar
 	mkdir -p build/kuda-dsp/pluckeddsp
 	$(call pack_module,$(KERNELS)/plucked.kd,build/kuda-dsp/pluckeddsp/plucked.kd,PluckedTrigger PluckedRelease PluckedBlock)
 	mkdir -p build/kuda-dsp/percdsp
-	$(call pack_module,$(KERNELS)/perc.kd,build/kuda-dsp/percdsp/perc.kd,PercControls OrchVoiceBlock OrchMix HandLane HandMix)
+	$(call pack_module,$(KERNELS)/perc.kd,build/kuda-dsp/percdsp/perc.kd,PercControls OrchVoiceBlock OrchMix HandLane HandMix HandMixFlat HarpTune)
+	mkdir -p build/kuda-dsp/vocalwinddsp build/kuda-dsp/banddsp build/kuda-dsp/solodsp
+	$(call pack_module,$(KERNELS)/vocalwind.kd,build/kuda-dsp/vocalwinddsp/vocalwind.kd,WindBlock ChoirBlock PrepareChoirVoice PrepareWindVoice)
+	$(call pack_module,$(KERNELS)/band.kd,build/kuda-dsp/banddsp/band.kd,ChimeBlock AttackBlock BowedBlock BrassBlock)
+	$(call pack_module,$(KERNELS)/solo.kd,build/kuda-dsp/solodsp/solo.kd,SoloControls SoloBow SoloMix SoloWorld)
 	$(call pack_module,$(KERNELS)/waves.kd,build/kuda-dsp/wavesdsp/waves.kd,WaveTrigger WaveRelease WaveFrames)
 	$(call pack_module,$(KERNELS)/grains.kd,build/kuda-dsp/grainsdsp/grains.kd,GranularBlock)
 	$(call pack_module,$(KERNELS)/piano.kd,build/kuda-dsp/pianodsp/piano.kd,PianoBlock)

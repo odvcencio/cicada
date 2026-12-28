@@ -140,7 +140,7 @@ func finish_groups(n: usize) {
         }
     }
     if keyed && music_stage.Sidechain != 0 {
-        if music_stage.Sidechain == 17 {
+        if music_stage.Sidechain == schedule.SfxKey {
             for i in 0..n {
                 key_l[i] = 0.0
                 key_r[i] = 0.0

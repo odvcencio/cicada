@@ -1012,6 +1012,14 @@ func AsBytesHandBus(v *HandBus) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(v)), 448)
 }
 
+type kdSliceIndex interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+func kdSliceFrom[T any, L kdSliceIndex](v []T, lo L) []T {
+	return v[lo:len(v):len(v)]
+}
+
 var lcGlob_0_std_math__exp2_parts = [128]uint64{uint64(0x3ff0000000000000), uint64(0x0), uint64(0x3ff02c9a3e778061), uint64(0xbc719083535b085d), uint64(0x3ff059b0d3158574), uint64(0x3c8d73e2a475b465), uint64(0x3ff0874518759bc8), uint64(0x3c6186be4bb284ff), uint64(0x3ff0b5586cf9890f), uint64(0x3c98a62e4adc610b), uint64(0x3ff0e3ec32d3d1a2), uint64(0x3c403a1727c57b53), uint64(0x3ff11301d0125b51), uint64(0xbc96c51039449b3a), uint64(0x3ff1429aaea92de0), uint64(0xbc932fbf9af1369e), uint64(0x3ff172b83c7d517b), uint64(0xbc819041b9d78a76), uint64(0x3ff1a35beb6fcb75), uint64(0x3c8e5b4c7b4968e4), uint64(0x3ff1d4873168b9aa), uint64(0x3c9e016e00a2643c), uint64(0x3ff2063b88628cd6), uint64(0x3c8dc775814a8495), uint64(0x3ff2387a6e756238), uint64(0x3c99b07eb6c70573), uint64(0x3ff26b4565e27cdd), uint64(0x3c82bd339940e9d9), uint64(0x3ff29e9df51fdee1), uint64(0x3c8612e8afad1255), uint64(0x3ff2d285a6e4030b), uint64(0x3c90024754db41d5), uint64(0x3ff306fe0a31b715), uint64(0x3c86f46ad23182e4), uint64(0x3ff33c08b26416ff), uint64(0x3c932721843659a6), uint64(0x3ff371a7373aa9cb), uint64(0xbc963aeabf42eae2), uint64(0x3ff3a7db34e59ff7), uint64(0xbc75e436d661f5e3), uint64(0x3ff3dea64c123422), uint64(0x3c8ada0911f09ebc), uint64(0x3ff4160a21f72e2a), uint64(0xbc5ef3691c309278), uint64(0x3ff44e086061892d), uint64(0x3c489b7a04ef80d0), uint64(0x3ff486a2b5c13cd0), uint64(0x3c73c1a3b69062f0), uint64(0x3ff4bfdad5362a27), uint64(0x3c7d4397afec42e2), uint64(0x3ff4f9b2769d2ca7), uint64(0xbc94b309d25957e3), uint64(0x3ff5342b569d4f82), uint64(0xbc807abe1db13cad), uint64(0x3ff56f4736b527da), uint64(0x3c99bb2c011d93ad), uint64(0x3ff5ab07dd485429), uint64(0x3c96324c054647ad), uint64(0x3ff5e76f15ad2148), uint64(0x3c9ba6f93080e65e), uint64(0x3ff6247eb03a5585), uint64(0xbc9383c17e40b497), uint64(0x3ff6623882552225), uint64(0xbc9bb60987591c34), uint64(0x3ff6a09e667f3bcd), uint64(0xbc9bdd3413b26456), uint64(0x3ff6dfb23c651a2f), uint64(0xbc6bbe3a683c88ab), uint64(0x3ff71f75e8ec5f74), uint64(0xbc816e4786887a99), uint64(0x3ff75feb564267c9), uint64(0xbc90245957316dd3), uint64(0x3ff7a11473eb0187), uint64(0xbc841577ee04992f), uint64(0x3ff7e2f336cf4e62), uint64(0x3c705d02ba15797e), uint64(0x3ff82589994cce13), uint64(0xbc9d4c1dd41532d8), uint64(0x3ff868d99b4492ed), uint64(0xbc9fc6f89bd4f6ba), uint64(0x3ff8ace5422aa0db), uint64(0x3c96e9f156864b27), uint64(0x3ff8f1ae99157736), uint64(0x3c85cc13a2e3976c), uint64(0x3ff93737b0cdc5e5), uint64(0xbc675fc781b57ebc), uint64(0x3ff97d829fde4e50), uint64(0xbc9d185b7c1b85d1), uint64(0x3ff9c49182a3f090), uint64(0x3c7c7c46b071f2be), uint64(0x3ffa0c667b5de565), uint64(0xbc9359495d1cd533), uint64(0x3ffa5503b23e255d), uint64(0xbc9d2f6edb8d41e1), uint64(0x3ffa9e6b5579fdbf), uint64(0x3c90fac90ef7fd31), uint64(0x3ffae89f995ad3ad), uint64(0x3c97a1cd345dcc81), uint64(0x3ffb33a2b84f15fb), uint64(0xbc62805e3084d708), uint64(0x3ffb7f76f2fb5e47), uint64(0xbc75584f7e54ac3b), uint64(0x3ffbcc1e904bc1d2), uint64(0x3c823dd07a2d9e84), uint64(0x3ffc199bdd85529c), uint64(0x3c811065895048dd), uint64(0x3ffc67f12e57d14b), uint64(0x3c92884dff483cad), uint64(0x3ffcb720dcef9069), uint64(0x3c7503cbd1e949db), uint64(0x3ffd072d4a07897c), uint64(0xbc9cbc3743797a9c), uint64(0x3ffd5818dcfba487), uint64(0x3c82ed02d75b3707), uint64(0x3ffda9e603db3285), uint64(0x3c9c2300696db532), uint64(0x3ffdfc97337b9b5f), uint64(0xbc91a5cd4f184b5c), uint64(0x3ffe502ee78b3ff6), uint64(0x3c839e8980a9cc8f), uint64(0x3ffea4afa2a490da), uint64(0xbc9e9c23179c2893), uint64(0x3ffefa1bee615a27), uint64(0x3c9dc7f486a4b6b0), uint64(0x3fff50765b6e4540), uint64(0x3c99d3e12dd8a18b), uint64(0x3fffa7c1819e90d8), uint64(0x3c874853f3a5931e)}
 var lcGlob_1_std_math__two_over_pi = [55]uint64{uint64(0xcfbc20), uint64(0x6babf0), uint64(0x46fc7b), uint64(0x560330), uint64(0x8d5d08), uint64(0x5fb11f), uint64(0xea6bfb), uint64(0x8a5292), uint64(0x739f7), uint64(0xf17b3d), uint64(0xc7ebe5), uint64(0x7527ba), uint64(0x5fea2d), uint64(0x3f669e), uint64(0xb74f46), uint64(0x27cb09), uint64(0x367ecf), uint64(0x6d1f6d), uint64(0x8b5a0a), uint64(0xef2f11), uint64(0x5980f), uint64(0x97ffde), uint64(0x3b1ff8), uint64(0xbdf928), uint64(0x845f8b), uint64(0x39f49c), uint64(0x398353), uint64(0x3991d6), uint64(0x5f7e41), uint64(0x7026b4), uint64(0x84e99c), uint64(0x2ebb44), uint64(0x8235f5), uint64(0xa73ee8), uint64(0x1cb129), uint64(0xfe1deb), uint64(0xd1921c), uint64(0x2eea09), uint64(0xe00649), uint64(0x424dd2), uint64(0x246e3a), uint64(0xc561b7), uint64(0xabdebb), uint64(0xfe5163), uint64(0x439041), uint64(0x95993c), uint64(0xc0db62), uint64(0xf534dd), uint64(0x2757d1), uint64(0x1529fc), uint64(0x6e4e44), uint64(0xa2f983), uint64(0x0), uint64(0x0), uint64(0x0)}
 
@@ -2014,7 +2022,8 @@ func lcHelper_hand_mode(m *Mode, age uint32, bend float64) float64 {
 	return v_5
 }
 
-func lcHelper_tune(h *Harp, rate float64, held bool, tone float64, decay float64) float64 {
+// PureGoHarpTune is the pure-Go Typed MIR implementation of HarpTune.
+func PureGoHarpTune(h *Harp, rate float64, held bool, tone float64, decay float64) float64 {
 	var freq_5 float64 = max(float64(26), min(float64(float64(0.22)*rate), float64(float64(440)*lcHelper_std_math__Exp2F64(float64(float64((h).Current-float64(69))/float64(12))))))
 	var cutoff_6 float64
 	var pole_7 float64
@@ -2359,7 +2368,7 @@ func PureGoOrchVoiceBlock(v *OrchVoice, h *Harp, ring []float32, rate float64, s
 					last_tone_12 = (frames[i_16]).Tone
 					last_decay_13 = (frames[i_16]).Decay
 					last_note_14 = (h).Current
-					target_15 = lcHelper_tune(h, rate, (v).Held, last_tone_12, last_decay_13)
+					target_15 = PureGoHarpTune(h, rate, (v).Held, last_tone_12, last_decay_13)
 				}
 				(h).Step = float64(float64(target_15-(h).Delay) / float64(32))
 				(h).Tick = uint32(0x20)
@@ -2734,8 +2743,50 @@ func lcHelper_shelf(s *HandBus, tone float64) {
 
 // PureGoHandMix is the pure-Go Typed MIR implementation of HandMix.
 func PureGoHandMix(s *HandBus, frames []Frame, early_l []float64, early_r []float64, tail [][8192]float64, left []float32, right []float32) {
-	var t_7 [4]float64
+	var taps_7 [4]float64
 	var i_8 uintptr
+	var j_9 uintptr
+	var j_10 uintptr
+	taps_7 = [4]float64{}
+	for i_8 = 0; i_8 < uintptr(len(frames)); i_8++ {
+		for j_9 = 0; j_9 < uintptr(0x4); j_9++ {
+			taps_7[j_9] = (tail[j_9])[uintptr(((s).Pos)[j_9])]
+		}
+		lcHelper_hand_sample(s, frames, early_l, early_r, kdSliceFrom((taps_7)[:], 0), left, right, i_8)
+		for j_10 = 0; j_10 < uintptr(0x4); j_10++ {
+			tail[j_10][uintptr(((s).Pos)[j_10])] = taps_7[j_10]
+			(s).Pos[j_10] = (((s).Pos)[j_10] + uint32(0x1))
+			if ((s).Pos)[j_10] >= ((s).Length)[j_10] {
+				(s).Pos[j_10] = uint32(0x0)
+			}
+		}
+	}
+}
+
+// PureGoHandMixFlat is the pure-Go Typed MIR implementation of HandMixFlat.
+func PureGoHandMixFlat(s *HandBus, frames []Frame, early_l []float64, early_r []float64, tail []float64, left []float32, right []float32) {
+	var taps_7 [4]float64
+	var i_8 uintptr
+	var j_9 uintptr
+	var j_10 uintptr
+	taps_7 = [4]float64{}
+	for i_8 = 0; i_8 < uintptr(len(frames)); i_8++ {
+		for j_9 = 0; j_9 < uintptr(0x4); j_9++ {
+			taps_7[j_9] = tail[((j_9 * uintptr(0x2000)) + uintptr(((s).Pos)[j_9]))]
+		}
+		lcHelper_hand_sample(s, frames, early_l, early_r, kdSliceFrom((taps_7)[:], 0), left, right, i_8)
+		for j_10 = 0; j_10 < uintptr(0x4); j_10++ {
+			tail[((j_10 * uintptr(0x2000)) + uintptr(((s).Pos)[j_10]))] = taps_7[j_10]
+			(s).Pos[j_10] = (((s).Pos)[j_10] + uint32(0x1))
+			if ((s).Pos)[j_10] >= ((s).Length)[j_10] {
+				(s).Pos[j_10] = uint32(0x0)
+			}
+		}
+	}
+}
+
+func lcHelper_hand_sample(s *HandBus, frames []Frame, early_l []float64, early_r []float64, taps []float64, left []float32, right []float32, i uintptr) {
+	var t_8 [4]float64
 	var l_9 float64
 	var r_10 float64
 	var pos_11 uintptr
@@ -2758,72 +2809,66 @@ func PureGoHandMix(s *HandBus, frames []Frame, early_l []float64, early_r []floa
 	var room_28 float64
 	var ml_29 float64
 	var mr_30 float64
-	t_7 = [4]float64{}
-	for i_8 = 0; i_8 < uintptr(len(frames)); i_8++ {
-		if (s).Tick == uint32(0x0) {
-			if math.Abs(float64(float64((frames[i_8]).Tone-(s).Tone))) > float64(0.0001) {
-				lcHelper_shelf(s, (frames[i_8]).Tone)
-			}
-			(s).Tick = uint32(0x40)
+	t_8 = [4]float64{}
+	if (s).Tick == uint32(0x0) {
+		if math.Abs(float64(float64((frames[i]).Tone-(s).Tone))) > float64(0.0001) {
+			lcHelper_shelf(s, (frames[i]).Tone)
 		}
-		(s).Tick = ((s).Tick - uint32(0x1))
-		l_9 = float64(float64((frames[i_8]).SendL-(s).InL) + float64((s).Pole*(s).OutL))
-		r_10 = float64(float64((frames[i_8]).SendR-(s).InR) + float64((s).Pole*(s).OutR))
-		(s).InL = (frames[i_8]).SendL
-		(s).InR = (frames[i_8]).SendR
-		(s).OutL = l_9
-		(s).OutR = r_10
-		pos_11 = uintptr((s).EarlyPos)
-		early_l[pos_11] = l_9
-		early_r[pos_11] = r_10
-		el_12 = float64(0)
-		er_13 = float64(0)
-		for j_14 = 0; j_14 < uintptr(0x8); j_14++ {
-			idx_15 = ((pos_11 + uintptr(len(early_l))) - uintptr(((s).EarlyTaps)[j_14]))
-			if idx_15 >= uintptr(len(early_l)) {
-				idx_15 = (idx_15 - uintptr(len(early_l)))
-			}
-			g_16 = ((s).EarlyGain)[j_14]
-			if (j_14 & uintptr(0x1)) == uintptr(0x0) {
-				el_12 = float64(el_12 + float64(early_l[idx_15]*g_16))
-				er_13 = float64(er_13 + float64(early_r[idx_15]*float64(g_16*float64(0.84))))
-			} else {
-				er_13 = float64(er_13 + float64(early_r[idx_15]*g_16))
-				el_12 = float64(el_12 + float64(early_l[idx_15]*float64(g_16*float64(0.84))))
-			}
-		}
-		pos_11 = (pos_11 + uintptr(0x1))
-		if pos_11 >= uintptr(len(early_l)) {
-			pos_11 = uintptr(0x0)
-		}
-		(s).EarlyPos = uint32(pos_11)
-		for j_17 = 0; j_17 < uintptr(0x4); j_17++ {
-			x_18 = (tail[j_17])[uintptr(((s).Pos)[j_17])]
-			(s).LP[j_17] = float64(((s).LP)[j_17] + float64((s).Damping*float64(x_18-((s).LP)[j_17])))
-			t_7[j_17] = float64(((s).LP)[j_17] * ((s).Gain)[j_17])
-		}
-		half_19 = float64(float64(float64(float64(t_7[0]+t_7[1])+t_7[2])+t_7[3]) * float64(0.5))
-		il_20 = float64(l_9 * float64(0.62))
-		ir_21 = float64(r_10 * float64(0.62))
-		inputs_22 = [4]float64{float64(float64(float64(half_19-t_7[0])+il_20) + float64(el_12*float64(0.26))), float64(float64(float64(half_19-t_7[1])+ir_21) + float64(er_13*float64(0.26))), float64(float64(float64(half_19-t_7[2])-il_20) + float64(el_12*float64(0.22))), float64(float64(float64(half_19-t_7[3])-ir_21) + float64(er_13*float64(0.22)))}
-		for j_23 = 0; j_23 < uintptr(0x4); j_23++ {
-			tail[j_23][uintptr(((s).Pos)[j_23])] = inputs_22[j_23]
-			(s).Pos[j_23] = (((s).Pos)[j_23] + uint32(0x1))
-			if ((s).Pos)[j_23] >= ((s).Length)[j_23] {
-				(s).Pos[j_23] = uint32(0x0)
-			}
-		}
-		wl_24 = float64(float64(el_12*float64(0.56)) + float64(float64(float64(t_7[0]+t_7[2])*float64(0.5))*float64(0.84)))
-		wr_25 = float64(float64(er_13*float64(0.56)) + float64(float64(float64(t_7[1]+t_7[3])*float64(0.5))*float64(0.84)))
-		mid_26 = float64(float64(wl_24+wr_25) * float64(0.5))
-		side_27 = float64(float64(float64(wl_24-wr_25)*float64(0.5)) * (frames[i_8]).Width)
-		room_28 = float64((frames[i_8]).Body * (s).RoomMax)
-		ml_29 = lcHelper_filter((&(s).ToneL), float64((frames[i_8]).Left+float64(float64(mid_26+side_27)*room_28)))
-		mr_30 = lcHelper_filter((&(s).ToneR), float64((frames[i_8]).Right+float64(float64(mid_26-side_27)*room_28)))
-		lcHelper_output((&(s).Output), ml_29, mr_30)
-		left[i_8] = lcHelper_limit(((s).Output).OutL, ((s).Output).Ceiling, ((s).Output).Flush)
-		right[i_8] = lcHelper_limit(((s).Output).OutR, ((s).Output).Ceiling, ((s).Output).Flush)
+		(s).Tick = uint32(0x40)
 	}
+	(s).Tick = ((s).Tick - uint32(0x1))
+	l_9 = float64(float64((frames[i]).SendL-(s).InL) + float64((s).Pole*(s).OutL))
+	r_10 = float64(float64((frames[i]).SendR-(s).InR) + float64((s).Pole*(s).OutR))
+	(s).InL = (frames[i]).SendL
+	(s).InR = (frames[i]).SendR
+	(s).OutL = l_9
+	(s).OutR = r_10
+	pos_11 = uintptr((s).EarlyPos)
+	early_l[pos_11] = l_9
+	early_r[pos_11] = r_10
+	el_12 = float64(0)
+	er_13 = float64(0)
+	for j_14 = 0; j_14 < uintptr(0x8); j_14++ {
+		idx_15 = ((pos_11 + uintptr(len(early_l))) - uintptr(((s).EarlyTaps)[j_14]))
+		if idx_15 >= uintptr(len(early_l)) {
+			idx_15 = (idx_15 - uintptr(len(early_l)))
+		}
+		g_16 = ((s).EarlyGain)[j_14]
+		if (j_14 & uintptr(0x1)) == uintptr(0x0) {
+			el_12 = float64(el_12 + float64(early_l[idx_15]*g_16))
+			er_13 = float64(er_13 + float64(early_r[idx_15]*float64(g_16*float64(0.84))))
+		} else {
+			er_13 = float64(er_13 + float64(early_r[idx_15]*g_16))
+			el_12 = float64(el_12 + float64(early_l[idx_15]*float64(g_16*float64(0.84))))
+		}
+	}
+	pos_11 = (pos_11 + uintptr(0x1))
+	if pos_11 >= uintptr(len(early_l)) {
+		pos_11 = uintptr(0x0)
+	}
+	(s).EarlyPos = uint32(pos_11)
+	for j_17 = 0; j_17 < uintptr(0x4); j_17++ {
+		x_18 = taps[j_17]
+		(s).LP[j_17] = float64(((s).LP)[j_17] + float64((s).Damping*float64(x_18-((s).LP)[j_17])))
+		t_8[j_17] = float64(((s).LP)[j_17] * ((s).Gain)[j_17])
+	}
+	half_19 = float64(float64(float64(float64(t_8[0]+t_8[1])+t_8[2])+t_8[3]) * float64(0.5))
+	il_20 = float64(l_9 * float64(0.62))
+	ir_21 = float64(r_10 * float64(0.62))
+	inputs_22 = [4]float64{float64(float64(float64(half_19-t_8[0])+il_20) + float64(el_12*float64(0.26))), float64(float64(float64(half_19-t_8[1])+ir_21) + float64(er_13*float64(0.26))), float64(float64(float64(half_19-t_8[2])-il_20) + float64(el_12*float64(0.22))), float64(float64(float64(half_19-t_8[3])-ir_21) + float64(er_13*float64(0.22)))}
+	for j_23 = 0; j_23 < uintptr(0x4); j_23++ {
+		taps[j_23] = inputs_22[j_23]
+	}
+	wl_24 = float64(float64(el_12*float64(0.56)) + float64(float64(float64(t_8[0]+t_8[2])*float64(0.5))*float64(0.84)))
+	wr_25 = float64(float64(er_13*float64(0.56)) + float64(float64(float64(t_8[1]+t_8[3])*float64(0.5))*float64(0.84)))
+	mid_26 = float64(float64(wl_24+wr_25) * float64(0.5))
+	side_27 = float64(float64(float64(wl_24-wr_25)*float64(0.5)) * (frames[i]).Width)
+	room_28 = float64((frames[i]).Body * (s).RoomMax)
+	ml_29 = lcHelper_filter((&(s).ToneL), float64((frames[i]).Left+float64(float64(mid_26+side_27)*room_28)))
+	mr_30 = lcHelper_filter((&(s).ToneR), float64((frames[i]).Right+float64(float64(mid_26-side_27)*room_28)))
+	lcHelper_output((&(s).Output), ml_29, mr_30)
+	left[i] = lcHelper_limit(((s).Output).OutL, ((s).Output).Ceiling, ((s).Output).Flush)
+	right[i] = lcHelper_limit(((s).Output).OutR, ((s).Output).Ceiling, ((s).Output).Flush)
 }
 
 func lcHelper___kd_num_f64_trunc(x float64) float64 {
@@ -2833,4 +2878,4 @@ func lcHelper___kd_num_f64_trunc(x float64) float64 {
 	return math.Trunc(float64(x))
 }
 
-// Kuda source abf417791bdbf4351f9df5dbf43a525bc7365ce52255fb7d899fd1385418e549, generated Go 0be48bd90881c9a929a38a26da8711f1df8241df259a527d680583accb5ce06d
+// Kuda source f8891bd998a5d24ec1ddd65e1b1249843caeea7cc24352c35b9dbdc6b7611119, generated Go 8ca4597d3cccdf78a85456d0948db2630b0528f1bb96b5ea3d820e868788f1cc

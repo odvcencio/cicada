@@ -1,0 +1,1062 @@
+// Shared glottal and sine tables are built once. The host and block
+// renderers use the same state across note events and partial blocks.
+pkg vocalwinddsp
+
+import std.math
+
+@repr(c)
+struct ChoirParams {
+    Desks: i64,
+    Breath: f64,
+    Vibrato: f64,
+    Warmth: f64,
+    Spread: f64,
+    AttackMs: f64,
+    ReleaseMs: f64,
+    Section: u8,
+    Vowel: u8,
+}
+
+@repr(c)
+struct FormantBandpass {
+    B0: f64,
+    A1: f64,
+    A2: f64,
+    X1: f64,
+    X2: f64,
+    Y1: f64,
+    Y2: f64,
+}
+
+@repr(c)
+struct DCBlocker {
+    R: f64,
+    InL: f64,
+    InR: f64,
+    OutL: f64,
+    OutR: f64,
+}
+
+@repr(c)
+struct VowelSpec {
+    Freq: [5]f64,
+    Bw: [5]f64,
+    Gain: [5]f64,
+    Trim: f64,
+}
+
+@repr(c)
+struct ChoirProfile {
+    FemaleMix: f64,
+    TractScale: f64,
+    TiltBaseHz: f64,
+    BreathMult: f64,
+    AirHalo: f64,
+    ChestWarmth: f64,
+    VibRateBase: f64,
+    VibDepthMul: f64,
+    OutTrim: f64,
+}
+
+@repr(c)
+struct ChoirDesk {
+    Phase: f64,
+    VibPhase: f64,
+    DriftPhase: f64,
+    DriftRate: f64,
+    DriftTarget: f64,
+    DriftVal: f64,
+    TiltLP: f64,
+    ChestLP: f64,
+    BreathHPPrev: f64,
+    BreathHPOut: f64,
+    BreathLP: f64,
+    AirLP: f64,
+    Formants: [5]FormantBandpass,
+    FGain: [5]f64,
+    Band: i64,
+    PanL: f64,
+    PanR: f64,
+    PanTargetL: f64,
+    PanTargetR: f64,
+    DetuneCents: f64,
+    TractScale: f64,
+    VibRateHz: f64,
+    VibDelaySec: f64,
+    GenderBias: f64,
+    Rng: u32,
+}
+
+@repr(c)
+struct ChoirVoice {
+    Note: i64,
+    Age: u64,
+    Order: u64,
+    CurrentMidi: f64,
+    TargetMidi: f64,
+    VelNorm: f64,
+    VelAmp: f64,
+    Env: f64,
+    BreathPuff: f64,
+    VibTime: f64,
+    TickRem: i64,
+    VowelTrim: f64,
+    LastL: f64,
+    LastR: f64,
+    Desks: [8]ChoirDesk,
+    Active: bool,
+    Held: bool,
+    Accent: bool,
+}
+
+@repr(c)
+struct ChoirState {
+    SampleRate: f64,
+    Params: ChoirParams,
+    PressureTarget: f64,
+    PressureSmooth: f64,
+    BreathSmooth: f64,
+    VibratoSmooth: f64,
+    WarmthSmooth: f64,
+    SpreadSmooth: f64,
+    ParamAlpha: f64,
+    PressAlpha: f64,
+    GlideAlpha: f64,
+    AttackAlpha: f64,
+    ReleaseAlpha: f64,
+    PuffDecay: f64,
+    BreathHPAlpha: f64,
+    BreathLPAlpha: f64,
+    AirLPAlpha: f64,
+    ChestLPAlpha: f64,
+    TiltAlpha: f64,
+    OutLPAlpha: f64,
+    OutLP1L: f64,
+    OutLP1R: f64,
+    TailL: f64,
+    TailR: f64,
+    TailDecay: f64,
+    TailFrames: i64,
+    StealFrames: i64,
+    DeskNorm: f64,
+    Dc: DCBlocker,
+    Voices: [12]ChoirVoice,
+    NoteSeq: u64,
+    Frames: u64,
+    Seed: u32,
+    Rng: u32,
+    Flush: bool,
+}
+
+@repr(c)
+struct WindParams {
+    Breath: f64,
+    Vibrato: f64,
+    Brightness: f64,
+    GlideMs: f64,
+    Spread: f64,
+    Model: u8,
+}
+
+@repr(c)
+struct WindProfile {
+    AttackSec: f64,
+    ReleaseSec: f64,
+    VibRateHz: f64,
+    VibDelaySec: f64,
+    VibMaxCents: f64,
+    VibTremDepth: f64,
+    ChiffDecayS: f64,
+    ChiffGain: f64,
+    ChiffFreqHz: f64,
+    ChiffBWHz: f64,
+    BreathGain: f64,
+    BreathFreqHz: f64,
+    BreathBWHz: f64,
+    DirectMix: f64,
+    FormantMix: f64,
+    FormFreq: [4]f64,
+    FormBW: [4]f64,
+    FormGain: [4]f64,
+    FormBright: [4]f64,
+    SatDrive: f64,
+    SatAsym: f64,
+    OutLPBaseHz: f64,
+    OutTrim: f64,
+}
+
+@repr(c)
+struct WindVoice {
+    Note: i64,
+    Age: u64,
+    Order: u64,
+    CurrentMidi: f64,
+    TargetMidi: f64,
+    VelNorm: f64,
+    VelAmp: f64,
+    Env: f64,
+    ChiffEnv: f64,
+    ScoopCents: f64,
+    Phase: f64,
+    VibPhase: f64,
+    VibTime: f64,
+    DriftPhase: f64,
+    DriftTarget: f64,
+    DriftVal: f64,
+    TickRem: i64,
+    MaxHarm: i64,
+    HarmGain: [21]f64,
+    HarmStep: [21]f64,
+    Formants: [4]FormantBandpass,
+    FGain: [4]f64,
+    ChiffBP: FormantBandpass,
+    BreathBP: FormantBandpass,
+    HaloBP: FormantBandpass,
+    AsymDCIn: f64,
+    AsymDCOut: f64,
+    PanL: f64,
+    PanR: f64,
+    PanTargetL: f64,
+    PanTargetR: f64,
+    LastL: f64,
+    LastR: f64,
+    Rng: u32,
+    Active: bool,
+    Held: bool,
+    Accent: bool,
+}
+
+@repr(c)
+struct WindState {
+    SampleRate: f64,
+    Params: WindParams,
+    PressureTarget: f64,
+    PressureSmooth: f64,
+    BreathSmooth: f64,
+    VibratoSmooth: f64,
+    BrightSmooth: f64,
+    SpreadSmooth: f64,
+    ParamAlpha: f64,
+    PressAlpha: f64,
+    GlideAlpha: f64,
+    AttackAlpha: f64,
+    ReleaseAlpha: f64,
+    ChiffDecay: f64,
+    ScoopDecay: f64,
+    AsymDCR: f64,
+    OutLPAlpha: f64,
+    OutLP1L: f64,
+    OutLP1R: f64,
+    SideHPAlpha: f64,
+    SideHPPrev: f64,
+    SideHPOut: f64,
+    RoomBuf: [128]f64,
+    RoomIdx: i64,
+    RoomDelaySamp: i64,
+    TailL: f64,
+    TailR: f64,
+    TailDecay: f64,
+    TailFrames: i64,
+    StealFrames: i64,
+    Dc: DCBlocker,
+    Voices: [4]WindVoice,
+    NoteSeq: u64,
+    Frames: u64,
+    Seed: u32,
+    Rng: u32,
+    Flush: bool,
+}
+
+@repr(c)
+struct VocalWave {
+    Samples: [1025]f64,
+}
+
+@repr(c)
+struct VocalTables {
+    Sin: VocalWave,
+    Glottal: [10]VocalWave,
+    MaxK: [10]i64,
+    Male: [4]VowelSpec,
+    Female: [4]VowelSpec,
+    FluteDivisor: [21]f64,
+    ClarinetScale: [21]f64,
+}
+
+func vocal_bound(x: f64, low: f64, high: f64) -> f64 {
+    if x < low {
+        return low
+    }
+    if x > high {
+        return high
+    }
+    return x
+}
+
+func vocal_unit(x: f64) -> f64 {
+    return vocal_bound(x, 0.0, 1.0)
+}
+
+func vocal_alpha(cut: f64, fs: f64) -> f64 {
+    return 1.0 - math.ExpF64(-6.283185307179586 * math.min(0.45, cut / fs))
+}
+
+func vocal_slew(current: f64, target: f64, alpha: f64) -> f64 {
+    return current + alpha * (target - current)
+}
+
+func vocal_phase(phase: f64, step: f64) -> f64 {
+    let p = phase + step
+    if p >= 1.0 {
+        return p - 1.0
+    }
+    return p
+}
+
+func vocal_table(table: &VocalWave, phase: f64) -> f64 {
+    let pos = phase * 1024.0
+    let index = pos as i64
+    let frac = pos - (index as f64)
+    let i = index & 1023
+    let a = table.Samples[i]
+    return a + frac * (table.Samples[i + 1] - a)
+}
+
+func vocal_random(seed: u32) -> u32 {
+    var x = seed
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    return x ^ (x << 5)
+}
+
+func vocal_noise(bits: u32) -> f64 {
+    return ((bits as i32) as f64) * (1.0 / 2147483648.0)
+}
+
+func vocal_ceiling(x: f64) -> f64 {
+    if x > 0.82 {
+        return 0.82 + 0.13 * math.TanhPadeF64((x - 0.82) * 7.6923076923076925)
+    }
+    if x < -0.82 {
+        return -0.82 + 0.13 * math.TanhPadeF64((x + 0.82) * 7.6923076923076925)
+    }
+    return x
+}
+
+func vocal_pitch(midi: f64) -> f64 {
+    return 440.0 * math.Exp2ChebyshevF64((midi - 69.0) / 12.0)
+}
+
+func vocal_vibrato(time: f64, delay: f64, span: f64) -> f64 {
+    if time <= delay {
+        return 0.0
+    }
+    let t = (time - delay) / span
+    if t >= 1.0 {
+        return 1.0
+    }
+    return (t * t) * (3.0 - 2.0 * t)
+}
+
+func vocal_formant(f: &mut FormantBandpass, freq: f64, width: f64, fs: f64) {
+    let fc = vocal_bound(freq, 55.0, 0.43 * fs)
+    let bw = vocal_bound(width, 24.0, 0.35 * fs)
+    let r = math.ExpF64(-3.141592653589793 * bw / fs)
+    let w = math.SinCosF64(6.283185307179586 * fc / fs)
+    let difference = 1.0 - r
+    let denom = math.max(2.0 * w.sin, 0.000001)
+    let rad = difference * difference + 4.0 * r * (w.sin * w.sin)
+    f.B0 = difference * math.sqrt(rad) / denom
+    f.A1 = 2.0 * r * w.cos
+    f.A2 = -(r * r)
+}
+
+func vocal_bandpass(f: &mut FormantBandpass, x: f64) -> f64 {
+    let y = f.B0 * (x - f.X2) + f.A1 * f.Y1 + f.A2 * f.Y2
+    f.X2 = f.X1
+    f.X1 = x
+    f.Y2 = f.Y1
+    f.Y1 = y
+    return y
+}
+
+func vocal_flush_filter(f: &mut FormantBandpass) {
+    f.X1 = math.FlushSubnormalF64(f.X1)
+    f.X2 = math.FlushSubnormalF64(f.X2)
+    f.Y1 = math.FlushSubnormalF64(f.Y1)
+    f.Y2 = math.FlushSubnormalF64(f.Y2)
+}
+
+func vocal_dc(dc: &mut DCBlocker, l: f64, r: f64) {
+    let a = vocal_ceiling(l)
+    let b = vocal_ceiling(r)
+    dc.OutL = (a - dc.InL) + dc.R * dc.OutL
+    dc.OutR = (b - dc.InR) + dc.R * dc.OutR
+    dc.InL = a
+    dc.InR = b
+}
+
+func vocal_output(x: f64, flush: bool) -> f32 {
+    if flush {
+        return math.FlushSubnormalF32(x as f32)
+    }
+    return x as f32
+}
+
+func vocal_flush_dc(dc: &mut DCBlocker) {
+    dc.InL = math.FlushSubnormalF64(dc.InL)
+    dc.InR = math.FlushSubnormalF64(dc.InR)
+    dc.OutL = math.FlushSubnormalF64(dc.OutL)
+    dc.OutR = math.FlushSubnormalF64(dc.OutR)
+}
+
+func choir_band(t: &VocalTables, freq: f64, fs: f64) -> i64 {
+    let harmonics = (0.42 * fs / freq) as i64
+    for band in 0..10 {
+        if t.MaxK[band] <= harmonics {
+            return band as i64
+        }
+    }
+    return 9
+}
+
+func choir_swell(out: &mut VowelSpec, a: &VowelSpec, b: &VowelSpec, first: f64, high: f64, morph: f64) {
+    for i in 0..5 {
+        var t = high
+        if i == 0 {
+            t = first
+        }
+        let ratio = math.LogF64(b.Freq[i] / a.Freq[i])
+        out.Freq[i] = a.Freq[i] * math.ExpF64(t * ratio)
+        out.Bw[i] = (1.0 - t) * a.Bw[i] + t * b.Bw[i]
+        out.Gain[i] = (1.0 - t) * a.Gain[i] + t * b.Gain[i]
+    }
+    let bell = 4.0 * morph * (1.0 - morph)
+    out.Trim = ((1.0 - morph) * a.Trim + morph * b.Trim) * (1.0 - 0.32 * bell)
+}
+
+// Endpoints depend on the voice. Only the blend varies by desk.
+func choir_formants(v: &mut ChoirVoice, count: i64, fs: f64, freq: f64, band: i64, female: f64, warmth: f64, pressure: f64, a: &VowelSpec, b: &VowelSpec) {
+    var base = female
+    if female < 0.0 {
+        base = vocal_unit((v.CurrentMidi - 50.0) / 22.0)
+    }
+    let scale = (1.18 - 0.45 * warmth) * (0.84 + 0.36 * pressure)
+    let width = 0.92 + 0.18 * warmth
+    var trim = 0.0
+    for d in 0..count {
+        let dk = &mut v.Desks[d]
+        dk.Band = band
+        var t = base
+        if female < 0.0 {
+            t = vocal_unit(base + dk.GenderBias)
+        }
+        if t <= 0.001 {
+            trim = trim + a.Trim
+        } else if t >= 0.999 {
+            trim = trim + b.Trim
+        } else {
+            trim = trim + ((1.0 - t) * a.Trim + t * b.Trim)
+        }
+        for f in 0..5 {
+            var fc = a.Freq[f]
+            var bw = a.Bw[f]
+            var gain = a.Gain[f]
+            if t >= 0.999 {
+                fc = b.Freq[f]
+                bw = b.Bw[f]
+                gain = b.Gain[f]
+            } else if t > 0.001 {
+                fc = fc * math.ExpF64(t * math.LogF64(b.Freq[f] / fc))
+                bw = (1.0 - t) * bw + t * b.Bw[f]
+                gain = (1.0 - t) * gain + t * b.Gain[f]
+            }
+            fc = fc * dk.TractScale
+            if f == 0 && freq > fc {
+                fc = freq
+            }
+            vocal_formant(&mut dk.Formants[f], fc, bw * width, fs)
+            if f >= 2 {
+                gain = gain * scale
+            }
+            if (f & 1) != 0 {
+                gain = -gain
+            }
+            dk.FGain[f] = gain
+        }
+    }
+    v.VowelTrim = trim / (count as f64)
+}
+
+func choir_tick(v: &mut ChoirVoice, cfg: &ChoirParams, prof: &ChoirProfile, t: &VocalTables, fs: f64, warmth: f64, pressure: f64) {
+    let freq = math.min(vocal_pitch(v.CurrentMidi), 0.40 * fs)
+    let band = choir_band(t, freq, fs)
+    let vowel = cfg.Vowel
+    if vowel == 4 {
+        var morph = vocal_unit(0.24 * v.VelNorm + 0.92 * pressure - 0.14)
+        if v.Accent {
+            morph = vocal_unit(morph + 0.10)
+        }
+        let first = math.PowF64(morph, 1.35)
+        let high = 1.0 - math.PowF64(1.0 - morph, 1.45)
+        var male: VowelSpec
+        var female: VowelSpec
+        choir_swell(&mut male, &t.Male[1], &t.Male[0], first, high, morph)
+        choir_swell(&mut female, &t.Female[1], &t.Female[0], first, high, morph)
+        choir_formants(v, cfg.Desks, fs, freq, band, prof.FemaleMix, warmth, pressure, &male, &female)
+    } else {
+        choir_formants(v, cfg.Desks, fs, freq, band, prof.FemaleMix, warmth, pressure, &t.Male[vowel], &t.Female[vowel])
+    }
+}
+
+func choir_filter(c: &mut ChoirState, prof: &ChoirProfile) {
+    var lift = 0.0
+    if c.Params.Vowel == 3 {
+        lift = 0.45
+    }
+    let tilt = prof.TiltBaseHz * math.Exp2F64(1.30 * (0.5 - c.WarmthSmooth) + 0.55 * (c.PressureSmooth - 0.5) + lift)
+    c.TiltAlpha = vocal_alpha(vocal_bound(tilt, 650.0, 0.38 * c.SampleRate), c.SampleRate)
+    c.OutLPAlpha = vocal_alpha(11800.0 - 5000.0 * c.WarmthSmooth, c.SampleRate)
+}
+
+func choir_flush(c: &mut ChoirState) {
+    c.PressureSmooth = math.FlushSubnormalF64(c.PressureSmooth)
+    c.BreathSmooth = math.FlushSubnormalF64(c.BreathSmooth)
+    c.VibratoSmooth = math.FlushSubnormalF64(c.VibratoSmooth)
+    c.WarmthSmooth = math.FlushSubnormalF64(c.WarmthSmooth)
+    c.SpreadSmooth = math.FlushSubnormalF64(c.SpreadSmooth)
+    c.OutLP1L = math.FlushSubnormalF64(c.OutLP1L)
+    c.OutLP1R = math.FlushSubnormalF64(c.OutLP1R)
+    c.TailL = math.FlushSubnormalF64(c.TailL)
+    c.TailR = math.FlushSubnormalF64(c.TailR)
+    vocal_flush_dc(&mut c.Dc)
+    for i in 0..12 {
+        let v = &mut c.Voices[i]
+        if !v.Active {
+            continue
+        }
+        v.Env = math.FlushSubnormalF64(v.Env)
+        v.BreathPuff = math.FlushSubnormalF64(v.BreathPuff)
+        for d in 0..c.Params.Desks {
+            let dk = &mut v.Desks[d]
+            dk.PanL = math.FlushSubnormalF64(dk.PanL)
+            dk.PanR = math.FlushSubnormalF64(dk.PanR)
+            dk.TiltLP = math.FlushSubnormalF64(dk.TiltLP)
+            dk.ChestLP = math.FlushSubnormalF64(dk.ChestLP)
+            dk.BreathHPPrev = math.FlushSubnormalF64(dk.BreathHPPrev)
+            dk.BreathHPOut = math.FlushSubnormalF64(dk.BreathHPOut)
+            dk.BreathLP = math.FlushSubnormalF64(dk.BreathLP)
+            dk.AirLP = math.FlushSubnormalF64(dk.AirLP)
+            for f in 0..5 {
+                vocal_flush_filter(&mut dk.Formants[f])
+            }
+        }
+    }
+}
+
+// A block can include several 32-frame control ticks. Reuse coefficients
+// only while the pitch and both smoothed controls are unchanged. Note and
+// profile changes are host events and therefore start a new block.
+@repr(c)
+struct VocalTick {
+    Midi: f64,
+    Pressure: f64,
+    Color: f64,
+    Valid: bool,
+}
+
+func vocal_changed(prev: &mut VocalTick, midi: f64, pressure: f64, color: f64) -> bool {
+    if prev.Valid && prev.Midi == midi && prev.Pressure == pressure && prev.Color == color {
+        return false
+    }
+    prev.Midi = midi
+    prev.Pressure = pressure
+    prev.Color = color
+    prev.Valid = true
+    return true
+}
+
+@assert_fact(allocates == none)
+@export("choir_block")
+func ChoirBlock(c: &mut ChoirState, prof: &ChoirProfile, t: &VocalTables, left: []mut f32, right: []mut f32) {
+    let fs = c.SampleRate
+    let inv = 1.0 / fs
+    var previous: [12]VocalTick
+    let count = c.Params.Desks
+    for frame in 0..left.len {
+        c.PressureSmooth = vocal_slew(c.PressureSmooth, c.PressureTarget, c.PressAlpha)
+        c.BreathSmooth = vocal_slew(c.BreathSmooth, c.Params.Breath, c.ParamAlpha)
+        c.VibratoSmooth = vocal_slew(c.VibratoSmooth, c.Params.Vibrato, c.ParamAlpha)
+        c.WarmthSmooth = vocal_slew(c.WarmthSmooth, c.Params.Warmth, c.ParamAlpha)
+        c.SpreadSmooth = vocal_slew(c.SpreadSmooth, c.Params.Spread, c.ParamAlpha)
+        if (c.Frames & 31) == 0 {
+            choir_filter(c, prof)
+        }
+        let vibrato = 21.0 * c.VibratoSmooth * prof.VibDepthMul
+        let breath = 0.28 * c.BreathSmooth * prof.BreathMult
+        let air = 0.15 * c.BreathSmooth * prof.AirHalo
+        var chest = prof.ChestWarmth * (0.55 + 0.90 * c.WarmthSmooth)
+        if c.Params.Vowel == 3 {
+            chest = chest * 0.22
+        }
+        let pressure = 0.50 + 0.92 * c.PressureSmooth
+        var l = 0.0
+        var r = 0.0
+        for i in 0..12 {
+            let v = &mut c.Voices[i]
+            if !v.Active {
+                continue
+            }
+            if v.CurrentMidi != v.TargetMidi {
+                if math.abs(v.TargetMidi - v.CurrentMidi) < 0.0001 {
+                    v.CurrentMidi = v.TargetMidi
+                } else {
+                    v.CurrentMidi = vocal_slew(v.CurrentMidi, v.TargetMidi, c.GlideAlpha)
+                }
+            }
+            if v.Held {
+                var att = c.AttackAlpha
+                if v.Accent {
+                    att = math.min(1.0, att * 1.38)
+                }
+                v.Env = vocal_slew(v.Env, 1.0, att)
+            } else {
+                v.Env = vocal_slew(v.Env, 0.0, c.ReleaseAlpha)
+            }
+            v.BreathPuff = v.BreathPuff * c.PuffDecay
+            v.VibTime = v.VibTime + inv
+            v.Age = v.Age + 1
+            if !v.Held && v.Env < 0.00001 {
+                v.Active = false
+                v.Env = 0.0
+                v.LastL = 0.0
+                v.LastR = 0.0
+                continue
+            }
+            if v.TickRem <= 0 {
+                if vocal_changed(&mut previous[i], v.CurrentMidi, c.PressureSmooth, c.WarmthSmooth) {
+                    choir_tick(v, &c.Params, prof, t, fs, c.WarmthSmooth, c.PressureSmooth)
+                }
+                v.TickRem = 32
+            }
+            v.TickRem = v.TickRem - 1
+            let gain = v.Env * v.VelAmp * pressure * c.DeskNorm * prof.OutTrim * v.VowelTrim
+            let puff = 0.20 * c.BreathSmooth * prof.BreathMult * v.BreathPuff
+            var vl = 0.0
+            var vr = 0.0
+            for d in 0..count {
+                let dk = &mut v.Desks[d]
+                dk.PanL = vocal_slew(dk.PanL, dk.PanTargetL, c.ParamAlpha)
+                dk.PanR = vocal_slew(dk.PanR, dk.PanTargetR, c.ParamAlpha)
+                let env = vocal_vibrato(v.VibTime, dk.VibDelaySec, 0.34)
+                dk.VibPhase = vocal_phase(dk.VibPhase, dk.VibRateHz * inv)
+                let wave = vocal_table(&t.Sin, dk.VibPhase)
+                dk.DriftPhase = dk.DriftPhase + dk.DriftRate * inv
+                if dk.DriftPhase >= 1.0 {
+                    dk.DriftPhase = dk.DriftPhase - 1.0
+                    dk.Rng = vocal_random(dk.Rng)
+                    dk.DriftTarget = vocal_noise(dk.Rng)
+                }
+                dk.DriftVal = vocal_slew(dk.DriftVal, dk.DriftTarget, 0.0004)
+                let cents = dk.DetuneCents + vibrato * env * wave + dk.DriftVal
+                let freq = math.min(vocal_pitch(v.CurrentMidi + cents * 0.01), 0.42 * fs)
+                dk.Phase = vocal_phase(dk.Phase, freq * inv)
+                let glot = vocal_table(&t.Glottal[dk.Band], dk.Phase)
+                dk.TiltLP = vocal_slew(dk.TiltLP, glot, c.TiltAlpha)
+                dk.Rng = vocal_random(dk.Rng)
+                let noise = vocal_noise(dk.Rng)
+                let hp = (noise - dk.BreathHPPrev) + c.BreathHPAlpha * dk.BreathHPOut
+                dk.BreathHPPrev = noise
+                dk.BreathHPOut = hp
+                dk.BreathLP = vocal_slew(dk.BreathLP, hp, c.BreathLPAlpha)
+                dk.AirLP = vocal_slew(dk.AirLP, hp, c.AirLPAlpha)
+                let src = dk.TiltLP + (breath + puff) * dk.BreathLP * (0.80 + 0.20 * glot)
+                var form = 0.0
+                for f in 0..5 {
+                    let y = vocal_bandpass(&mut dk.Formants[f], src)
+                    form = form + dk.FGain[f] * y
+                }
+                dk.ChestLP = vocal_slew(dk.ChestLP, dk.TiltLP, c.ChestLPAlpha)
+                let singer = form + chest * dk.ChestLP + air * dk.AirLP
+                let sample = singer * (1.0 + 0.055 * c.VibratoSmooth * env * wave) * gain
+                vl = vl + sample * dk.PanL
+                vr = vr + sample * dk.PanR
+            }
+            v.LastL = vl
+            v.LastR = vr
+            l = l + vl
+            r = r + vr
+        }
+        if c.TailFrames > 0 {
+            l = l + c.TailL
+            r = r + c.TailR
+            c.TailL = c.TailL * c.TailDecay
+            c.TailR = c.TailR * c.TailDecay
+            c.TailFrames = c.TailFrames - 1
+        }
+        c.OutLP1L = vocal_slew(c.OutLP1L, l, c.OutLPAlpha)
+        c.OutLP1R = vocal_slew(c.OutLP1R, r, c.OutLPAlpha)
+        vocal_dc(&mut c.Dc, c.OutLP1L, c.OutLP1R)
+        left[frame] = vocal_output(c.Dc.OutL, c.Flush)
+        right[frame] = vocal_output(c.Dc.OutR, c.Flush)
+        c.Frames = c.Frames + 1
+        if c.Flush && (c.Frames & 255) == 0 {
+            choir_flush(c)
+        }
+    }
+}
+
+// Evaluate the brightness-dependent envelope for one partial. The
+// flute and clarinet also have factors that depend only on k.
+func wind_partial(t: &VocalTables, model: u8, k: i64, bright: f64, even: f64) -> f64 {
+    let x = k as f64
+    if model == 0 {
+        if k == 1 {
+            return 1.0
+        }
+        if k == 2 {
+            return 0.09 + 0.28 * bright
+        }
+        if k == 3 {
+            return 0.025 + 0.12 * bright * bright
+        }
+        if k == 4 {
+            return 0.008 + 0.048 * bright * bright
+        }
+        return 0.032 * bright * bright / t.FluteDivisor[k]
+    }
+    if model == 1 {
+        if k == 1 {
+            return 1.0
+        }
+        let roll = 1.0 / (1.0 + math.PowF64(x / (3.2 + 5.6 * bright), 2.25))
+        let gain = t.ClarinetScale[k] * roll
+        if (k & 1) == 0 {
+            return gain * even
+        }
+        return gain
+    }
+    if model == 2 {
+        if k == 1 {
+            return 0.62
+        }
+        return 0.96 / (1.0 + math.PowF64((x - 1.0) / (2.8 + 6.2 * bright), 1.32))
+    }
+    if k == 1 {
+        return 1.0
+    }
+    if k == 2 {
+        return 0.34 + 0.50 * bright
+    }
+    if k == 3 {
+        return 0.08 + 0.56 * bright
+    }
+    let edge = bright * bright
+    return (0.012 + 0.56 * edge) / (1.0 + math.PowF64((x - 2.0) / (1.4 + 5.2 * bright), 1.92))
+}
+
+@repr(c)
+struct WindTick {
+    Last: VocalTick,
+    Target: [21]f64,
+}
+
+func wind_tick(cache: &mut WindTick, v: &mut WindVoice, prof: &WindProfile, t: &VocalTables, model: u8, fs: f64, pressure: f64, brightness: f64) {
+    let freq = vocal_bound(vocal_pitch(v.CurrentMidi), 20.0, 0.40 * fs)
+    var effort = vocal_unit(0.32 * v.VelNorm + 0.76 * pressure - 0.08)
+    if v.Accent {
+        effort = vocal_unit(effort + 0.12)
+    }
+    let bright = vocal_unit(0.55 * effort + 0.55 * brightness - 0.08)
+    let even = 0.06 + 0.38 * vocal_unit((v.CurrentMidi - 61.0) / 22.0)
+    let limit = vocal_bound(0.42 * fs / freq, 1.0, 20.0) as i64
+    v.MaxHarm = limit
+    for k in (limit + 1)..21 {
+        cache.Target[k] = 0.0
+    }
+    var sum = 0.0
+    for k in 1..(limit + 1) {
+        let hz = freq * (k as f64)
+        var fade = 1.0
+        if hz > 0.35 * fs {
+            let u = (hz - 0.35 * fs) / (0.07 * fs)
+            if u >= 1.0 {
+                fade = 0.0
+            } else {
+                fade = 0.5 * (1.0 + math.CosRadiansF64(3.141592653589793 * u))
+            }
+        }
+        var amp = wind_partial(t, model, k as i64, bright, even)
+        if (k & 1) == 0 {
+            amp = -amp
+        }
+        cache.Target[k] = amp * fade
+        sum = sum + math.abs(cache.Target[k])
+    }
+    if sum > 3.2 {
+        let scale = 3.2 / sum
+        for k in 1..(limit + 1) {
+            cache.Target[k] = cache.Target[k] * scale
+        }
+    }
+    for f in 0..4 {
+        v.FGain[f] = prof.FormGain[f] * (1.0 + prof.FormBright[f] * (bright - 0.5))
+    }
+    if model == 0 {
+        let halo = vocal_bound(freq * 1.95, 420.0, 0.36 * fs)
+        vocal_formant(&mut v.HaloBP, halo, math.max(160.0, halo * 0.35), fs)
+        let chiff = vocal_bound(freq * 2.35, 1200.0, 4200.0)
+        vocal_formant(&mut v.ChiffBP, chiff, math.max(450.0, chiff * 0.48), fs)
+    }
+}
+
+func wind_tone(v: &mut WindVoice, prof: &WindProfile, t: &VocalTables, freq: f64, fs: f64, effort: f64, brightness: f64, dc: f64) -> f64 {
+    let cut = 0.045 * fs
+    var low = 0.0
+    var high = 0.0
+    for k in 1..(v.MaxHarm + 1) {
+        let gain = v.HarmGain[k] + v.HarmStep[k]
+        v.HarmGain[k] = gain
+        if gain == 0.0 {
+            continue
+        }
+        let p = v.Phase * (k as f64)
+        let phase = p - ((p as i64) as f64)
+        let sample = gain * vocal_table(&t.Sin, phase)
+        if k <= 3 && freq * (k as f64) <= cut {
+            low = low + sample
+        } else {
+            high = high + sample
+        }
+    }
+    if prof.SatDrive > 0.0 && low != 0.0 {
+        let taper = vocal_unit((cut - freq) / (0.025 * fs))
+        if taper > 0.0 {
+            let drive = 1.0 + 0.45 * prof.SatDrive * taper * effort * (0.45 + 0.75 * brightness)
+            let bias = 0.65 * prof.SatAsym * taper * effort
+            let shaped = (math.TanhPadeF64((0.55 * low) * drive + bias) / drive) * 1.8181818181818181
+            let filtered = (shaped - v.AsymDCIn) + dc * v.AsymDCOut
+            v.AsymDCIn = shaped
+            v.AsymDCOut = filtered
+            return filtered + high
+        }
+        v.AsymDCIn = v.AsymDCIn * dc
+        v.AsymDCOut = v.AsymDCOut * dc
+    }
+    return low + high
+}
+
+func wind_flush(w: &mut WindState) {
+    w.PressureSmooth = math.FlushSubnormalF64(w.PressureSmooth)
+    w.BreathSmooth = math.FlushSubnormalF64(w.BreathSmooth)
+    w.VibratoSmooth = math.FlushSubnormalF64(w.VibratoSmooth)
+    w.BrightSmooth = math.FlushSubnormalF64(w.BrightSmooth)
+    w.SpreadSmooth = math.FlushSubnormalF64(w.SpreadSmooth)
+    w.OutLP1L = math.FlushSubnormalF64(w.OutLP1L)
+    w.OutLP1R = math.FlushSubnormalF64(w.OutLP1R)
+    w.SideHPPrev = math.FlushSubnormalF64(w.SideHPPrev)
+    w.SideHPOut = math.FlushSubnormalF64(w.SideHPOut)
+    w.TailL = math.FlushSubnormalF64(w.TailL)
+    w.TailR = math.FlushSubnormalF64(w.TailR)
+    vocal_flush_dc(&mut w.Dc)
+    for i in 0..128 {
+        w.RoomBuf[i] = math.FlushSubnormalF64(w.RoomBuf[i])
+    }
+    for i in 0..4 {
+        let v = &mut w.Voices[i]
+        if !v.Active {
+            continue
+        }
+        v.Env = math.FlushSubnormalF64(v.Env)
+        v.ChiffEnv = math.FlushSubnormalF64(v.ChiffEnv)
+        v.PanL = math.FlushSubnormalF64(v.PanL)
+        v.PanR = math.FlushSubnormalF64(v.PanR)
+        v.AsymDCIn = math.FlushSubnormalF64(v.AsymDCIn)
+        v.AsymDCOut = math.FlushSubnormalF64(v.AsymDCOut)
+        vocal_flush_filter(&mut v.ChiffBP)
+        vocal_flush_filter(&mut v.BreathBP)
+        vocal_flush_filter(&mut v.HaloBP)
+        for f in 0..4 {
+            vocal_flush_filter(&mut v.Formants[f])
+        }
+    }
+}
+
+@assert_fact(allocates == none)
+@export("wind_block")
+func WindBlock(w: &mut WindState, prof: &WindProfile, t: &VocalTables, left: []mut f32, right: []mut f32) {
+    let fs = w.SampleRate
+    let inv = 1.0 / fs
+    var ticks: [4]WindTick
+    let model = w.Params.Model
+    for frame in 0..left.len {
+        w.PressureSmooth = vocal_slew(w.PressureSmooth, w.PressureTarget, w.PressAlpha)
+        w.BreathSmooth = vocal_slew(w.BreathSmooth, w.Params.Breath, w.ParamAlpha)
+        w.VibratoSmooth = vocal_slew(w.VibratoSmooth, w.Params.Vibrato, w.ParamAlpha)
+        w.BrightSmooth = vocal_slew(w.BrightSmooth, w.Params.Brightness, w.ParamAlpha)
+        w.SpreadSmooth = vocal_slew(w.SpreadSmooth, w.Params.Spread, w.ParamAlpha)
+        if (w.Frames & 31) == 0 {
+            let cut = prof.OutLPBaseHz * math.Exp2F64(0.80 * (w.BrightSmooth - 0.5) + 0.65 * (w.PressureSmooth - 0.5))
+            w.OutLPAlpha = vocal_alpha(vocal_bound(cut, 1800.0, 0.42 * fs), fs)
+        }
+        let press = 0.42 + 1.12 * w.PressureSmooth
+        let depth = prof.VibMaxCents * w.VibratoSmooth
+        let trem = prof.VibTremDepth * w.VibratoSmooth
+        var l = 0.0
+        var r = 0.0
+        for i in 0..4 {
+            let v = &mut w.Voices[i]
+            if !v.Active {
+                continue
+            }
+            v.PanL = vocal_slew(v.PanL, v.PanTargetL, w.ParamAlpha)
+            v.PanR = vocal_slew(v.PanR, v.PanTargetR, w.ParamAlpha)
+            if v.CurrentMidi != v.TargetMidi {
+                if w.GlideAlpha >= 0.9999 || math.abs(v.TargetMidi - v.CurrentMidi) < 0.0001 {
+                    v.CurrentMidi = v.TargetMidi
+                } else {
+                    v.CurrentMidi = vocal_slew(v.CurrentMidi, v.TargetMidi, w.GlideAlpha)
+                }
+            }
+            if v.Held {
+                var att = w.AttackAlpha
+                if v.Accent {
+                    att = math.min(1.0, att * 1.55)
+                }
+                v.Env = vocal_slew(v.Env, 1.0, att)
+            } else {
+                v.Env = vocal_slew(v.Env, 0.0, w.ReleaseAlpha)
+            }
+            v.ChiffEnv = v.ChiffEnv * w.ChiffDecay
+            v.ScoopCents = v.ScoopCents * w.ScoopDecay
+            if math.abs(v.ScoopCents) < 0.0001 {
+                v.ScoopCents = 0.0
+            }
+            v.VibTime = v.VibTime + inv
+            v.Age = v.Age + 1
+            if !v.Held && v.Env < 0.00001 {
+                v.Active = false
+                v.Env = 0.0
+                v.LastL = 0.0
+                v.LastR = 0.0
+                continue
+            }
+            if v.TickRem <= 0 {
+                let tick = &mut ticks[i]
+                if vocal_changed(&mut tick.Last, v.CurrentMidi, w.PressureSmooth, w.BrightSmooth) {
+                    wind_tick(tick, v, prof, t, model, fs, w.PressureSmooth, w.BrightSmooth)
+                }
+                // Recompute each step from the accumulated gain. The previous
+                // ramp may end one rounding unit away from its target.
+                for k in 1..21 {
+                    v.HarmStep[k] = (tick.Target[k] - v.HarmGain[k]) * (1.0 / 32.0)
+                }
+                v.TickRem = 32
+            }
+            v.TickRem = v.TickRem - 1
+            let env = vocal_vibrato(v.VibTime, prof.VibDelaySec, 0.28)
+            v.VibPhase = vocal_phase(v.VibPhase, prof.VibRateHz * inv)
+            let wave = vocal_table(&t.Sin, v.VibPhase)
+            v.DriftPhase = v.DriftPhase + 0.35 * inv
+            if v.DriftPhase >= 1.0 {
+                v.DriftPhase = v.DriftPhase - 1.0
+                v.Rng = vocal_random(v.Rng)
+                v.DriftTarget = vocal_noise(v.Rng)
+            }
+            v.DriftVal = vocal_slew(v.DriftVal, v.DriftTarget, 0.0005)
+            let cents = depth * env * wave + v.ScoopCents + v.DriftVal
+            let freq = math.min(vocal_pitch(v.CurrentMidi + cents * 0.01), 0.42 * fs)
+            v.Phase = vocal_phase(v.Phase, freq * inv)
+            let effort = vocal_unit(0.35 * v.VelNorm + 0.75 * w.PressureSmooth - 0.10)
+            let tone = wind_tone(v, prof, t, freq, fs, effort, w.BrightSmooth, w.AsymDCR)
+            var form = 0.0
+            for f in 0..4 {
+                let y = vocal_bandpass(&mut v.Formants[f], tone)
+                form = form + v.FGain[f] * y
+            }
+            let voiced = prof.DirectMix * tone + prof.FormantMix * form
+            v.Rng = vocal_random(v.Rng)
+            let noise = vocal_noise(v.Rng)
+            let chiff = vocal_bandpass(&mut v.ChiffBP, noise) * v.ChiffEnv * prof.ChiffGain * (0.35 + 0.95 * w.BreathSmooth)
+            var level = prof.BreathGain * w.BreathSmooth
+            if model == 3 || model == 4 {
+                level = level * (0.65 + 1.15 * (1.0 - effort))
+            }
+            var breath = vocal_bandpass(&mut v.BreathBP, noise) * level
+            if model == 0 {
+                breath = breath + (0.55 * level) * vocal_bandpass(&mut v.HaloBP, noise)
+            }
+            let sample = (voiced * v.Env + breath * v.Env + chiff) * v.VelAmp * press * (1.0 + trem * env * wave) * prof.OutTrim
+            v.LastL = sample * v.PanL
+            v.LastR = sample * v.PanR
+            l = l + v.LastL
+            r = r + v.LastR
+        }
+        if w.TailFrames > 0 {
+            l = l + w.TailL
+            r = r + w.TailR
+            w.TailL = w.TailL * w.TailDecay
+            w.TailR = w.TailR * w.TailDecay
+            w.TailFrames = w.TailFrames - 1
+        }
+        if w.SpreadSmooth > 0.000001 || w.Params.Spread > 0.0 {
+            let mid = 0.5 * (l + r)
+            let hp = (mid - w.SideHPPrev) + w.SideHPAlpha * w.SideHPOut
+            w.SideHPPrev = mid
+            w.SideHPOut = hp
+            let delayed = w.RoomBuf[(w.RoomIdx - w.RoomDelaySamp) & 127]
+            let input = hp - 0.42 * delayed
+            let side = (0.24 * w.SpreadSmooth) * (delayed + 0.42 * input)
+            w.RoomBuf[w.RoomIdx] = input
+            w.RoomIdx = (w.RoomIdx + 1) & 127
+            l = l + side
+            r = r - side
+        }
+        w.OutLP1L = vocal_slew(w.OutLP1L, l, w.OutLPAlpha)
+        w.OutLP1R = vocal_slew(w.OutLP1R, r, w.OutLPAlpha)
+        vocal_dc(&mut w.Dc, w.OutLP1L, w.OutLP1R)
+        left[frame] = vocal_output(w.Dc.OutL, w.Flush)
+        right[frame] = vocal_output(w.Dc.OutR, w.Flush)
+        w.Frames = w.Frames + 1
+        if w.Flush && (w.Frames & 255) == 0 {
+            wind_flush(w)
+        }
+    }
+}
+
+// Prime a choir note before the next block. This updates the formants
+// without advancing the control clock, desk phases or random streams.
+func PrepareChoirVoice(c: &mut ChoirState, slot: usize, prof: &ChoirProfile, t: &VocalTables) {
+    if slot >= c.Voices.len { return }
+    choir_tick(&mut c.Voices[slot], &c.Params, prof, t, c.SampleRate, c.WarmthSmooth, c.PressureSmooth)
+}
+
+// Set the harmonic amplitudes immediately on attack. Later control
+// ticks interpolate from these amplitudes. Retriggers retain the filter
+// histories of the sounding note.
+func PrepareWindVoice(w: &mut WindState, slot: usize, prof: &WindProfile, t: &VocalTables, fresh: bool) {
+    if slot >= w.Voices.len { return }
+    let v = &mut w.Voices[slot]
+    let fs = w.SampleRate
+    if fresh {
+        for i in 0..4 {
+            v.Formants[i] = FormantBandpass.{}
+            vocal_formant(&mut v.Formants[i], prof.FormFreq[i], prof.FormBW[i], fs)
+        }
+        v.ChiffBP = FormantBandpass.{}
+        v.BreathBP = FormantBandpass.{}
+        v.HaloBP = FormantBandpass.{}
+        vocal_formant(&mut v.ChiffBP, prof.ChiffFreqHz, prof.ChiffBWHz, fs)
+        vocal_formant(&mut v.BreathBP, prof.BreathFreqHz, prof.BreathBWHz, fs)
+        vocal_formant(&mut v.HaloBP, 880.0, 260.0, fs)
+    }
+    var tick: WindTick
+    wind_tick(&mut tick, v, prof, t, w.Params.Model, fs, w.PressureSmooth, w.BrightSmooth)
+    for i in 1..21 {
+        v.HarmGain[i] = tick.Target[i]
+        v.HarmStep[i] = 0.0
+    }
+}

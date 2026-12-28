@@ -105,7 +105,7 @@ func capacity() -> bool {
     let prefix = b"tempo 120\ninstrument osc { voice mono { out = sine(pitch) * velocity * 0.2 } }\n"
     let take = b"track mic00 audio {}\n"
     let note = b"pattern p000 { a4 - - - - - - - - - - - - - - - }\n"
-    let lead = b"track lead osc {}\nscene listen { lead = p127 }\nsong { listen }\n"
+    let lead = b"fx key comp { sidechain = mic16 }\nfx duck comp { sidechain = sfx }\nbus music { insert = duck }\ntrack lead osc { insert = key }\nscene listen { lead = p127 }\nsong { listen }\n"
     var score: [10000]u8
     var n = prefix.len
     for j in 0..n { score[j] = prefix[j] }
@@ -125,6 +125,8 @@ func capacity() -> bool {
     for j in 0..lead.len { score[n + j] = lead[j] }
     n += lead.len
     if !compile_probe(score[..n], 48000) || schedule.Tracks() != 32 || schedule.Count(31) == 0 { return false }
+    if !schedule.HasKeys() || schedule.TrackInsert(31, 0).Sidechain != 17 { return false }
+    if schedule.Music().Stage.Sidechain <= 32 { return false }
     var opts = engine.Defaults()
     opts.Bits = 16
     opts.Tail = 0

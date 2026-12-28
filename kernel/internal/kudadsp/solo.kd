@@ -1,0 +1,880 @@
+// The caller passes spans between events and denormal sweeps. Voices add
+// to the frame buffer in slot order. A shared room processes the sum.
+pkg solodsp
+
+import std.math
+
+@repr(c)
+struct Controls {
+    Tone: f64
+    Body: f64
+    Vibrato: f64
+    Expression: f64
+    Width: f64
+    Pressure: f64
+    Bend: f64
+}
+
+@repr(c)
+struct Smoothing {
+    Param: f64
+    Pressure: f64
+    Bend: f64
+    Offset: f64
+    RoomActive: bool
+}
+
+@repr(c)
+struct Frame {
+    Tone: f64
+    Body: f64
+    Vibrato: f64
+    Expression: f64
+    Width: f64
+    Pressure: f64
+    Bend: f64
+    Left: f64
+    Right: f64
+}
+
+func clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    return x
+}
+
+@assert_fact(allocates == none)
+@export("solo_controls")
+func SoloControls(s: &mut Controls, target: &Controls, a: &Smoothing, frames: []mut Frame) {
+    let bend = clamp(target.Bend+100.0*a.Offset, -2400.0, 2400.0)
+    var room = a.RoomActive
+    for i in 0..frames.len {
+        s.Tone = s.Tone+a.Param*(target.Tone-s.Tone)
+        s.Body = s.Body+a.Param*(target.Body-s.Body)
+        s.Vibrato = s.Vibrato+a.Param*(target.Vibrato-s.Vibrato)
+        s.Expression = s.Expression+a.Param*(target.Expression-s.Expression)
+        s.Width = s.Width+a.Param*(target.Width-s.Width)
+        s.Pressure = s.Pressure+a.Pressure*(target.Pressure-s.Pressure)
+        s.Bend = s.Bend+a.Bend*(bend-s.Bend)
+        frames[i].Tone = s.Tone
+        frames[i].Body = s.Body
+        frames[i].Vibrato = s.Vibrato
+        frames[i].Expression = s.Expression
+        frames[i].Width = s.Width
+        frames[i].Pressure = s.Pressure
+        frames[i].Bend = s.Bend
+        frames[i].Left = 0.0
+        frames[i].Right = 0.0
+        // The strings see the last nonzero width before the room closes.
+        if s.Width > 1.0e-7 || target.Width > 0.0 {
+            room = true
+        } else if room {
+            s.Width = 0.0
+            room = false
+        }
+    }
+}
+
+@repr(c)
+struct Voice {
+    Current: f64
+    Target: f64
+    Glide: f64
+    VibPhase: f64
+    VibTime: f64
+    PanL: f64
+    PanR: f64
+    TargetL: f64
+    TargetR: f64
+    LastL: f64
+    LastR: f64
+    Age: u64
+    Tick: u32
+    Rng: u32
+    Active: bool
+    Held: bool
+}
+
+func advance(v: &mut Voice, alpha: f64, threshold: f64) {
+    v.PanL = v.PanL+alpha*(v.TargetL-v.PanL)
+    v.PanR = v.PanR+alpha*(v.TargetR-v.PanR)
+    if v.Current != v.Target {
+        let d = v.Target-v.Current
+        if v.Glide >= 0.9999 || math.abs(d) < threshold {
+            v.Current = v.Target
+        } else {
+            v.Current = v.Current+v.Glide*d
+        }
+    }
+}
+
+func next_rng(state: u32) -> u32 {
+    var x = state
+    if x == 0 { x = 0x6d2b79f5 }
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    return x
+}
+
+func noise(x: u32) -> f64 {
+    return (x as i32 as f64)*4.656612873077393e-10
+}
+
+func sine(table: &[2049]f64, phase: f64) -> f64 {
+    let pos = phase*2048.0
+    // Scaling by 2^11 preserves the fractional phase. Masking the
+    // table index also wraps harmonics spanning several whole cycles.
+    let idx = pos as u32
+    let i = (idx&2047) as usize
+    let a = table[i]
+    return a+(pos-(idx as f64))*(table[i+1]-a)
+}
+
+func vibrato(time: f64, delay: f64, ramp: f64) -> f64 {
+    if time <= delay { return 0.0 }
+    let t = (time-delay)/ramp
+    if t >= 1.0 { return 1.0 }
+    return t*t*(3.0-2.0*t)
+}
+
+@repr(c)
+struct Biquad {
+    B0: f64
+    B1: f64
+    B2: f64
+    A1: f64
+    A2: f64
+    Z1: f64
+    Z2: f64
+}
+
+func filter(b: &mut Biquad, x: f64) -> f64 {
+    let y = b.B0*x+b.Z1
+    b.Z1 = b.B1*x-b.A1*y+b.Z2
+    b.Z2 = b.B2*x-b.A2*y
+    return y
+}
+
+@repr(c)
+struct Formant {
+    B0: f64
+    A1: f64
+    A2: f64
+    X1: f64
+    X2: f64
+    Y1: f64
+    Y2: f64
+}
+
+func formant(s: &mut Formant, x: f64) -> f64 {
+    let y = s.B0*(x-s.X2)+s.A1*s.Y1+s.A2*s.Y2
+    s.X2 = s.X1
+    s.X1 = x
+    s.Y2 = s.Y1
+    s.Y1 = y
+    return y
+}
+
+@repr(c)
+struct Bow {
+    Gain: [49]f64
+    Step: [49]f64
+    BiteFilter: Formant
+    RosinFilter: Formant
+    Envelope: f64
+    Bite: f64
+    Scoop: f64
+    Phase: f64
+    DriftPhase: f64
+    DriftTarget: f64
+    Drift: f64
+    Level: f64
+    LevelTarget: f64
+    DCIn: f64
+    DCOut: f64
+    Count: u32
+}
+
+@repr(c)
+struct BowParams {
+    Rate: f64
+    Smooth: f64
+    Attack: f64
+    Release: f64
+    BiteDecay: f64
+    ScoopDecay: f64
+    DCPole: f64
+    Velocity: f64
+    VibRate: f64
+    VibDelay: f64
+    VibRamp: f64
+    VibDepth: f64
+    Tremolo: f64
+    Beta: f64
+    BetaSpan: f64
+    Cutoff: f64
+    CutoffSpan: f64
+    Rolloff: f64
+    Fundamental: f64
+    Second: f64
+    BiteGain: f64
+    RosinGain: f64
+    Drive: f64
+    Accent: bool
+}
+
+// Keep the target spectrum local to a span. A stationary bow still
+// interpolates its gains on each tick, including the rounding residual.
+struct Spectrum {
+    Target: [49]f64
+    Weight: [49]f64
+    Shape: [49]f64
+    Shaped: u32
+    Frequency: f64
+    Brightness: f64
+    Cutoff: f64
+}
+
+func spectrum(s: &mut Spectrum, p: &BowParams, freq: f64, bright: f64, cutoff: f64, count: usize) {
+    if s.Frequency == freq && s.Brightness == bright && s.Cutoff == cutoff { return }
+    if s.Brightness != bright { s.Shaped = 0 }
+    s.Frequency = freq
+    s.Brightness = bright
+    s.Cutoff = cutoff
+    let beta = clamp(p.Beta-p.BetaSpan*(bright-0.5), 0.065, 0.175)
+    let start = 0.33*p.Rate
+    let span = 0.07*p.Rate
+    var total = 0.0
+    for k in 1..(count+1) {
+        let f = k as f64
+        let hz = freq*f
+        var weight = 1.0
+        if hz > start {
+            let u = (hz-start)/span
+            if u >= 1.0 { weight = 0.0 }
+            else { weight = 0.5*(1.0+math.CosRadiansF64(3.141592653589793*u)) }
+        }
+        var a = p.Fundamental
+        if k > 1 {
+            // The bow contact comb stays fixed while the bite changes
+            // the high-frequency rolloff. Compute new partials on demand.
+            if k > (s.Shaped as usize) {
+                let comb = 0.44+0.56*math.abs(math.SinRadiansF64(3.141592653589793*f*beta))
+                if k == 2 {
+                    s.Shape[k] = (0.56+p.Second*(0.4+0.6*bright))*comb
+                } else {
+                    if s.Weight[k] == 0.0 { s.Weight[k] = 1.0/math.PowF64(f, 0.96) }
+                    s.Shape[k] = s.Weight[k]*comb
+                }
+                s.Shaped = k as u32
+            }
+            let roll = 1.0/(1.0+math.PowF64(f/cutoff, p.Rolloff))
+            a = s.Shape[k]*roll
+        }
+        if (k&1) == 0 { a = -a }
+        s.Target[k] = a*weight
+        total = total+math.abs(s.Target[k])
+    }
+    if total > 3.1 {
+        let scale = 3.1/total
+        for k in 1..(count+1) { s.Target[k] = s.Target[k]*scale }
+    }
+    for k in (count+1)..49 { s.Target[k] = 0.0 }
+}
+
+func bow_tick(b: &mut Bow, s: &mut Spectrum, p: &BowParams, note: f64, f: &Frame) {
+    let pitch = note+f.Bend*0.01
+    let freq = clamp(440.0*math.Exp2ChebyshevF64((pitch-69.0)/12.0), 24.0, 0.40*p.Rate)
+    var effort = clamp(0.24*p.Velocity+0.86*f.Pressure-0.08, 0.0, 1.0)
+    if p.Accent { effort = clamp(effort+0.10, 0.0, 1.0) }
+    let bright = clamp(0.62*effort+0.42*f.Tone+0.14*(f.Expression-0.5)-0.06, 0.0, 1.0)
+    let cutoff = p.Cutoff+p.CutoffSpan*(bright+0.35*b.Bite*f.Expression)
+    let n = clamp(0.40*p.Rate/freq, 1.0, 48.0) as usize
+    b.Count = n as u32
+    spectrum(s, p, freq, bright, cutoff, n)
+    for k in 1..49 { b.Step[k] = (s.Target[k]-b.Gain[k])*0.0625 }
+}
+
+func bow_tone(b: &mut Bow, p: &BowParams, table: &[2049]f64, freq: f64, pressure: f64) -> f64 {
+    var low = 0.0
+    var high = 0.0
+    let limit = 0.036*p.Rate
+    for k in 1..((b.Count as usize)+1) {
+        let gain = b.Gain[k]+b.Step[k]
+        b.Gain[k] = gain
+        if gain == 0.0 { continue }
+        let harmonic = k as f64
+        let x = gain*sine(table, b.Phase*harmonic)
+        if k <= 3 && freq*harmonic <= limit { low = low+x }
+        else { high = high+x }
+    }
+    if p.Drive > 0.0 && low != 0.0 {
+        let taper = clamp((0.014*p.Rate-freq)/(0.008*p.Rate), 0.0, 1.0)
+        if taper > 0.0 {
+            let effort = clamp(0.35*p.Velocity+0.75*pressure-0.10, 0.0, 1.0)
+            let drive = 1.0+0.45*p.Drive*taper*effort
+            let x = (math.TanhPadeF64(0.5*low*drive)/drive)*2.0
+            b.DCOut = (x-b.DCIn)+p.DCPole*b.DCOut
+            b.DCIn = x
+            return b.DCOut+high
+        }
+        b.DCIn = b.DCIn*p.DCPole
+        b.DCOut = b.DCOut*p.DCPole
+    }
+    return low+high
+}
+
+@assert_fact(allocates == none)
+@export("solo_bow")
+func SoloBow(v: &mut Voice, b: &mut Bow, p: &BowParams, table: &[2049]f64, frames: []mut Frame) {
+    if !v.Active { return }
+    var cache: Spectrum
+    let dt = 1.0/p.Rate
+    var attack = p.Attack
+    if p.Accent { attack = math.min(1.0, attack*1.55) }
+    for i in 0..frames.len {
+        b.Level = b.Level+p.Smooth*(b.LevelTarget-b.Level)
+        advance(v, p.Smooth, 1.0e-4)
+        if v.Held { b.Envelope = b.Envelope+attack*(1.0-b.Envelope) }
+        else { b.Envelope = b.Envelope+p.Release*(0.0-b.Envelope) }
+        b.Bite = b.Bite*p.BiteDecay
+        if b.Bite < 1.0e-7 { b.Bite = 0.0 }
+        b.Scoop = b.Scoop*p.ScoopDecay
+        if math.abs(b.Scoop) < 1.0e-4 { b.Scoop = 0.0 }
+        v.VibTime = v.VibTime+dt
+        v.Age = v.Age+1
+        if !v.Held && b.Envelope < 1.0e-6 && b.Bite == 0.0 {
+            v.Active = false
+            break
+        }
+        if v.Tick == 0 {
+            bow_tick(b, &mut cache, p, v.Current, &frames[i])
+            v.Tick = 16
+        }
+        v.Tick = v.Tick-1
+        let env = vibrato(v.VibTime, p.VibDelay, p.VibRamp)
+        b.DriftPhase = b.DriftPhase+0.42*dt
+        if b.DriftPhase >= 1.0 {
+            b.DriftPhase = b.DriftPhase-1.0
+            v.Rng = next_rng(v.Rng)
+            b.DriftTarget = noise(v.Rng)
+        }
+        b.Drift = b.Drift+0.0004*(b.DriftTarget-b.Drift)
+        let vib_rate = p.VibRate*(1.0+0.025*b.Drift)
+        v.VibPhase = v.VibPhase+vib_rate*dt
+        if v.VibPhase >= 1.0 { v.VibPhase = v.VibPhase-1.0 }
+        let vib = sine(table, v.VibPhase)
+        let amount = frames[i].Vibrato
+        let cents = p.VibDepth*amount*env*vib+b.Scoop+0.65*amount*b.Drift+frames[i].Bend
+        let midi = v.Current+cents*0.01
+        let freq = clamp(440.0*math.Exp2ChebyshevF64((midi-69.0)/12.0), 20.0, 0.40*p.Rate)
+        b.Phase = b.Phase+freq*dt
+        if b.Phase >= 1.0 { b.Phase = b.Phase-1.0 }
+        let pressure = frames[i].Pressure
+        let tone = bow_tone(b, p, table, freq, pressure)
+        v.Rng = next_rng(v.Rng)
+        let n = noise(v.Rng)
+        var bite = 0.0
+        let expression = frames[i].Expression
+        if b.Bite > 0.0 {
+            let gain = p.BiteGain*(0.08+1.35*expression)
+            bite = formant(&mut b.BiteFilter, n)*b.Bite*gain
+        }
+        let level = p.RosinGain*expression*(0.45+0.75*pressure)
+        let rosin = formant(&mut b.RosinFilter, n)*level
+        let tremolo = 1.0+p.Tremolo*amount*env*vib
+        let x = (tone*b.Envelope+rosin*b.Envelope+bite)*b.Level*(0.34+1.32*pressure)*tremolo
+        v.LastL = x*v.PanL
+        v.LastR = x*v.PanR
+        frames[i].Left = frames[i].Left+v.LastL
+        frames[i].Right = frames[i].Right+v.LastR
+    }
+}
+
+@repr(c)
+struct ChamberMode {
+    B1: f64
+    B2: f64
+    Scale: f64
+    Y1: f64
+    Y2: f64
+}
+
+@repr(c)
+struct Chamber {
+    ModesL: [5]ChamberMode
+    ModesR: [5]ChamberMode
+    HPL: Biquad
+    HPR: Biquad
+    Prev1L: f64
+    Prev1R: f64
+    Prev2L: f64
+    Prev2R: f64
+    LPAlpha: f64
+    LPL: f64
+    LPR: f64
+    SidePrev: f64
+    SideOut: f64
+    TailL: f64
+    TailR: f64
+    DCInL: f64
+    DCInR: f64
+    DCOutL: f64
+    DCOutR: f64
+    Frames: u64
+    RoomIndex: u32
+    RoomActive: bool
+}
+
+@repr(c)
+struct ChamberParams {
+    Rate: f64
+    Tilt: f64
+    SideAlpha: f64
+    TailDecay: f64
+    Pole: f64
+    Width: f64
+    Dry: f64
+    Body: f64
+    Scale: f64
+    Trim: f64
+    RoomDelay: u32
+    Bowed: bool
+    Flush: bool
+}
+
+func resonate(m: &mut ChamberMode, x: f64) -> f64 {
+    let y = m.Scale*x+m.B1*m.Y1+m.B2*m.Y2
+    m.Y2 = m.Y1
+    m.Y1 = y
+    return y
+}
+
+func ceiling(x: f64, flush: bool) -> f32 {
+    var y = x
+    if x > 0.80 { y = 0.80+0.14*math.TanhPadeF64((x-0.80)*7.142857142857143) }
+    if x < -0.80 { y = -0.80+0.14*math.TanhPadeF64((x+0.80)*7.142857142857143) }
+    if flush { return math.FlushSubnormalF32(y as f32) }
+    return y as f32
+}
+
+@assert_fact(allocates == none)
+@export("solo_mix")
+func SoloMix(s: &mut Chamber, p: &ChamberParams, room: &mut [128]f64, frames: []Frame,
+             left: []mut f32, right: []mut f32) {
+    for i in 0..frames.len {
+        if (s.Frames&15) == 0 {
+            var tilt = 0.0
+            if p.Bowed { tilt = 1.35*(frames[i].Pressure-0.5) }
+            let freq = p.Tilt*math.Exp2F64(1.35*(frames[i].Tone-0.55)+tilt)
+            let cutoff = clamp(freq, 950.0, 0.43*p.Rate)
+            s.LPAlpha = 1.0-math.ExpF64(-6.283185307179586*(cutoff/p.Rate))
+        }
+        var l = frames[i].Left
+        var r = frames[i].Right
+        if math.abs(s.TailL)+math.abs(s.TailR) > 1.0e-8 {
+            l = l+s.TailL
+            r = r+s.TailR
+            s.TailL = s.TailL*p.TailDecay
+            s.TailR = s.TailR*p.TailDecay
+        } else {
+            s.TailL = 0.0
+            s.TailR = 0.0
+        }
+        let dl = l-s.Prev2L
+        let dr = r-s.Prev2R
+        s.Prev2L = s.Prev1L
+        s.Prev2R = s.Prev1R
+        s.Prev1L = l
+        s.Prev1R = r
+        var bl = 0.0
+        var br = 0.0
+        for j in 0..5 {
+            bl = bl+resonate(&mut s.ModesL[j], dl)
+            br = br+resonate(&mut s.ModesR[j], dr)
+        }
+        let wet = p.Body*(0.15+1.55*frames[i].Body)
+        let dry = p.Dry*(1.14-0.26*frames[i].Body)
+        l = filter(&mut s.HPL, l*dry+bl*wet)
+        r = filter(&mut s.HPR, r*dry+br*wet)
+        let mid = 0.5*(l+r)
+        let side = 0.5*(l-r)
+        var air = 0.0
+        var width = frames[i].Width
+        if width > 1.0e-7 || p.Width > 0.0 {
+            let hp = (mid-s.SidePrev)+p.SideAlpha*s.SideOut
+            s.SidePrev = mid
+            s.SideOut = hp
+            let pos = s.RoomIndex as usize
+            let delay = (pos+128-(p.RoomDelay as usize))&127
+            let x = room[delay]
+            let input = hp-0.42*x
+            room[pos] = input
+            air = 0.26*(x+0.42*input)
+            s.RoomIndex = (s.RoomIndex+1)&127
+            s.RoomActive = true
+        } else if s.RoomActive {
+            for j in 0..128 { room[j] = 0.0 }
+            s.SidePrev = 0.0
+            s.SideOut = 0.0
+            s.RoomIndex = 0
+            width = 0.0
+            s.RoomActive = false
+        }
+        let wide = (side+air)*(width*p.Scale)
+        let out_l = (mid+wide)*p.Trim
+        let out_r = (mid-wide)*p.Trim
+        s.LPL = s.LPL+s.LPAlpha*(out_l-s.LPL)
+        s.LPR = s.LPR+s.LPAlpha*(out_r-s.LPR)
+        s.DCOutL = (s.LPL-s.DCInL)+p.Pole*s.DCOutL
+        s.DCOutR = (s.LPR-s.DCInR)+p.Pole*s.DCOutR
+        s.DCInL = s.LPL
+        s.DCInR = s.LPR
+        left[i] = ceiling(s.DCOutL, p.Flush)
+        right[i] = ceiling(s.DCOutR, p.Flush)
+        s.Frames = s.Frames+1
+    }
+}
+
+// Each plucked course has independent delay and dispersion state. Paired
+// strings share the same pluck at a fixed relative level.
+@repr(c)
+struct Course {
+    Delay: f64
+    Step: f64
+    LP: f64
+    APX: f64
+    APY: f64
+}
+
+@repr(c)
+struct World {
+    A: Course
+    B: Course
+    Low1: Biquad
+    Low2: Biquad
+    Band1: Formant
+    Band2: Formant
+    Frequency: f64
+    Period: f64
+    Pole: f64
+    Gain: f64
+    Stiffness: f64
+    Pluck: f64
+    Texture: f64
+    Alpha: f64
+    LP1: f64
+    LP2: f64
+    Previous: f64
+    Click: f64
+    ClickDecay: f64
+    ClickHP: f64
+    ClickLP: f64
+    HPAlpha: f64
+    LPAlpha: f64
+    ThumpQ: f64
+    ThumpP: f64
+    ThumpC: f64
+    ThumpS: f64
+    ThumpR: f64
+    JawIn: f64
+    JawOut: f64
+    JawEnv: f64
+    Peak: f64
+    Pos: u32
+    PluckPos: u32
+    PluckFrames: u32
+    CueRng: u32
+    ReleaseAge: u32
+    Dual: bool
+}
+
+@repr(c)
+struct WorldParams {
+    Rate: f64
+    Smooth: f64
+    DCPole: f64
+    Detune: f64
+    PairGain: f64
+    PairPan: f64
+    Stiffness: f64
+    Sustain: f64
+    Cutoff: f64
+    Beta: f64
+    Comb: f64
+    Jawari: f64
+    VibRate: f64
+    VibDelay: f64
+    VibDepth: f64
+    ReleaseMs: f64
+    Reference: f64
+}
+
+struct Tuning {
+    Pitch: f64
+    Tone: f64
+    Pressure: f64
+    RatioA: f64
+    RatioB: f64
+    TargetA: f64
+    TargetB: f64
+}
+
+func lowpass(b: &mut Biquad, sn: f64, cs: f64, q: f64) {
+    let alpha = sn/(2.0*q)
+    let norm = 1.0/(1.0+alpha)
+    let d = 1.0-cs
+    b.B0 = d*0.5*norm
+    b.B1 = d*norm
+    b.B2 = b.B0
+    b.A1 = -2.0*cs*norm
+    b.A2 = (1.0-alpha)*norm
+}
+
+func phase_delay(w: f64, pole: f64, stiffness: f64, sn: f64, cs: f64) -> f64 {
+    let lp = math.AtanRadiansF64(pole*sn/math.max(1.0e-9, 1.0-pole*cs))/w
+    var ap = 0.0
+    if stiffness != 0.0 {
+        ap = 1.0-(2.0/w)*math.AtanRadiansF64(stiffness*sn/math.max(1.0e-9, 1.0+stiffness*cs))
+    }
+    return lp+ap
+}
+
+func tune(w: &mut World, p: &WorldParams, t: &mut Tuning, held: bool) {
+    let rate = p.Rate
+    let freq = clamp(440.0*math.Exp2F64((t.Pitch-69.0)/12.0), 26.0, 0.24*rate)
+    w.Frequency = freq
+    w.Period = rate/freq
+    var cutoff = (p.Cutoff+3.4*freq)*math.Exp2F64((t.Tone-0.55)*1.95)
+    if !held { cutoff = cutoff*0.34 }
+    cutoff = math.min(0.42*rate, math.max(freq*4.5, cutoff))
+    let pole = math.min(0.96, math.ExpF64(-6.283185307179586*cutoff/rate))
+    w.Pole = pole
+    let ratio = freq/420.0
+    var k = p.Stiffness*(1.0/(1.0+ratio*ratio))
+    if k < -0.18 { k = -0.18 } else if k > -1.0e-4 { k = 0.0 }
+    w.Stiffness = k
+
+    let a = freq*t.RatioA
+    let wa = 6.283185307179586*a/rate
+    let ta = math.SinCosF64(wa)
+    t.TargetA = clamp(rate/a-phase_delay(wa, pole, k, ta.sin, ta.cos), 2.0, 4092.0)
+    if w.Dual {
+        let b = freq*t.RatioB
+        let wb = 6.283185307179586*b/rate
+        let tb = math.SinCosF64(wb)
+        t.TargetB = clamp(rate/b-phase_delay(wb, pole, k, tb.sin, tb.cos), 2.0, 4092.0)
+    }
+    if p.Jawari > 0.0 {
+        let hi = 0.080*rate
+        let fc = clamp(freq*10.0, math.min(1100.0, hi), hi)
+        let trig = math.SinCosF64(6.283185307179586*fc/rate)
+        lowpass(&mut w.Low1, trig.sin, trig.cos, 0.54119610)
+        lowpass(&mut w.Low2, trig.sin, trig.cos, 1.30656296)
+    }
+    var decay = 0.0
+    if held {
+        let reg = clamp(math.Exp2F64((p.Reference-t.Pitch)/34.0), 0.40, 1.55)
+        decay = clamp(p.Sustain*reg*(0.85+0.30*t.Pressure), 0.12, 10.0)
+    } else {
+        decay = math.max(0.025, p.ReleaseMs*0.001)
+    }
+    let den = math.max(1.0e-9, 1.0+pole*pole-2.0*pole*ta.cos)
+    let mag = math.max(0.70, math.sqrt((1.0-pole)*(1.0-pole)/den))
+    w.Gain = clamp(math.ExpF64(-6.907755/(freq*decay))/mag, 0.10, 0.9995)
+}
+
+// Lagrange coefficients depend on the delay, independently of the
+// write head. Retune the tap when a pitch glide moves it.
+struct Tap {
+    Offset: u32
+    Minus: f64
+    Center: f64
+    Plus: f64
+    Last: f64
+}
+
+func position(t: &mut Tap, delay: f64) {
+    let d = clamp(delay, 2.0, 4092.0)
+    let n = d as usize
+    let f = d-(n as f64)
+    let fm1 = f-1.0
+    let fm2 = f-2.0
+    let fp1 = f+1.0
+    t.Offset = (4096-n) as u32
+    t.Minus = -f*fm1*fm2*0.16666666666666666
+    t.Center = fp1*fm1*fm2*0.5
+    t.Plus = -fp1*f*fm2*0.5
+    t.Last = fp1*f*fm1*0.16666666666666666
+}
+
+func delayed(ring: &[4096]f32, pos: usize, t: &Tap) -> f64 {
+    let base = pos+(t.Offset as usize)
+    let xm = ring[(base+1)&4095] as f64
+    let x0 = ring[base&4095] as f64
+    let x1 = ring[(base-1)&4095] as f64
+    let x2 = ring[(base-2)&4095] as f64
+    return (t.Minus*xm+t.Center*x0)+(t.Plus*x1+t.Last*x2)
+}
+
+func course(c: &mut Course, ring: &mut [4096]f32, pos: usize, pole: f64, k: f64, gain: f64, exc: f64, tap: &mut Tap, comb: &Tap, depth: f64) -> f64 {
+    if c.Step != 0.0 {
+        c.Delay = c.Delay+c.Step
+        position(tap, c.Delay)
+    }
+    let x = delayed(ring, pos, tap)
+    c.LP = (1.0-pole)*x+pole*c.LP
+    var loop_out = c.LP
+    if k != 0.0 {
+        loop_out = k*c.LP+c.APX-k*c.APY
+        c.APX = c.LP
+        c.APY = loop_out
+    }
+    let fb = gain*loop_out+exc
+    ring[pos] = fb as f32
+    return fb-0.62*exc-depth*delayed(ring, pos, comb)
+}
+
+func pluck(v: &mut Voice, w: &mut World) -> f64 {
+    let u = ((w.PluckPos as f64)+0.5)/(w.PluckFrames as f64)
+    let half = math.SinRadiansF64(3.141592653589793*u)
+    let window = half*half
+    v.Rng = next_rng(v.Rng)
+    w.LP1 = w.LP1+w.Alpha*(noise(v.Rng)-w.LP1)
+    w.LP2 = w.LP2+w.Alpha*(w.LP1-w.LP2)
+    let tex = (w.LP2-0.85*w.Previous)*window
+    w.Previous = w.LP2
+    w.PluckPos = w.PluckPos+1
+    return ((1.0-w.Texture)*window+w.Texture*(tex*2.6))*w.Pluck
+}
+
+func jawari(w: &mut World, p: &WorldParams, f: &Frame, x: f64) -> f64 {
+    let y = filter(&mut w.Low1, x)
+    let low = filter(&mut w.Low2, y)
+    let taper = clamp((980.0-w.Frequency)/720.0, 0.16, 1.0)
+    w.JawEnv = w.JawEnv+0.0025*(math.abs(low)-w.JawEnv)
+    let u = clamp(low/(0.08+1.35*w.JawEnv), -1.15, 1.15)
+    let u2 = u*u
+    let raw = (0.92*u2+0.58*(u2*u))*w.JawEnv
+    w.JawOut = raw-w.JawIn+p.DCPole*w.JawOut
+    w.JawIn = raw
+    let dc = w.JawOut
+    let out = 0.85*formant(&mut w.Band1, dc)+0.65*formant(&mut w.Band2, dc)+0.32*dc
+    let gain = p.Jawari*taper*(0.06+1.65*f.Expression)*(0.55+0.75*f.Tone)
+    return out*gain
+}
+
+func attack_cue(w: &mut World, age: u64) -> f64 {
+    var x = 0.0
+    if w.Click > 1.0e-7 {
+        w.CueRng = next_rng(w.CueRng)
+        let click = noise(w.CueRng)*w.Click
+        w.ClickHP = w.ClickHP+w.HPAlpha*(click-w.ClickHP)
+        w.ClickLP = w.ClickLP+w.LPAlpha*(click-w.ClickHP-w.ClickLP)
+        var gain = 1.0
+        if age < 4 { gain = ((age+1) as f64)*0.25 }
+        x = w.ClickLP*gain
+        w.Click = w.Click*w.ClickDecay
+    } else {
+        w.Click = 0.0
+    }
+    if w.ThumpP != 0.0 || w.ThumpQ != 0.0 {
+        let q = w.ThumpC*w.ThumpQ+w.ThumpS*w.ThumpP
+        let r = w.ThumpC*w.ThumpP-w.ThumpS*w.ThumpQ
+        w.ThumpQ = q*w.ThumpR
+        w.ThumpP = r*w.ThumpR
+        if math.abs(w.ThumpQ)+math.abs(w.ThumpP) < 1.0e-7 {
+            w.ThumpQ = 0.0
+            w.ThumpP = 0.0
+        }
+        x = x+w.ThumpQ
+    }
+    return x
+}
+
+func world_tick(v: &Voice, w: &mut World, p: &WorldParams, f: &Frame, table: &[2049]f64, t: &mut Tuning) {
+    var cents = 0.0
+    if f.Vibrato > 1.0e-5 && v.VibTime > p.VibDelay {
+        let env = vibrato(v.VibTime, p.VibDelay, 0.24)
+        cents = p.VibDepth*f.Vibrato*env*sine(table, v.VibPhase)
+    }
+    let midi = v.Current+(f.Bend+cents)*0.01
+    if t.TargetA == 0.0 || t.Pitch != midi || t.Tone != f.Tone || t.Pressure != f.Pressure {
+        t.Pitch = midi
+        t.Tone = f.Tone
+        t.Pressure = f.Pressure
+        tune(w, p, t, v.Held)
+    }
+    w.A.Step = (t.TargetA-w.A.Delay)*0.0625
+    if w.Dual { w.B.Step = (t.TargetB-w.B.Delay)*0.0625 }
+}
+
+@assert_fact(allocates == none)
+@export("solo_world")
+func SoloWorld(v: &mut Voice, w: &mut World, p: &WorldParams, table: &[2049]f64, a: &mut [4096]f32, b: &mut [4096]f32, frames: []mut Frame) {
+    if !v.Active { return }
+    let dt = 1.0/p.Rate
+    var tap_a: Tap
+    var tap_b: Tap
+    var comb: Tap
+    position(&mut tap_a, w.A.Delay)
+    if w.Dual { position(&mut tap_b, w.B.Delay) }
+    position(&mut comb, w.Period*p.Beta)
+    var t: Tuning
+    t.RatioA = 1.0
+    t.RatioB = 1.0
+    if w.Dual && p.Detune > 0.0 {
+        let r = p.PairGain
+        let product = p.Detune*r
+        let offset = 0.5*(product/(1.0-r)-product/(1.0+r))
+        t.RatioA = math.Exp2F64(offset/1200.0)
+        t.RatioB = math.Exp2F64((offset+p.Detune)/1200.0)
+    }
+    for i in 0..frames.len {
+        advance(v, p.Smooth, 1.0e-5)
+        v.VibTime = v.VibTime+dt
+        v.VibPhase = v.VibPhase+p.VibRate*dt
+        if v.VibPhase >= 1.0 { v.VibPhase = v.VibPhase-1.0 }
+        if v.Tick == 0 {
+            let prev = w.Period
+            world_tick(v, w, p, &frames[i], table, &mut t)
+            if prev != w.Period { position(&mut comb, w.Period*p.Beta) }
+            v.Tick = 16
+        }
+        v.Tick = v.Tick-1
+        var exc = 0.0
+        if w.PluckPos < w.PluckFrames { exc = pluck(v, w) }
+        let pos = w.Pos as usize
+        let x = course(&mut w.A, a, pos, w.Pole, w.Stiffness, w.Gain, exc, &mut tap_a, &comb, p.Comb)
+        var y = 0.0
+        if w.Dual {
+            y = course(&mut w.B, b, pos, w.Pole, w.Stiffness, w.Gain, exc*p.PairGain, &mut tap_b, &comb, p.Comb)
+        }
+        w.Pos = (w.Pos+1)&4095
+        var shimmer = 0.0
+        if p.Jawari > 0.0 { shimmer = jawari(w, p, &frames[i], x) }
+        let cue = attack_cue(w, v.Age)
+        var l = x+shimmer+cue
+        var r = l
+        if w.Dual {
+            let spread = p.PairPan*frames[i].Width
+            l = x*(1.0+spread)+y*(1.0-spread)+cue
+            r = x*(1.0-spread)+y*(1.0+spread)+cue
+        }
+        let peak = math.max(math.abs(l), math.abs(r))
+        if peak > w.Peak { w.Peak = peak } else { w.Peak = w.Peak*0.9992 }
+        v.LastL = l*v.PanL
+        v.LastR = r*v.PanR
+        v.Age = v.Age+1
+        if !v.Held { w.ReleaseAge = w.ReleaseAge+1 }
+        if w.PluckPos >= w.PluckFrames && w.Peak < 1.0e-6 && w.Click == 0.0 && w.ThumpP == 0.0 && w.ThumpQ == 0.0 {
+            if (!v.Held && w.ReleaseAge > ((0.08*p.Rate) as u32)) || v.Age > ((12.0*p.Rate) as u64) {
+                v.Active = false
+                break
+            }
+        }
+        frames[i].Left = frames[i].Left+v.LastL
+        frames[i].Right = frames[i].Right+v.LastR
+    }
+}

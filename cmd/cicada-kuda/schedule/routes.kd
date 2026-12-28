@@ -7,6 +7,9 @@ import (
     lib.text
 )
 
+// Track sidechains use one-based indices. Reserve the next index for SFX.
+const SfxKey: usize = 33
+
 struct TrackRoute {
     Group: usize,
     Count: usize,
@@ -442,7 +445,7 @@ func bind_routes() -> bool {
         if (p.Kind == Comp || p.Kind == Gate || p.Kind == Eq) && p.Sidechain != 0 {
             let name = source_text(p.Sidechain)
             if name == "sfx" {
-                effects[i].Params.Sidechain = 17
+                effects[i].Params.Sidechain = SfxKey
             } else {
                 let key = find_track(name)
                 if key == track_count {

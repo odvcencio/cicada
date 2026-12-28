@@ -1,0 +1,834 @@
+// Native section renderers pass one event-free span of control frames.
+// Delay lines are borrowed directly from their instrument.
+pkg banddsp
+
+import std.math
+
+@repr(c)
+struct ChimeMode {
+    X: f64,
+    Y: f64,
+    C: f64,
+    S: f64,
+    Gain: f64,
+    Active: bool,
+}
+
+@repr(c)
+struct ChimeSlot {
+    Modes: [10]ChimeMode,
+    PulseX: f64,
+    PulseY: f64,
+    PulseC: f64,
+    PulseS: f64,
+    Force: f64,
+    NoiseMix: f64,
+    DampFrom: f64,
+    Age: u64,
+    ExcitationLeft: i32,
+    AttackLen: i32,
+    DampLen: i32,
+    DampAge: i32,
+    Count: i32,
+    Noise: u32,
+    Active: bool,
+}
+
+@repr(c)
+struct ChimeTail {
+    Level: f64,
+    Left: i32,
+}
+
+@repr(c)
+struct BowedState {
+    DcPrevIn: f64,
+    DcPrevOut: f64,
+    Rng: u32,
+    BridgePos: u32,
+    NeckPos: u32,
+    BridgeLP: f32,
+    NoiseLP: f32,
+    RosinBP: f32,
+    RosinLP2: f32,
+    BodyY: [4][2]f32,
+    BodyInPrev1: f32,
+    BodyInPrev2: f32,
+    BodyLP: f32,
+    OutLP: f32,
+    OutLP2: f32,
+}
+
+@repr(c)
+struct BowedParams {
+    DcR: f64,
+    BodyCoeff: [4]f32,
+    BodyB: [4]f32,
+    BodyC: [4]f32,
+    RosinFloor: f32,
+    BiteGain: f32,
+    RosinHPAlpha: f32,
+    RosinLPAlpha: f32,
+    LoopAlpha: f32,
+    HpAlpha: f32,
+    OutLPAlpha: f32,
+    OutLP2Alpha: f32,
+    BetaSmooth: f32,
+    FloorMul: f32,
+    FloorFrac: f32,
+    SoftLiftMax: f32,
+    Dip: i32,
+    GainL: f32,
+    GainR: f32,
+    Flush: bool,
+}
+
+@repr(c)
+struct BowedFrame {
+    DelayLen: f64,
+    Pressure: f32,
+    Velocity: f32,
+    BowEngage: f32,
+    TurnEnv: f32,
+    BowPos: f32,
+    BiteEnv: f32,
+    AmpEnv: f32,
+    DynGainSmooth: f32,
+    CatchOnset: f32,
+    Gain: f32,
+    Swell: f32,
+    Gate: bool,
+    Catch: bool,
+}
+
+@repr(c)
+struct BrassLip {
+    X: f64,
+    V: f64,
+    Aperture: f64,
+    Flow: f64,
+    MouthPressure: f64,
+    ReturnPressure: f64,
+    Equilibrium: f64,
+    FlowLP: f64,
+}
+
+@repr(c)
+struct BrassState {
+    Lip: BrassLip,
+    DriftPhaseA: f64,
+    DriftPhaseB: f64,
+    VibPhase: f64,
+    Phase: f64,
+    DcPrevIn: f64,
+    DcPrevOut: f64,
+    Rng: u32,
+    BorePos: u32,
+    OpenFracHold: f32,
+    PrevOpenFrac: f32,
+    PrevEdgeOpen: f32,
+    PrevP2: f32,
+    PrevP3: f32,
+    PrevLowComp: f32,
+    BellLPDC: f32,
+    BellLP: f32,
+    BellLP2: f32,
+    EdgeLP: f32,
+    EdgeLP2: f32,
+    PrevSteep: f32,
+    CuivreLP: f32,
+    ChiffHP: f32,
+    ChiffLP: f32,
+    FormantY: [3][2]f32,
+    FormantInPrev1: f32,
+    FormantInPrev2: f32,
+    BoreLP: f32,
+    ApertureNoiseLP: f32,
+}
+
+@repr(c)
+struct BrassParams {
+    Rate: f64,
+    DcR: f64,
+    LoopLagSamples: f64,
+    DriftRateA: f64,
+    DriftRateB: f64,
+    Amax: f64,
+    Omega: f64,
+    Zeta: f64,
+    GainK: f64,
+    Denom: f64,
+    SubDt: f64,
+    FormantB: [3]f32,
+    FormantC: [3]f32,
+    FormantCoeff: [3]f32,
+    LoopAlpha: f32,
+    EdgeAlpha: f32,
+    LipFlowAlpha: f32,
+    BellAlphaTick: f32,
+    BellHPAlpha: f32,
+    CuivreAlpha: f32,
+    ControlAlpha: f32,
+    ChiffHPAlpha: f32,
+    ChiffLPAlpha: f32,
+    CeilAlpha: f32,
+    ApertureAlpha: f32,
+    VibDepth: f32,
+    VibDelayMS: f32,
+    VibRateHz: f32,
+    ChiffGain: f32,
+    ChiffScale: f32,
+    BoreFeedback: f32,
+    LipStiffness: f32,
+    Threshold: f32,
+    BellLowpassHz: f32,
+    GainL: f32,
+    GainR: f32,
+    LowMinMidi: i32,
+    HighMaxMidi: i32,
+    Drift: bool,
+    LipEnabled: bool,
+    Sousa: bool,
+    Tuba: bool,
+    Trombone: bool,
+}
+
+@repr(c)
+struct BrassFrame {
+    Freq: f64,
+    Equilibrium: f64,
+    Midi: f32,
+    Pressure: f32,
+    Velocity: f32,
+    AmpEnv: f32,
+    AgeMS: f32,
+    DetuneCents: f32,
+    PitchBendSmooth: f32,
+    LipLockCents: f32,
+    EdgeEnv: f32,
+    ChiffEnv: f32,
+    SlurBreakEnv: f32,
+    SlurBloomEnv: f32,
+    Gain: f32,
+    Shimmer: f32,
+    Phrase: f32,
+    Gate: bool,
+    ReleaseCutoff: bool,
+}
+
+const tau: f64 = 6.283185307179586
+
+func random(seed: u32) -> u32 {
+    let a = seed ^ (seed << 13)
+    let b = a ^ (a >> 17)
+    return b ^ (b << 5)
+}
+
+func next_seed(seed: u32) -> u32 {
+    if seed == 0 {
+        return random(0x12345678)
+    }
+    return random(seed)
+}
+
+func noise(seed: u32) -> f32 {
+    return ((seed as i32) as f32) * (1.0f32 / 2147483648.0f32)
+}
+
+func unit(x: f32) -> f32 {
+    if x < 0.0 {
+        return 0.0
+    }
+    if x > 1.0 {
+        return 1.0
+    }
+    return x
+}
+
+func chime_strike(s: &mut ChimeSlot) -> f64 {
+    if s.ExcitationLeft <= 0 {
+        return 0.0
+    }
+    s.ExcitationLeft = s.ExcitationLeft - 1
+    let pulse = 0.5 * (1.0 - s.PulseX)
+    let x = s.PulseC * s.PulseX - s.PulseS * s.PulseY
+    s.PulseY = s.PulseS * s.PulseX + s.PulseC * s.PulseY
+    s.PulseX = x
+    s.Noise = random(s.Noise)
+    let n = ((s.Noise as i32) as f64) / 2147483648.0
+    return pulse * s.Force * ((1.0 - s.NoiseMix) + s.NoiseMix * n)
+}
+
+func chime_envelope(s: &ChimeSlot) -> f64 {
+    var env = 1.0
+    if s.AttackLen > 0 && s.Age < (s.AttackLen as u64) {
+        let u = (s.Age as f64) / (s.AttackLen as f64)
+        env = u * u * (3.0 - 2.0 * u)
+    }
+    if s.DampLen > 0 {
+        let age = (s.DampAge as f64) / (s.DampLen as f64)
+        if age >= 1.0 {
+            return 0.0
+        }
+        env = env * (s.DampFrom * 0.5 * (1.0 + math.CosRadiansF64(3.141592653589793 * age)))
+    }
+    return env
+}
+
+// Excite each inharmonic mode independently. A damped or inaudible slot
+// retires before the next strike can reuse it.
+@assert_fact(allocates == none)
+@export("chime_block")
+func ChimeBlock(slots: []mut ChimeSlot, tail: &mut ChimeTail, dst: []mut f32) {
+    for i in 0..dst.len {
+        var output = 0.0
+        for j in 0..slots.len {
+            let s = &mut slots[j]
+            if !s.Active {
+                continue
+            }
+            let drive = chime_strike(s)
+            let env = chime_envelope(s)
+            var signal = 0.0
+            var alive = false
+            for m in 0..10 {
+                if (m as i32) >= s.Count {
+                    break
+                }
+                let mode = &mut s.Modes[m]
+                if !mode.Active {
+                    continue
+                }
+                let x = (mode.C * mode.X - mode.S * mode.Y) + drive * mode.Gain
+                mode.Y = mode.S * mode.X + mode.C * mode.Y
+                mode.X = x
+                if s.ExcitationLeft <= 0 && math.abs(x) < 1.0e-9 && math.abs(mode.Y) < 1.0e-9 {
+                    mode.X = 0.0
+                    mode.Y = 0.0
+                    mode.Active = false
+                    continue
+                }
+                signal = signal + mode.Y
+                alive = true
+            }
+            output = output + signal * env
+            if s.DampLen > 0 {
+                s.DampAge = s.DampAge + 1
+                if s.DampAge >= s.DampLen {
+                    s.Active = false
+                    continue
+                }
+            }
+            s.Age = s.Age + 1
+            s.Active = alive || s.ExcitationLeft > 0
+        }
+        if tail.Left > 0 {
+            output = output + tail.Level * (tail.Left as f64) / 128.0
+            tail.Left = tail.Left - 1
+            if tail.Left == 0 {
+                tail.Level = 0.0
+            }
+        }
+        dst[i] = output as f32
+    }
+}
+
+// Equal-power handoff with a correction for the correlation between the
+// sample and the modeled attack. The last frame uses the model alone.
+@assert_fact(allocates == none)
+@export("attack_block")
+func AttackBlock(attack_l: []f32, attack_r: []f32, left: []mut f32, right: []mut f32, elapsed: u32, duration: u32, correlation: f64) {
+    guard right.len >= left.len && attack_l.len >= left.len && attack_r.len >= left.len else {
+        return
+    }
+    if elapsed >= duration {
+        return
+    }
+    for i in 0..left.len {
+        if i + 1 >= ((duration - elapsed) as usize) {
+            break
+        }
+        let t = ((elapsed + (i as u32) + 1) as f64) / (duration as f64)
+        let sc = math.SinCosF64(1.5707963267948966 * t)
+        let norm = 1.0 / math.PowF64(1.0 + 2.0 * correlation * sc.cos * sc.sin, 0.5)
+        let a = sc.cos * norm
+        let b = sc.sin * norm
+        left[i] = (a * (attack_l[i] as f64) + b * (left[i] as f64)) as f32
+        right[i] = (a * (attack_r[i] as f64) + b * (right[i] as f64)) as f32
+    }
+}
+
+func rail_delay(d: f64) -> f64 {
+    if d < 1.0 {
+        return 1.0
+    }
+    if d > 4094.0 {
+        return 4094.0
+    }
+    return d
+}
+
+func rail(buf: []f32, pos: u32, delay: f64) -> f32 {
+    var p = (pos as f64) - delay
+    if p < 0.0 {
+        p = p + 4096.0
+    }
+    let i = p as u32
+    let f = (p - (i as f64)) as f32
+    return buf[i] * (1.0f32 - f) + buf[(i + 1) & 4095] * f
+}
+
+func limit_rail(x: f32) -> f32 {
+    if x < -2.5f32 {
+        return -2.5f32
+    }
+    if x > 2.5f32 {
+        return 2.5f32
+    }
+    return x
+}
+
+// The four body resonances share the bridge input and keep independent
+// histories. Apply the pressure dip after each mode advances.
+func body_mode(s: &mut BowedState, p: &BowedParams, index: usize, drive: f32) -> f32 {
+    let y = p.BodyCoeff[index] * drive + p.BodyB[index] * s.BodyY[index][0] + p.BodyC[index] * s.BodyY[index][1]
+    s.BodyY[index][1] = s.BodyY[index][0]
+    s.BodyY[index][0] = y
+    return y
+}
+
+// Two delay rails meet at the bow. A bounded friction curve and filtered
+// rosin noise drive the bridge and nut reflections in opposite directions.
+func bow_sample(s: &mut BowedState, p: &BowedParams, f: &BowedFrame, bridge: []mut f32, neck: []mut f32) -> f32 {
+    let beta = p.BetaSmooth as f64
+    let to_bridge = rail(bridge, s.BridgePos, rail_delay(beta * f.DelayLen))
+    let to_nut = rail(neck, s.NeckPos, rail_delay((1.0 - beta) * f.DelayLen))
+    s.BridgeLP = s.BridgeLP + p.LoopAlpha * (to_bridge - s.BridgeLP)
+    var loss = (0.990 + 0.007 * (f.Pressure as f64)) as f32
+    if !f.Gate && f.BowEngage < 0.05f32 {
+        loss = loss * (1.0f32 - 0.012f32) + 0.988f32 * 0.012f32
+    }
+    let from_bridge = -loss * s.BridgeLP
+    let from_nut = -0.999f32 * to_nut
+    let vel = f.BowEngage * (0.135f32 + 0.020f32 * f.Pressure) * (0.85f32 + 0.25f32 * f.Velocity) * (0.85f32 + 0.30f32 * f.TurnEnv)
+    let relative = (vel - from_bridge - from_nut) * 2.6f32
+    let engage = unit(f.BowEngage * 1.6f32)
+    var force = (relative / (1.0f32 + 4.5f32 * relative * relative)) * 0.34f32 * engage
+    s.Rng = next_seed(s.Rng)
+    let n = noise(s.Rng)
+    s.NoiseLP = s.NoiseLP + p.RosinHPAlpha * (n - s.NoiseLP)
+    s.RosinBP = s.RosinBP + p.RosinLPAlpha * ((n - s.NoiseLP) - s.RosinBP)
+    s.RosinLP2 = s.RosinLP2 + p.RosinLPAlpha * (s.RosinBP - s.RosinLP2)
+    let scratch = s.RosinLP2 * 1.6f32
+    let rosin = (p.RosinFloor + p.BiteGain * f.BiteEnv) * (0.4f32 + 0.6f32 * f.Pressure) * engage * (0.86f32 + 0.28f32 * (1.0f32 - f.BowPos))
+    force = force + scratch * rosin * 0.35f32
+    bridge[s.BridgePos] = limit_rail(from_nut + force)
+    neck[s.NeckPos] = limit_rail(from_bridge + force)
+    s.BridgePos = (s.BridgePos + 1) & 4095
+    s.NeckPos = (s.NeckPos + 1) & 4095
+    s.BodyLP = s.BodyLP + p.HpAlpha * (to_bridge - s.BodyLP)
+    let hp = to_bridge - s.BodyLP
+    let drive = hp - s.BodyInPrev2
+    var y0 = body_mode(s, p, 0, drive)
+    var y1 = body_mode(s, p, 1, drive)
+    var y2 = body_mode(s, p, 2, drive)
+    var y3 = body_mode(s, p, 3, drive)
+    if p.Dip >= 0 {
+        let gain = 1.0f32 - 0.18f32 * unit((f.Pressure - 0.58f32) / 0.34f32)
+        if p.Dip == 0 {
+            y0 = y0 * gain
+        }
+        if p.Dip == 1 {
+            y1 = y1 * gain
+        }
+        if p.Dip == 2 {
+            y2 = y2 * gain
+        }
+        if p.Dip == 3 {
+            y3 = y3 * gain
+        }
+    }
+    let sum = 0.0f32 + y0 + y1 + y2 + y3
+    s.BodyInPrev2 = s.BodyInPrev1
+    s.BodyInPrev1 = hp
+    let direct = 0.24f32 + 0.40f32 * unit((f.Pressure - 0.30f32) / 0.50f32)
+    let frog = 0.44f32 + 0.05f32 * (1.0f32 - f.BowPos)
+    let body = hp * 0.80f32 + sum * frog + scratch * rosin * direct
+    s.OutLP = s.OutLP + p.OutLPAlpha * (body - s.OutLP)
+    s.OutLP2 = s.OutLP2 + p.OutLP2Alpha * (s.OutLP - s.OutLP2)
+    let floor = p.RosinFloor * p.FloorMul
+    var bite = p.BiteGain * (f.BiteEnv * 8.8f32 + f.TurnEnv * 1.4f32)
+    let pres = (0.38f32 + 0.62f32 * f.Pressure) * engage
+    var env = f.AmpEnv
+    if f.Catch {
+        let level = f.DynGainSmooth * p.FloorFrac * engage * f.CatchOnset
+        if level > env {
+            env = level
+        }
+        bite = bite * (1.0f32 + p.SoftLiftMax * unit((0.55f32 - f.Pressure) / 0.35f32))
+    }
+    var signal = s.OutLP2 * f.AmpEnv + scratch * floor * pres * 0.75f32 * f.AmpEnv + scratch * bite * pres * 0.75f32 * env
+    if p.Flush {
+        signal = math.FlushSubnormalF32(signal)
+    }
+    let limited = 0.94 * math.TanhF64((signal * 0.192f32) as f64)
+    s.DcPrevOut = limited - s.DcPrevIn + p.DcR * s.DcPrevOut
+    s.DcPrevIn = limited
+    return s.DcPrevOut as f32
+}
+
+@assert_fact(allocates == none)
+@export("bowed_block")
+func BowedBlock(s: &mut BowedState, p: &BowedParams, frames: []BowedFrame, bridge: []mut f32, neck: []mut f32, left: []mut f32, right: []mut f32) {
+    guard bridge.len == 4096 && neck.len == 4096 && left.len >= frames.len && right.len >= frames.len else {
+        return
+    }
+    for i in 0..frames.len {
+        let f = &frames[i]
+        if f.AmpEnv == 0.0 && f.BowEngage == 0.0 {
+            s.DcPrevIn = 0.0
+            s.DcPrevOut = 0.0
+            continue
+        }
+        if f.DelayLen <= 0.0 {
+            continue
+        }
+        let x = bow_sample(s, p, f, bridge, neck) * f.Gain * f.Swell
+        left[i] = left[i] + x * p.GainL
+        right[i] = right[i] + x * p.GainR
+    }
+}
+
+func clamp64(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        return lo
+    }
+    if x > hi {
+        return hi
+    }
+    return x
+}
+
+// Two implicit half-steps of the lip oscillator. Keep the feedback flow
+// separate from the carrier so the lip solver can be bypassed per desk.
+func lip_flow(l: &mut BrassLip, p: &BrassParams, f: &BrassFrame, delayed: f32) -> f32 {
+    var target = (f.Pressure as f64) * 1.1
+    if !f.Gate && f.ReleaseCutoff {
+        target = target * 0.15
+    } else {
+        target = target * (unit(f.AmpEnv * 2.4f32) as f64)
+    }
+    l.MouthPressure = l.MouthPressure + (p.ControlAlpha as f64) * (target - l.MouthPressure)
+    l.ReturnPressure = (delayed as f64) * (p.BoreFeedback as f64) * 0.7
+    l.Equilibrium = f.Equilibrium
+    let dp = l.MouthPressure - l.ReturnPressure
+    let a = p.SubDt / 2.0
+    let w2 = p.Omega * p.Omega
+    let c = 2.0 * p.Zeta * p.Omega
+    let k = p.GainK * dp
+    for step in 0..2 {
+        let force = -c * l.V - w2 * (l.X - l.Equilibrium) + k
+        let rhs = l.V + a * force + a * (-w2 * (l.X - l.Equilibrium) - w2 * a * l.V + k)
+        let next = rhs / p.Denom
+        l.X = l.X + a * (l.V + next)
+        l.V = next
+        if l.X != l.X || l.V != l.V {
+            l.X = l.Equilibrium
+            l.V = 0.0
+        }
+        l.X = clamp64(l.X, -1.0, 2.0)
+        l.V = clamp64(l.V, -4000.0, 4000.0)
+    }
+    l.Aperture = clamp64(l.X, 0.0, p.Amax)
+    l.Flow = 0.85 * l.Aperture * math.PowF64(math.abs(dp), 0.5)
+    if dp < 0.0 {
+        l.Flow = -l.Flow
+    }
+    l.FlowLP = l.FlowLP + (p.LipFlowAlpha as f64) * (l.Flow - l.FlowLP)
+    return (l.Flow - l.FlowLP) as f32
+}
+
+func lerp(a: f32, b: f32, x: f32) -> f32 {
+    return a + (b - a) * unit(x)
+}
+
+func brass_sample(s: &mut BrassState, p: &BrassParams, f: &BrassFrame, bore: []mut f32) -> f32 {
+    var drift = 0.0f32
+    var breath = 1.0f32
+    var air = 0.0f32
+    if p.Drift {
+        s.DriftPhaseA = s.DriftPhaseA + p.DriftRateA / p.Rate
+        s.DriftPhaseB = s.DriftPhaseB + p.DriftRateB / p.Rate
+        if s.DriftPhaseA >= 1.0 {
+            s.DriftPhaseA = s.DriftPhaseA - 1.0
+        }
+        if s.DriftPhaseB >= 1.0 {
+            s.DriftPhaseB = s.DriftPhaseB - 1.0
+        }
+        var scale = 1.15f32
+        if p.Sousa || p.Tuba {
+            scale = 0.75f32
+        }
+        let a = math.SinRadiansF64(tau * s.DriftPhaseA) as f32
+        let b = math.SinRadiansF64(tau * s.DriftPhaseB) as f32
+        let mix = a * 0.65f32 + b * 0.35f32
+        let ramp = unit((f.AgeMS - 120.0f32) / 250.0f32)
+        drift = mix * scale
+        breath = 1.0f32 + 0.045f32 * a * ramp
+        air = mix * ramp
+    }
+    var vibrato = 0.0f32
+    if p.VibDepth > 0.0f32 && f.Gate && f.AgeMS > p.VibDelayMS {
+        let ramp = unit((f.AgeMS - p.VibDelayMS) / 180.0f32)
+        s.VibPhase = s.VibPhase + (p.VibRateHz as f64) / p.Rate
+        if s.VibPhase >= 1.0 {
+            s.VibPhase = s.VibPhase - 1.0
+        }
+        vibrato = p.VibDepth * ramp * (math.SinRadiansF64(tau * s.VibPhase) as f32)
+    }
+    var cents = f.DetuneCents + f.PitchBendSmooth + f.LipLockCents + drift + vibrato
+    if f.Gate && f.AgeMS < 26.0f32 {
+        s.Rng = next_seed(s.Rng)
+        cents = cents + (1.0f32 - f.AgeMS / 26.0f32) * 7.5f32 * noise(s.Rng)
+    }
+    let freq = clamp64(f.Freq * math.Exp2F64((cents as f64) / 1200.0), 24.0, 0.42 * p.Rate)
+    var delay = clamp64(p.Rate / freq, 2.0, 2046.0) - p.LoopLagSamples
+    if delay < 2.0 {
+        delay = 2.0
+    }
+    let whole = delay as u32
+    let frac = (delay - (whole as f64)) as f32
+    let offset = (s.BorePos + 2048 - whole) & 2047
+    let raw = bore[offset] * (1.0f32 - frac) + bore[(offset + 2047) & 2047] * frac
+    s.BoreLP = s.BoreLP + p.LoopAlpha * (raw - s.BoreLP)
+    let delayed = 0.70f32 * s.BoreLP + 0.30f32 * raw
+    s.Phase = s.Phase + freq / p.Rate
+    if s.Phase >= 1.0 {
+        s.Phase = s.Phase - ((s.Phase as i32) as f64)
+    }
+    let midi = (f.Midi + 0.5f32) as i32
+    var reg = 0.5f32
+    if p.HighMaxMidi > p.LowMinMidi {
+        reg = unit(((midi - p.LowMinMidi) as f32) / ((p.HighMaxMidi - p.LowMinMidi) as f32))
+    }
+    let press = unit(f.Pressure)
+    let duty = lerp(0.58f32, 0.86f32, reg) + 0.08f32 * (press - 0.5f32)
+    let leak = lerp(0.85f32, 0.30f32, reg) * (1.15f32 - 0.5f32 * press)
+    let high = unit((f.Midi - 67.0f32) / 14.0f32)
+    let boost = unit((high - 0.60f32) * 2.2f32) as f64
+    let soft_p = unit((f.Pressure - 0.11f32) / 0.16f32) * unit((0.74f32 - f.Pressure) / 0.20f32)
+    let soft = (soft_p as f64) * (1.0 - (unit((high - 0.38f32) / 0.44f32) as f64))
+    let mid_p = unit((f.Pressure - 0.54f32) / 0.16f32) * unit((0.92f32 - f.Pressure) / 0.16f32)
+    let mid_reg = unit((high - 0.06f32) / 0.12f32) * (1.0f32 - unit((high - 0.28f32) / 0.16f32))
+    let middle = (mid_p as f64) * (mid_reg as f64)
+    // Five harmonics of the lip carrier, tilted by register and pressure.
+    let hi = high as f64
+    let h2 = (1.0 + 0.16 * hi + 0.44 * boost) * (1.0 + 0.44 * soft) * (1.0 + 0.22 * middle)
+    let h3 = (1.0 + 0.02 * hi + 0.58 * boost) * (1.0 + 0.52 * soft) * (1.0 + 0.34 * middle)
+    let h4 = 0.145 * (1.0 - 0.16 * hi) * (1.0 + 0.30 * boost) * (1.0 + 0.28 * soft) * (1.0 + 0.10 * middle)
+    let h5 = 0.022 * (1.0 - 0.72 * hi)
+    let t = tau * s.Phase
+    var wave = math.SinRadiansF64(t)
+    wave = wave + 0.58 * ((0.84f32 + 0.36f32 * duty) as f64) * h2 * math.SinRadiansF64(2.0 * t - 0.22)
+    wave = wave + 0.38 * h3 * math.SinRadiansF64(3.0 * t - 0.50)
+    wave = wave + h4 * math.SinRadiansF64(4.0 * t - 0.75)
+    wave = wave + h5 * math.SinRadiansF64(5.0 * t - 1.0)
+    let carrier = (wave as f32) * p.LipStiffness
+    var aperture = 0.0f32
+    if f.Gate {
+        let open = unit((0.5f32 + 0.5f32 * (math.SinRadiansF64(t - 1.0) as f32)) * (1.25f32 - duty) * (0.5f32 + leak))
+        s.Rng = next_seed(s.Rng)
+        s.ApertureNoiseLP = s.ApertureNoiseLP + p.ApertureAlpha * (noise(s.Rng) - s.ApertureNoiseLP)
+        aperture = s.ApertureNoiseLP * open * leak * f.Pressure * 0.07f32
+    }
+    var lip = carrier + delayed * p.BoreFeedback + aperture
+    if p.LipEnabled {
+        let ac = lip_flow(&mut s.Lip, p, f, delayed)
+        lip = ac * 1.35f32 + carrier * 0.30f32 + delayed * p.BoreFeedback + aperture
+    }
+    bore[s.BorePos] = lip * 0.72f32
+    s.BorePos = (s.BorePos + 1) & 2047
+    let keep = unit((soft + middle) as f32)
+    return brass_bell(s, p, f, lip, midi, freq, leak, high, soft, keep, breath, air)
+}
+
+func brass_bell(s: &mut BrassState, p: &BrassParams, f: &BrassFrame, lip: f32, midi: i32, freq: f64, leak: f32, hi: f32, soft: f64, keep: f32, breath: f32, air: f32) -> f32 {
+    let press = f.Pressure
+    let brightness = unit(press * 0.56f32 + f.EdgeEnv * 0.68f32)
+    var edge = 0.0f32
+    if brightness > p.Threshold {
+        edge = unit((brightness - p.Threshold) / (1.0f32 - p.Threshold))
+    }
+    let low_t = ((midi - 29) as f32) / 31.0f32
+    if midi < 60 {
+        let ceiling = lerp(0.52f32, 1.0f32, low_t)
+        if edge > ceiling {
+            edge = ceiling
+        }
+    }
+    edge = edge * (1.0f32 - 0.55f32 * f.SlurBreakEnv)
+    s.PrevEdgeOpen = edge
+    let inv = 1.0f32 / p.LipStiffness
+    let bias = 0.22f32 + 0.20f32 * press
+    let bias_dc = math.TanhF64(bias as f64)
+    let p2 = press * press
+    let p3 = p2 * press
+    let roll = 1.0f32 - 0.60f32 * keep
+    let drive = (0.84f32 + press * 0.95f32) * inv * (1.0f32 + 0.06f32 * air) * (1.0f32 - 0.12f32 * hi * roll) * ((1.0 + 0.06 * soft) as f32)
+    var steep = (math.TanhF64((lip * drive + bias) as f64) - bias_dc) as f32
+    steep = steep + lip * 0.14f32 * press
+    var pitch = (360.0 / freq) as f32
+    if pitch < 1.02f32 {
+        pitch = 1.02f32
+    }
+    if pitch > 4.6f32 {
+        pitch = 4.6f32
+    }
+    var low = pitch - 1.35f32
+    if low < 0.0f32 {
+        low = 0.0f32
+    }
+    if low > 2.0f32 {
+        low = 2.0f32
+    }
+    let depth = unit(((52 - midi) as f32) / 23.0f32)
+    let cap_gain = 10.0f32 - 4.0f32 * depth
+    var flare_drive = (0.65f32 + press * 1.05f32 + p2 * 2.80f32 + p3 * 3.40f32 + edge * 3.20f32) * inv * (1.0f32 + p3 * low * 1.65f32) * (1.0f32 + 0.14f32 * air)
+    flare_drive = flare_drive * (1.0f32 - 0.22f32 * hi * (1.0f32 - 0.50f32 * keep))
+    var body = 0.0f32
+    if p.Sousa || p.Trombone {
+        let open = unit((press - 0.75f32) * 4.0f32)
+        body = unit((63.0f32 - f.Midi) / 17.0f32) * (0.86f32 - 0.57f32 * open)
+        if p.Trombone {
+            body = body * 0.68f32
+        }
+        flare_drive = flare_drive * (1.0f32 - 0.46f32 * body)
+    }
+    if flare_drive > cap_gain * 16.0f32 {
+        flare_drive = cap_gain * 16.0f32
+    }
+    s.PrevP2 = p2
+    s.PrevP3 = p3
+    s.PrevLowComp = low
+    var flare = (math.TanhF64((lip * flare_drive + bias) as f64) - bias_dc) as f32
+    let cusp = (p2 * 0.30f32 + p3 * 1.15f32 + edge * 0.72f32) * (1.0f32 - 0.22f32 * depth) * (1.0f32 - 0.50f32 * hi * (1.0f32 - 0.65f32 * keep))
+    if cusp > 0.005f32 {
+        flare = flare + cusp * (flare * flare - 0.35f32) * 0.46f32
+    }
+    let delta = flare - s.PrevSteep
+    s.PrevSteep = flare
+    var chiff = 0.0f32
+    var level = f.ChiffEnv * p.ChiffGain * p.ChiffScale
+    if f.Gate {
+        level = level + 0.015f32 * (0.4f32 + 0.6f32 * press)
+    }
+    level = level * (0.85f32 + 0.30f32 * leak)
+    level = level * (1.0f32 + unit(1.0f32 - f.AgeMS / 22.0f32) * 0.35f32)
+    if level > 0.001f32 {
+        s.Rng = next_seed(s.Rng)
+        s.ChiffLP = s.ChiffLP + p.ChiffLPAlpha * (noise(s.Rng) - s.ChiffLP)
+        s.ChiffHP = s.ChiffHP + p.ChiffHPAlpha * (s.ChiffLP - s.ChiffHP)
+        chiff = (s.ChiffLP - s.ChiffHP) * level * (0.45f32 + 0.55f32 * f.Velocity)
+    }
+    let excited = steep + chiff
+    s.BellLPDC = s.BellLPDC + p.BellHPAlpha * (excited - s.BellLPDC)
+    let hp = excited - s.BellLPDC
+    // Register-dependent formants. The three gains share the same base.
+    let diff = hp - s.FormantInPrev2
+    s.FormantInPrev2 = s.FormantInPrev1
+    s.FormantInPrev1 = hp
+    var base = lerp(1.0f32, 0.90f32, ((midi - 60) as f32) / 24.0f32)
+    if midi < 60 {
+        base = lerp(0.82f32, 1.0f32, low_t)
+    }
+    let peak = unit(1.0f32 - math.abs((midi as f32) - 76.8f32) / 2.0f32)
+    var formants = 0.0f32
+    for i in 0..3 {
+        var scale = base * (1.0f32 - 0.18f32 * depth)
+        if i == 1 {
+            scale = base * (1.0f32 + 0.56f32 * peak)
+        }
+        if i == 2 {
+            scale = base * (1.0f32 - 0.06f32 * depth) * (1.0f32 - 0.42f32 * peak)
+        }
+        let y = diff * p.FormantCoeff[i] * scale + p.FormantB[i] * s.FormantY[i][0] + p.FormantC[i] * s.FormantY[i][1]
+        s.FormantY[i][1] = s.FormantY[i][0]
+        s.FormantY[i][0] = y
+        formants = formants + y
+    }
+    var weight = 0.42f32 + 0.34f32 * (p.LipStiffness / 1.22f32)
+    if p.Sousa {
+        weight = 0.42f32
+    }
+    if p.Tuba {
+        weight = 0.52f32
+    }
+    weight = weight * (1.0f32 + 0.34f32 * hi)
+    let blend = hp + flare * (edge * 0.85f32 + p2 * 0.55f32)
+    s.EdgeLP = s.EdgeLP + p.EdgeAlpha * (blend - s.EdgeLP)
+    let hp1 = blend - s.EdgeLP
+    s.EdgeLP2 = s.EdgeLP2 + p.EdgeAlpha * (hp1 - s.EdgeLP2)
+    let hf = hp1 - s.EdgeLP2
+    var edge_gain = edge * 1.92f32 + p2 * 0.85f32
+    edge_gain = edge_gain * (1.0f32 - 0.26f32 * hi)
+    weight = weight * (1.0f32 + 0.50f32 * body)
+    edge_gain = edge_gain * (1.0f32 - 0.73f32 * body)
+    let core = (hp * (1.0f32 + 0.12f32 * depth) + formants * (0.26f32 * (1.0f32 - 0.22f32 * hi * roll))) * weight
+    let shelf = core + hf * edge_gain
+    if f.Gate {
+        s.OpenFracHold = unit(0.05f32 + 0.52f32 * press + 0.43f32 * edge + 0.035f32 * air)
+    }
+    s.PrevOpenFrac = s.OpenFracHold
+    s.BellLP = s.BellLP + p.BellAlphaTick * (shelf - s.BellLP)
+    s.CuivreLP = s.CuivreLP + p.CuivreAlpha * (delta - s.CuivreLP)
+    var low_cuivre = p3 * low * low * 6.0f32
+    if low_cuivre > cap_gain {
+        low_cuivre = cap_gain
+    }
+    var high_norm = 1.0f32
+    if freq > 520.0 {
+        high_norm = (520.0 / freq) as f32
+    }
+    var cuivre = ((edge * 1.55f32 + p2 * 0.65f32 + p3 * 1.25f32) * 1.75f32 + low_cuivre) * (1.0f32 - 0.26f32 * hi) * high_norm
+    let color = 0.55f32 + 0.45f32 * (p.BellLowpassHz / 6400.0f32)
+    var low_edge = p3 * low * low * 2.2f32
+    if low_edge > cap_gain {
+        low_edge = cap_gain
+    }
+    var amount = (edge * 0.60f32 + p2 * 0.24f32 + low_edge) * color
+    amount = amount * (1.0f32 - 0.30f32 * hi)
+    let shine = 1.0f32 - 0.78f32 * body
+    cuivre = cuivre * shine
+    amount = amount * shine
+    let pre = s.BellLP + s.CuivreLP * cuivre * color * pitch + hf * amount
+    s.BellLP2 = s.BellLP2 + p.CeilAlpha * (pre - s.BellLP2)
+    var amp = f.AmpEnv
+    if f.SlurBreakEnv > 0.0f32 || f.SlurBloomEnv > 0.0f32 {
+        amp = amp * (1.0f32 - f.SlurBreakEnv + f.SlurBloomEnv * (1.0f32 - unit(f.SlurBreakEnv * 3.0f32)))
+    }
+    let limited = 0.90 * math.TanhF64((s.BellLP2 * amp * breath * 0.16f32) as f64)
+    s.DcPrevOut = limited - s.DcPrevIn + p.DcR * s.DcPrevOut
+    s.DcPrevIn = limited
+    let out = s.DcPrevOut as f32
+    if out > 0.989f32 {
+        return 0.989f32
+    }
+    if out < -0.989f32 {
+        return -0.989f32
+    }
+    return out
+}
+
+@assert_fact(allocates == none)
+@export("brass_block")
+func BrassBlock(s: &mut BrassState, p: &BrassParams, frames: []BrassFrame, bore: []mut f32, left: []mut f32, right: []mut f32) {
+    guard bore.len == 2048 && left.len >= frames.len && right.len >= frames.len else {
+        return
+    }
+    for i in 0..frames.len {
+        let f = &frames[i]
+        let x = brass_sample(s, p, f, bore) * f.Gain * f.Shimmer * f.Phrase
+        left[i] = left[i] + x * p.GainL
+        right[i] = right[i] + x * p.GainR
+    }
+}

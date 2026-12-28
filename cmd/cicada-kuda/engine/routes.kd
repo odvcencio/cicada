@@ -257,7 +257,7 @@ func finish_buses(count: usize) -> bool {
     mixingdsp.TrimInput(mix_l[..count], mix_r[..count], 0.7079457843841379)
     let audible_sfx = has_sfx && !sfx_mute
     if music_stage.Kind != 0 {
-        if music_stage.Sidechain == 17 && audible_sfx {
+        if music_stage.Sidechain == schedule.SfxKey && audible_sfx {
             for i in 0..count {
                 key_l[i] = sfx_l[i]
                 key_r[i] = sfx_r[i]

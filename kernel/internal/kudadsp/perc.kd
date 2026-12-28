@@ -239,7 +239,9 @@ struct Harp {
 }
 
 // Compute the phase-compensated delay and loop loss for one control tick.
-func tune(h: &mut Harp, rate: f64, held: bool, tone: f64, decay: f64) -> f64 {
+@assert_fact(allocates == none)
+@export("harp_tune")
+func HarpTune(h: &mut Harp, rate: f64, held: bool, tone: f64, decay: f64) -> f64 {
     let freq = math.max(26.0, math.min(0.22*rate, 440.0*math.Exp2F64((h.Current-69.0)/12.0)))
     h.Frequency = freq
     h.Period = rate/freq
@@ -473,7 +475,7 @@ func OrchVoiceBlock(v: &mut OrchVoice, h: &mut Harp, ring: []mut f32, rate: f64,
                     last_tone = frames[i].Tone
                     last_decay = frames[i].Decay
                     last_note = h.Current
-                    target = tune(h, rate, v.Held, last_tone, last_decay)
+                    target = HarpTune(h, rate, v.Held, last_tone, last_decay)
                 }
                 h.Step = (target-h.Delay)/32.0
                 h.Tick = 32
@@ -871,63 +873,89 @@ func shelf(s: &mut HandBus, tone: f64) {
 @export("hand_mix")
 func HandMix(s: &mut HandBus, frames: []Frame, early_l: []mut f64, early_r: []mut f64,
              tail: []mut [8192]f64, left: []mut f32, right: []mut f32) {
-    var t: [4]f64
+    var taps: [4]f64
     for i in 0..frames.len {
-        if s.Tick == 0 {
-            if math.abs(frames[i].Tone-s.Tone) > 1.0e-4 { shelf(s, frames[i].Tone) }
-            s.Tick = 64
-        }
-        s.Tick = s.Tick-1
-        let l = (frames[i].SendL-s.InL)+s.Pole*s.OutL
-        let r = (frames[i].SendR-s.InR)+s.Pole*s.OutR
-        s.InL = frames[i].SendL
-        s.InR = frames[i].SendR
-        s.OutL = l
-        s.OutR = r
-        var pos = s.EarlyPos as usize
-        early_l[pos] = l
-        early_r[pos] = r
-        var el = 0.0
-        var er = 0.0
-        for j in 0..8 {
-            var idx = pos+early_l.len-(s.EarlyTaps[j] as usize)
-            if idx >= early_l.len { idx = idx-early_l.len }
-            let g = s.EarlyGain[j]
-            if (j&1) == 0 {
-                el = el+early_l[idx]*g
-                er = er+early_r[idx]*(g*0.84)
-            } else {
-                er = er+early_r[idx]*g
-                el = el+early_l[idx]*(g*0.84)
-            }
-        }
-        pos = pos+1
-        if pos >= early_l.len { pos = 0 }
-        s.EarlyPos = pos as u32
+        for j in 0..4 { taps[j] = tail[j][s.Pos[j] as usize] }
+        hand_sample(s, frames, early_l, early_r, taps[..], left, right, i)
         for j in 0..4 {
-            let x = tail[j][s.Pos[j] as usize]
-            s.LP[j] = s.LP[j]+s.Damping*(x-s.LP[j])
-            t[j] = s.LP[j]*s.Gain[j]
-        }
-        let half = (t[0]+t[1]+t[2]+t[3])*0.5
-        let il = l*0.62
-        let ir = r*0.62
-        let inputs: [4]f64 = [half-t[0]+il+el*0.26, half-t[1]+ir+er*0.26,
-                              half-t[2]-il+el*0.22, half-t[3]-ir+er*0.22]
-        for j in 0..4 {
-            tail[j][s.Pos[j] as usize] = inputs[j]
+            tail[j][s.Pos[j] as usize] = taps[j]
             s.Pos[j] = s.Pos[j]+1
             if s.Pos[j] >= s.Length[j] { s.Pos[j] = 0 }
         }
-        let wl = el*0.56+((t[0]+t[2])*0.5)*0.84
-        let wr = er*0.56+((t[1]+t[3])*0.5)*0.84
-        let mid = (wl+wr)*0.5
-        let side = ((wl-wr)*0.5)*frames[i].Width
-        let room = frames[i].Body*s.RoomMax
-        let ml = filter(&mut s.ToneL, frames[i].Left+(mid+side)*room)
-        let mr = filter(&mut s.ToneR, frames[i].Right+(mid-side)*room)
-        output(&mut s.Output, ml, mr)
-        left[i] = limit(s.Output.OutL, s.Output.Ceiling, s.Output.Flush)
-        right[i] = limit(s.Output.OutR, s.Output.Ceiling, s.Output.Flush)
     }
+}
+
+@assert_fact(allocates == none)
+@export("hand_mix_flat")
+func HandMixFlat(s: &mut HandBus, frames: []Frame, early_l: []mut f64, early_r: []mut f64,
+                 tail: []mut f64, left: []mut f32, right: []mut f32) {
+    var taps: [4]f64
+    for i in 0..frames.len {
+        for j in 0..4 { taps[j] = tail[j*8192+(s.Pos[j] as usize)] }
+        hand_sample(s, frames, early_l, early_r, taps[..], left, right, i)
+        for j in 0..4 {
+            tail[j*8192+(s.Pos[j] as usize)] = taps[j]
+            s.Pos[j] = s.Pos[j]+1
+            if s.Pos[j] >= s.Length[j] { s.Pos[j] = 0 }
+        }
+    }
+}
+
+// The native renderer uses a contiguous ring. Hosts may already own four
+// fixed rows. Both layouts advance the same filter and feedback state.
+func hand_sample(s: &mut HandBus, frames: []Frame, early_l: []mut f64, early_r: []mut f64,
+                 taps: []mut f64, left: []mut f32, right: []mut f32, i: usize) {
+    var t: [4]f64
+    if s.Tick == 0 {
+        if math.abs(frames[i].Tone-s.Tone) > 1.0e-4 { shelf(s, frames[i].Tone) }
+        s.Tick = 64
+    }
+    s.Tick = s.Tick-1
+    let l = (frames[i].SendL-s.InL)+s.Pole*s.OutL
+    let r = (frames[i].SendR-s.InR)+s.Pole*s.OutR
+    s.InL = frames[i].SendL
+    s.InR = frames[i].SendR
+    s.OutL = l
+    s.OutR = r
+    var pos = s.EarlyPos as usize
+    early_l[pos] = l
+    early_r[pos] = r
+    var el = 0.0
+    var er = 0.0
+    for j in 0..8 {
+        var idx = pos+early_l.len-(s.EarlyTaps[j] as usize)
+        if idx >= early_l.len { idx = idx-early_l.len }
+        let g = s.EarlyGain[j]
+        if (j&1) == 0 {
+            el = el+early_l[idx]*g
+            er = er+early_r[idx]*(g*0.84)
+        } else {
+            er = er+early_r[idx]*g
+            el = el+early_l[idx]*(g*0.84)
+        }
+    }
+    pos = pos+1
+    if pos >= early_l.len { pos = 0 }
+    s.EarlyPos = pos as u32
+    for j in 0..4 {
+        let x = taps[j]
+        s.LP[j] = s.LP[j]+s.Damping*(x-s.LP[j])
+        t[j] = s.LP[j]*s.Gain[j]
+    }
+    let half = (t[0]+t[1]+t[2]+t[3])*0.5
+    let il = l*0.62
+    let ir = r*0.62
+    let inputs: [4]f64 = [half-t[0]+il+el*0.26, half-t[1]+ir+er*0.26,
+                          half-t[2]-il+el*0.22, half-t[3]-ir+er*0.22]
+    for j in 0..4 { taps[j] = inputs[j] }
+    let wl = el*0.56+((t[0]+t[2])*0.5)*0.84
+    let wr = er*0.56+((t[1]+t[3])*0.5)*0.84
+    let mid = (wl+wr)*0.5
+    let side = ((wl-wr)*0.5)*frames[i].Width
+    let room = frames[i].Body*s.RoomMax
+    let ml = filter(&mut s.ToneL, frames[i].Left+(mid+side)*room)
+    let mr = filter(&mut s.ToneR, frames[i].Right+(mid-side)*room)
+    output(&mut s.Output, ml, mr)
+    left[i] = limit(s.Output.OutL, s.Output.Ceiling, s.Output.Flush)
+    right[i] = limit(s.Output.OutR, s.Output.Ceiling, s.Output.Flush)
 }
