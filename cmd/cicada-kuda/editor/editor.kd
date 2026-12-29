@@ -211,6 +211,32 @@ func Replace(expected: u64, src: []u8) -> bool {
     return stage(spare)
 }
 
+// Apply a score-aware edit to the spare snapshot. Do not normalize
+// line endings, comments or spacing in the surrounding source.
+func Splice(expected: u64, start: usize, end: usize, replacement: []u8) -> bool {
+    if !check_revision(expected) {
+        return false
+    }
+    let src = Source()
+    if start > end || end > src.len {
+        return reject("invalid source range")
+    }
+    let slot = order[spare]
+    let n = text.Splice(src, start, end, replacement, storage[slot][..])
+    if n.is_none() {
+        return reject("score exceeds 1 MiB")
+    }
+    let candidate = storage[slot][..n.val]
+    if !valid(candidate, MaxBytes) {
+        return false
+    }
+    if text.Equal(src, candidate) {
+        return stage(cursor)
+    }
+    sizes[slot] = n.val
+    return stage(spare)
+}
+
 // Add a declaration without normalizing the user's earlier line endings.
 // The added source uses the same transaction as an ordinary edit.
 func Append(expected: u64, extra: []u8) -> bool {

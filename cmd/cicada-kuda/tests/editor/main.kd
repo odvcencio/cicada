@@ -226,6 +226,24 @@ func appended() -> bool {
     return editor.Commit() && active(after, 2, true, false) && editor.Undo(2) && editor.Commit() && active(before, 3, false, true) && editor.Redo(3) && editor.Commit() && active(after, 4, true, false)
 }
 
+func spliced() -> bool {
+    let before = b"at = 10frames\r\n// café\r\n"
+    let after = b"at = 14400frames\r\n// café\r\n"
+    if !editor.Begin(before) || editor.Splice(2, 5, 7, b"14400") || editor.Splice(1, 7, 5, b"") {
+        return false
+    }
+    if editor.Splice(1, before.len - 3, before.len - 2, b"") || editor.Splice(1, 6, 6, b"\x00") {
+        return false
+    }
+    if !editor.Splice(1, 5, 7, b"10") || !editor.Commit() || !active(before, 1, false, false) {
+        return false
+    }
+    if !editor.Splice(1, 5, 7, b"14400") || !matches(editor.Candidate(), after) || !matches(editor.Source(), before) {
+        return false
+    }
+    return editor.Commit() && active(after, 2, true, false) && editor.Undo(2) && editor.Commit() && active(before, 3, false, true) && editor.Redo(3) && editor.Commit() && active(after, 4, true, false)
+}
+
 func main() -> i32 {
     if !transaction() {
         return 1
@@ -241,6 +259,9 @@ func main() -> i32 {
     }
     if !appended() {
         return 5
+    }
+    if !spliced() {
+        return 6
     }
     return 0
 }
