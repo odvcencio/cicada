@@ -1,0 +1,32 @@
+// A live fader uses a bank of three renders of the same selection. The
+// browser blends them locally. URLs identify an exact score revision.
+pkg cicada.studio
+
+import (
+    cicada.schedule
+    x.web
+)
+
+func audition_request(query: []u8, frames: usize, window: &mut Selection, ref: &mut schedule.Audition) -> bool {
+    let first = web.Find(query, 0, 38)
+    if first >= query.len {
+        return false
+    }
+    let second = web.Find(query, first + 1, 38)
+    if second >= query.len || !select_frames(query[..second], frames, false, window) || window.Stop - window.Start > 5760000 {
+        return false
+    }
+    let third = web.Find(query, second + 1, 38)
+    if third >= query.len || !query[second + 1..third].as_str().starts_with("lane=") || !query[third + 1..].as_str().starts_with("gain=") {
+        return false
+    }
+    let lane = frame_number(query[second + 6..third])
+    let level = frame_number(query[third + 6..])
+    if lane.is_none() || level.is_none() || !schedule.CanAudition(lane.val) || (level.val != 0 && level.val != 100 && level.val != 200) {
+        return false
+    }
+    ref.Active = true
+    ref.Lane = lane.val
+    ref.Level = level.val as u32
+    return true
+}

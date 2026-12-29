@@ -232,6 +232,7 @@ struct ByteSpan {
     Playback: bool,
     Measure: bool,
     Monitor: schedule.Mix,
+    Reference: schedule.Audition,
 }
 
 func ByteRange(value: []u8, size: usize) -> ByteSpan {

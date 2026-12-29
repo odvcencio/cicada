@@ -1,0 +1,43 @@
+// These are real engine renders of synthetic constant PCM. Test both
+// independent stereo channels and the cache after removing the override.
+pkg sessiontest
+
+func reference_level(path: []u8, left: i32, right: i32) -> bool uses /net:rw {
+    if !send(path, b"", 200) || body().len != 6188 {
+        return false
+    }
+    let pcm = body()[44..]
+    for i in 0..1024 {
+        let l = pcm24(pcm, i * 6) ?? - 100
+        let r = pcm24(pcm, i * 6 + 3) ?? - 100
+        if l < left - 3 || l > left + 3 || r < right - 3 || r > right + 3 {
+            return false
+        }
+    }
+    return true
+}
+
+func track_references() -> bool uses /net:rw {
+    // Even with an existing fade the three renders hold a fixed level.
+    return reference_level(b"/audition.wav?r=10&start=1024&end=2048&lane=3&gain=0", 0, 0) && reference_level(b"/audition.wav?r=10&start=1024&end=2048&lane=3&gain=100", 524910, 524910) && reference_level(b"/audition.wav?r=10&start=1024&end=2048&lane=3&gain=200", 1049820, 1049820)
+}
+
+func mix_references() -> bool uses /net:rw {
+    let invalid: [7][]u8 = [b"/audition.wav", b"/audition.wav?r=5", b"/audition.wav?r=5&start=0&end=1024&lane=3&gain=100", b"/audition.wav?r=5&start=0&end=1024&lane=555&gain=0", b"/audition.wav?r=5&start=0&end=1024&lane=0&gain=20", b"/audition.wav?r=5&start=0&end=1024&lane=43&gain=100&gain=0", b"/audition.wav?r=5&start=0&end=1024&lane=44&gain=100"]
+    for path in invalid {
+        if !send(path, b"", 400) {
+            return false
+        }
+    }
+    if !send(b"/audition.wav?r=4&start=0&end=1024&lane=0&gain=100", b"", 409) {
+        return false
+    }
+    // A 50% pre-fader send to a hard-left return. Lane 35 is bus aux.
+    if !reference_level(b"/audition.wav?r=5&start=0&end=1024&lane=35&gain=200", 742335, 0) {
+        return false
+    }
+    if !reference_level(b"/audition.wav?r=5&start=0&end=1024&lane=43&gain=0", 0, 0) || !reference_level(b"/audition.wav?r=5&start=0&end=1024&lane=43&gain=200", 742335, 0) {
+        return false
+    }
+    return reference_level(b"/export.wav?r=5&start=0&end=1024", 371168, 0) && state(b"", 200, b"5", b"true", b"false")
+}

@@ -95,6 +95,27 @@ func gain_setting(track: usize, param: usize, prefix: usize) -> bool {
     return true
 }
 
+// A reference render temporarily substitutes one constant gain lane. The
+// active score, mixer controls and editor history retain their own values.
+struct Audition {
+    Active: bool,
+    Lane: usize,
+    Level: u32,
+}
+
+var audition: Audition
+
+var reference_gain: [1]keyframes.Point
+
+func SetAudition(ref: Audition) {
+    audition = ref
+    reference_gain[0] = keyframes.Point.{ Value: ref.Level }
+}
+
+func CanAudition(lane: usize) -> bool {
+    return valid_lane(lane)
+}
+
 func GainSettings(track: usize) -> GainLane {
     if !valid_lane(track) {
         return GainLane.{  }
@@ -103,6 +124,9 @@ func GainSettings(track: usize) -> GainLane {
 }
 
 func GainCount(track: usize) -> usize {
+    if audition.Active && audition.Lane == track {
+        return 1
+    }
     if !valid_lane(track) {
         return 0
     }
@@ -113,12 +137,15 @@ func GainAt(track: usize, index: usize) -> GainPoint {
     if index >= GainCount(track) {
         return GainPoint.{ Gain: 100 }
     }
-    let p = gain_points[track * MaxGainPoints + index]
+    let p = GainPoints(track)[index]
     return GainPoint.{ Frame: p.Frame as usize, Gain: p.Value as usize }
 }
 
 // Borrow the validated curve until the next compile.
 func GainPoints(track: usize) -> []keyframes.Point {
+    if audition.Active && audition.Lane == track {
+        return reference_gain[..]
+    }
     if !valid_lane(track) {
         return gain_points[..0]
     }

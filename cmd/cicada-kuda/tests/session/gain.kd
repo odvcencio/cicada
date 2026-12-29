@@ -111,7 +111,7 @@ func gain_session(initial: []u8) -> i32 uses /net:rw {
     if n > timeline.len || !timeline[..n].as_str().contains("\"gain_lane\":[{\"frame\":1024,\"gain\":0},{\"frame\":2048,\"gain\":200}]") {
         return 191
     }
-    if !limit_action(&mut rev, "solo&track=3", 200) || !gain_preview() {
+    if !limit_action(&mut rev, "solo&track=3", 200) || !track_references() || !gain_preview() {
         return 192
     }
     return 0
