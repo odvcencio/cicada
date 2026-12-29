@@ -1,6 +1,6 @@
 cicada 2
 
-title "Feral Surge — The Foundry"
+title "Adaptive Game Score Demo"
 
 tempo 136
 
@@ -8,8 +8,8 @@ key d minor
 
 seed 4801
 
-// Warm resonant industrial sub-bass driving the Foundry groove.
-instrument foundry_bass {
+// Warm resonant sub-bass driving the main adaptive groove.
+instrument sub_bass {
   octave = 2
   param cutoff = 680Hz
   param reso = 0.42
@@ -22,8 +22,8 @@ instrument foundry_bass {
   }
 }
 
-// Lowpassed calm / KO dark bed for warm dramatic transitions without harshness.
-instrument foundry_bass_dark {
+// Lowpassed bed for calm and resolve scenes.
+instrument sub_bass_dark {
   octave = 2
   param cutoff = 340Hz
   param reso = 0.25
@@ -34,8 +34,8 @@ instrument foundry_bass_dark {
   }
 }
 
-// Driving minor riff lead (Soulcalibur × Bloody Roar industrial brass-synth).
-instrument foundry_lead {
+// Driving minor synth lead layered by the intensity macro.
+instrument lead_synth {
   octave = 4
   param cutoff = 1850Hz
   param bite = 0.48
@@ -48,8 +48,8 @@ instrument foundry_lead {
   }
 }
 
-// 3-partial inharmonic metallic Foundry anvil (1.0 / 1.47 / 2.13) + SVF resonance.
-instrument foundry_anvil {
+// 3-partial inharmonic metallic bell chime with resonant bandpass shaping.
+instrument bell_hit {
   octave = 4
   param bright = 1600Hz
   param ring = 0.62
@@ -63,10 +63,10 @@ instrument foundry_anvil {
   }
 }
 
-// Beast Shift sub-bass drop + resonant saw/noise formant growl.
-instrument beast_roar {
+// Low pitch-swept pulse with resonant filtered saw and noise texture.
+instrument pulse_rise {
   octave = 1
-  param growl = 480Hz
+  param tone = 480Hz
   param bite = 0.58
   voice mono {
     let e_sub = env(gate, 520ms)
@@ -74,19 +74,19 @@ instrument beast_roar {
     let sub_p = pitch * (0.68 + e_sub * 0.85)
     let sub = sine(sub_p) * e_sub
     let raspy = mix(saw(pitch * 1.01), noise(), 0.28)
-    let formant = svf(raspy, growl * exp2(e_grit * 1.8), bite) * e_grit * 0.55
+    let formant = svf(raspy, tone * exp2(e_grit * 1.8), bite) * e_grit * 0.55
     out = (sub * 0.8 + formant) * (0.65 + velocity * 0.35) * 1.45
   }
 }
 
-track bass foundry_bass {
+track bass sub_bass {
   level = -3dB
   pan = 0.0
   cutoff = 720Hz
   reso = 0.44
 }
 
-track bass_dark foundry_bass_dark {
+track bass_dark sub_bass_dark {
   level = -2dB
   pan = 0.0
   cutoff = 360Hz
@@ -101,60 +101,60 @@ track drums drums {
   ch_decay = 48ms
 }
 
-track lead foundry_lead {
+track lead lead_synth {
   level = -6dB
   pan = -0.45
   cutoff = 1900Hz
   bite = 0.5
 }
 
-track anvil foundry_anvil {
+track accent bell_hit {
   level = -7dB
   pan = 0.45
   bright = 1850Hz
   ring = 0.64
 }
 
-track beast_pulse beast_roar {
+track pulse pulse_rise {
   level = -2dB
   pan = 0.0
-  growl = 440Hz
+  tone = 440Hz
   bite = 0.6
 }
 
-// Dedicated one-shot foley stinger tracks (off in every scene, no macro layer rule).
-track cue_guard foundry_anvil {
+// Dedicated one-shot cue tracks (off in every scene, no macro layer rule).
+track trk_light bell_hit {
   level = -1dB
   pan = 0.14
   bright = 2400Hz
   ring = 0.72
 }
 
-track cue_wall foundry_anvil {
+track trk_heavy bell_hit {
   level = 0dB
   pan = 0.32
   bright = 920Hz
   ring = 0.56
 }
 
-track cue_beast beast_roar {
+track trk_burst pulse_rise {
   level = 0dB
   pan = 0.0
-  growl = 520Hz
+  tone = 520Hz
   bite = 0.64
 }
 
-track cue_hit foundry_anvil {
+track trk_accent bell_hit {
   level = -1dB
   pan = -0.16
   bright = 1350Hz
   ring = 0.48
 }
 
-track cue_ko beast_roar {
+track trk_finish pulse_rise {
   level = 0dB
   pan = 0.0
-  growl = 320Hz
+  tone = 320Hz
   bite = 0.52
 }
 
@@ -165,96 +165,96 @@ live {
   layers intensity {
     drums >= 0.25
     lead >= 0.55
-    anvil >= 0.72
+    accent >= 0.72
     attack 1bar
     release 2bars
   }
   state calm = calm
-  state fight = fight
-  state beast = beast
-  state ko = ko
-  stinger guard_impact = cue_guard.st_guard quantize beat crossfade 5ms
-  stinger wall_splat = cue_wall.st_wall quantize beat crossfade 8ms
-  stinger beast_shift = cue_beast.st_beast quantize beat crossfade 10ms
-  stinger hit_heavy = cue_hit.st_hit quantize beat crossfade 5ms
-  stinger ko = cue_ko.st_ko quantize beat crossfade 20ms
-  transition calm -> fight quantize bar crossfade 240ms
-  transition fight -> beast quantize beat crossfade 120ms
-  transition beast -> fight quantize bar crossfade 360ms
-  transition fight -> ko quantize beat crossfade 280ms
-  transition beast -> ko quantize beat crossfade 280ms
-  transition ko -> fight quantize bar crossfade 300ms
-  transition ko -> calm quantize phrase crossfade 600ms
-  transition fight -> calm quantize phrase crossfade 500ms
-  transition beast -> calm quantize phrase crossfade 600ms
+  state explore = explore
+  state intense = intense
+  state resolve = resolve
+  stinger cue_light = trk_light.st_light quantize beat crossfade 5ms
+  stinger cue_heavy = trk_heavy.st_heavy quantize beat crossfade 8ms
+  stinger cue_burst = trk_burst.st_burst quantize beat crossfade 10ms
+  stinger cue_accent = trk_accent.st_accent quantize beat crossfade 5ms
+  stinger cue_finish = trk_finish.st_finish quantize beat crossfade 20ms
+  transition calm -> explore quantize bar crossfade 240ms
+  transition explore -> intense quantize beat crossfade 120ms
+  transition intense -> explore quantize bar crossfade 360ms
+  transition explore -> resolve quantize beat crossfade 280ms
+  transition intense -> resolve quantize beat crossfade 280ms
+  transition resolve -> explore quantize bar crossfade 300ms
+  transition resolve -> calm quantize phrase crossfade 600ms
+  transition explore -> calm quantize phrase crossfade 500ms
+  transition intense -> calm quantize phrase crossfade 600ms
 }
 
 pattern bass_calm {
   1 . . . 5, . . . | 6, . . . 5, . . .
 }
 
-pattern bass_drive {
+pattern bass_explore {
   1^ . 1 1 5, . 1 . | 6, . 1 1 5, . 4, .
 }
 
-pattern bass_beast {
+pattern bass_intense {
   1^ 1 . 1^ 5, . 1^ . | 6,^ 1 . 5,^ 4, . 1^ 3,
 }
 
-pattern bass_ko_drop {
+pattern bass_resolve {
   1^ . . . . . . . | 1, . . . . . . .
 }
 
-pattern lead_riff {
+pattern lead_explore {
   1 . 3 . 4 . 5 . | 6 . 5 . 4 . 3 1
 }
 
-pattern lead_beast {
+pattern lead_intense {
   1^ . 5 . 6^ . 5 . | 4^ . 3 . 5^ . 1' .
 }
 
-pattern anvil_fight {
+pattern accent_explore {
   . . . 5 . . . 5 | . . . 1' . . . .
 }
 
-pattern anvil_beast {
+pattern accent_intense {
   . . 5 . . . 1' . | . . 5 . 4 . 5^ .
 }
 
-pattern beast_growl_pat {
+pattern pulse_intense {
   1^ . . . . . . . | 5, . . . . . . .
 }
 
-pattern drums_fight drums {
+pattern drums_explore drums {
   bd: x... x... x... x.x.
   sd: .... x... .... x...
   ch: x.x. x.x. x.x. x.x.
 }
 
-pattern drums_beast drums {
+pattern drums_intense drums {
   bd: x.x. x..x x.x. x.xx
   sd: .... x..x .... x..x
   ch: xxxx xxxx xxxx xxxx
 }
 
 // One-shot stinger patterns (never assigned to scenes).
-pattern st_guard {
+pattern st_light {
   5'^ . . .
 }
 
-pattern st_wall {
+pattern st_heavy {
   1^ . . .
 }
 
-pattern st_beast {
+pattern st_burst {
   1^ . . .
 }
 
-pattern st_hit {
+pattern st_accent {
   5^ . . .
 }
 
-pattern st_ko {
+pattern st_finish {
   1,^ . . .
 }
 
@@ -263,60 +263,60 @@ scene calm {
   bass_dark = bass_calm
   drums = off
   lead = off
-  anvil = off
-  beast_pulse = off
-  cue_guard = off
-  cue_wall = off
-  cue_beast = off
-  cue_hit = off
-  cue_ko = off
+  accent = off
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
 }
 
-scene fight {
-  bass = bass_drive
+scene explore {
+  bass = bass_explore
   bass_dark = off
-  drums = drums_fight
-  lead = lead_riff
-  anvil = anvil_fight
-  beast_pulse = off
-  cue_guard = off
-  cue_wall = off
-  cue_beast = off
-  cue_hit = off
-  cue_ko = off
+  drums = drums_explore
+  lead = lead_explore
+  accent = accent_explore
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
 }
 
-scene beast {
-  bass = bass_beast
+scene intense {
+  bass = bass_intense
   bass_dark = off
-  drums = drums_beast
-  lead = lead_beast
-  anvil = anvil_beast
-  beast_pulse = beast_growl_pat
-  cue_guard = off
-  cue_wall = off
-  cue_beast = off
-  cue_hit = off
-  cue_ko = off
+  drums = drums_intense
+  lead = lead_intense
+  accent = accent_intense
+  pulse = pulse_intense
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
 }
 
-scene ko {
+scene resolve {
   bass = off
-  bass_dark = bass_ko_drop
+  bass_dark = bass_resolve
   drums = off
   lead = off
-  anvil = off
-  beast_pulse = off
-  cue_guard = off
-  cue_wall = off
-  cue_beast = off
-  cue_hit = off
-  cue_ko = off
+  accent = off
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
 }
 
 song {
   calm*4
-  fight*8
-  beast*4
-  ko*2
+  explore*8
+  intense*4
+  resolve*2
 }

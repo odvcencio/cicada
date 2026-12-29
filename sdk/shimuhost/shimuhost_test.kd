@@ -91,12 +91,12 @@ test "DirectorHost state transitions, macros, stingers, and message handling" {
     assert(!DirectorRegisterState(d[..], 3, 64u16, 0u16))
     assert(!DirectorRegisterMacro(d[..], 1, 16u16, 0u32, 0.5f32))
     var buf: [96]u8
-    // Report landed state = 1 (fight)
+    // Report landed state = 1 (explore)
     let m = KernelMsg.{ kind: MSG_STATE_CHANGED, track: 255u8, a: 1u16, b: 1u32, tick: 3840i64 }
     DirectorHandleMessage(d[..], m)
     assert(d[0].current_state == 1u16)
     assert(d[0].has_state == 1u8)
-    // Transition fight -> beast uses QUANT_BEAT and 5760 fade frames
+    // Transition explore -> intense uses QUANT_BEAT and 5760 fade frames
     assert(DirectorEncodeSetState(d[..], 2u16, 0i64, buf[..], 0))
     assert(buf[0] == OP_SET_STATE)
     assert(buf[1] == TRACK_GLOBAL)
