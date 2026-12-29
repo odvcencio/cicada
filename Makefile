@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 11bfc87fe4e9f2e057464bc71039f1004fa33595
+KUDA_COMPILER_REV := c2d81bfce918b82faff44fd1d3748345069cec90
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -160,6 +160,7 @@ $(KUDA):
 	mkdir -p "$(@D)"
 	@set -eu; tmp=$$(mktemp -d "$(@D)/bootstrap.XXXXXXXX"); \
 	git -C ../kuda archive $(KUDA_COMPILER_REV) -- 'kudac/*.kd' kudac/standalone/native.libs \
+		internal/apidoc/topics.md internal/apidoc/reference.json \
 		emit/native/linux.kd grammar/kuda.rules ':(glob)stdlib/*.kd' ':(glob)x/*.kd' > "$$tmp/src.tar"; \
 	tar -xf "$$tmp/src.tar" -C "$$tmp"; \
 	(cd "$$tmp" && "$(KUDA_SEED)" build --target=native --bundle kudac/standalone/native.libs -o stage1 kudac/standalone && \
