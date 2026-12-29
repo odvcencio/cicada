@@ -120,19 +120,25 @@ AudioWorklet bindings and Cicada's placement controls. Gain, mute and metering r
 audio thread. Standard playback, the track mixer, range selection and
 export also work with scripts disabled.
 
-### Set a headphone mix
+### Set two headphone mixes
 
-1. Enable the monitor. Open **Headphone mix**, adjust each track from 0 to
-   100% or mute it, then press **Apply cue**. Listen to that balance during
-   playback, punch-in and loop recording. Choose **Use main mix** to return.
-2. If the browser offers **Choose output**, select your headphones. Otherwise
-   the monitor uses the system output. Reloading or leaving the page resets
-   both choices.
+1. Enable the monitor. Open **Headphone mix** and select **Cue A**.
+   Set each track from 0 to 100% or mute it. Press **Use cue A** to hear it.
+2. Choose **Cue B** and set up the second balance. Switching between
+   controls keeps each set of levels and mutes. Apply the mix you want
+   to hear, or choose **Use main mix** to return to the system output.
+3. To hear both together, use **Choose output** on each cue. Pick two
+   different devices, then press **Use both cues**. If output selection
+   is unavailable, use one mix at a time on the system output.
 
-The cue ignores mixer solos and mutes. Tracks muted in the score stay
-silent. The cue changes only the backing mix you hear in this tab. It
-leaves exports and other listeners alone and never feeds the live input
-back to the headphones.
+Both cues ignore mixer solos and mutes. Score mutes still apply. The
+settings belong to this page and reset on navigation. Exports and other
+listeners keep their own mixes. Studio never sends the live input to the
+headphones.
+
+During a punch or loop, the two backing buffers share the recording
+clock. During ordinary playback the second stream follows the first
+and can drift. Separate devices can add different delays.
 
 ### Automate track gain
 
@@ -147,6 +153,38 @@ on the 48 kHz project clock, including at other render rates. It holds
 the nearest value before the first point and after the last. At 100%
 the track keeps its existing level. The curve applies after track effects
 and follows the score into playback, cue mixes and exports.
+
+### Automate a bus or send
+
+Use **Bus and send automation** to edit a whole bus or just one track's
+contribution. The point controls and timing work like track gain. A 50%
+send point halves the existing send level. It preserves pre-fader or
+post-fader routing. The dry track and other sends keep their own levels.
+
+To automate a named bus, use `bus aux { gain_lane = "0:100 48000:75" }`.
+In a track with `send aux = 0.5 pre`, add
+`send_lane = "aux 0:0 48000:100"` to fade up that send over one second.
+Each send uses its own target name. The two legacy slots use `send_a`
+and `send_b`. Add `gain_lane` inside `master` to control the final mix.
+
+### Record fader moves
+
+1. Open an editable track, bus or send. Select a playback range first
+   if you want to work on a particular passage.
+2. Choose **Record moves**. Move the fader while the player runs. Writing
+   starts at the first movement. You hear the saved mix until you apply
+   the pass. This operation needs no microphone.
+3. Press **Stop writing** or pause. Seeking also ends the pass. Review
+   the graph and frame range. Choose **Discard** to keep the original
+   score, or **Apply pass** to commit the moves as one undo step.
+
+The recorder uses the player's position plus the selection start.
+A pass accepts up to 2,048 fader readings. Studio reduces the curve within one
+percentage point and keeps its endpoints. It replaces points only inside
+the recorded interval and keeps all outside points. Adjacent frames get
+guard points rounded to the nearest whole percent. A lane with no
+existing points returns to 100%. If the result exceeds 128 points,
+Studio refuses the edit. Discard it and try a shorter passage.
 
 ### Record one or more inputs
 
@@ -248,6 +286,33 @@ and its source files before reopening Studio to free the session storage.
 
 A trim changes the score and waveform. The **Original WAV** download
 still includes everything outside the audible range.
+
+### Split and rejoin a recording
+
+Under **Recorded takes**, expand **Split & join**. Enter an absolute
+48 kHz project frame inside the take, then press **Split take**. A take
+can have up to 32 parts. Use **Set part gain** to change a part from
+0% to 200%. Zero silences that part. Match neighboring levels to reveal
+**Join at frame**. Each edit can be undone and redone.
+
+The score stores part starts relative to the take. For example,
+`clip_parts = "0:100 2400:50"` turns down the recording 50 ms after it
+starts. Moving a take moves its parts. The WAV, resampling position,
+fades and effects stay continuous. Join boundaries that would fall
+outside a new trim before you shorten the take.
+
+For a standalone WAV, apply the desired range, reverse and fades first.
+Under **Split clip**, enter the number of frames from the start of
+playback and press **Split applied clip**. Set **First** and **Second**
+levels, then apply the edit. **Export first** and **Export second** save
+`first.wav` and `second.wav`. The full export keeps both parts. Use
+**Join parts** at equal levels or use Back and Forward to undo and redo.
+The standalone edit lives in the page URL.
+
+For a standalone export, add `split` to the existing `/export.wav` query.
+Set `gain` for the first part and `tail` for the second. Omitting `tail`
+uses the first gain for both. Add `part=1` or `part=2` to download just
+one part. The split offset counts playback frames even with `reverse=1`.
 
 ### Punch in a replacement
 
@@ -590,6 +655,21 @@ current `revision`. A group action takes any member as its anchor.
 | `group_comp` | `pass`, `start`, exclusive `end`, optional `fade` in project frames |
 | `gain` | `frame` and `gain` in percent |
 | `remove_gain` | `frame` |
+| `record_gain` | `points` containing space-separated `frame:percent` pairs |
+| `split`, `join` | `frame` at the cut on the project timeline |
+| `part_gain` | `frame` at the start of the part, plus `gain` |
+
+Each split recording exposes `take.parts` in the timeline. Each entry
+gives absolute `start`, exclusive `end` and `gain`. The score stores the
+same cuts relative to the recording so that moving it preserves the cuts.
+
+For all three gain actions, use `track` alone, `track` with a zero-based
+`send` index, or `bus` alone. Read the indexes from the timeline's
+`tracks[].sends` and `buses` arrays. Both expose `gain_lane` points.
+For example, post
+`action=record_gain&revision=5&bus=0&points=24000:50+48000:100`
+to write a half-second rise on the music bus. A stale revision returns
+409. Out-of-order frames or a curve that cannot fit return 422.
 
 For a separate cue render, request
 `/cue.wav?r=2&start=0&end=96000&levels=100,80,100&mutes=4` on a
