@@ -1,0 +1,180 @@
+// Skip only a proven unplayed introduction. Never infer silence from
+// output amplitude: a ringing filter, held note or delay can sound later.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    cicada.voices
+    lib.math
+)
+
+func intro_end(opts: &Options) -> usize {
+    if schedule.MasterControlCount() != 0 || music_stage.Kind != 0 || schedule.GroupCount() != 0 {
+        return 0
+    }
+    for i in 0..schedule.ReturnCount() {
+        let s = &return_stages[i]
+        if s.Kind != schedule.Reverb || !s.Studio || s.ControlCount != 0 {
+            return 0
+        }
+    }
+    for i in 0..schedule.MasterCount() {
+        if !silent_stage(&master_stages[i]) {
+            return 0
+        }
+    }
+    var stop = schedule.Frames()
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            continue
+        }
+        if schedule.ControlCount(track) != 0 || schedule.SendControlCount(track) != 0 || (schedule.ModTargets(track) & schedule.MOD_CUTOFF) != 0 {
+            return 0
+        }
+        for i in 0..schedule.InsertCount(track) {
+            let s = &inserts[track * 8 + i]
+            if !silent_stage(s) && !(s.Kind == schedule.Chorus && s.Chorus.Studio.Active && s.ControlCount == 0) {
+                return 0
+            }
+        }
+        let kind = schedule.Kind(track)
+        if kind == schedule.AudioTrack {
+            if schedule.TakeHash(track) != "" {
+                let first = TakeStart(track, opts.Rate)
+                if first < stop {
+                    stop = first
+                }
+            }
+        } else if voices.CanAdvanceIntro(kind) || (kind == 1 && schedule.CanSaveDrums(track)) {
+            if schedule.Count(track) != 0 {
+                let event = schedule.At(track, 0)
+                if event.Frame < stop {
+                    stop = event.Frame
+                }
+            }
+        } else {
+            return 0
+        }
+    }
+    return stop
+}
+
+// Preserve every rounded phase addition. Multiplying a fractional rate
+// by a frame count would move later interpolation taps.
+func advance_phase(phase: f64, step: f64, period: f64, count: usize) -> f64 {
+    var x = phase
+    for i in 0..count {
+        x += step
+        if x >= period {
+            x -= period
+        }
+    }
+    return x
+}
+
+func advance_head(pos: u32, size: u32, count: usize) -> u32 {
+    if size == 0 {
+        fx_fault = true
+        return 0
+    }
+    return (pos + (count as u32)) % size
+}
+
+// With no automation, fades and smoothing start at their exact targets.
+// Before excitation the reverb only advances the circular heads and
+// oscillators. It has no filter or tank samples to compute.
+func advance_room(t: &mut StudioTank, count: usize) {
+    let s = &mut t.State
+    let p = &t.Params
+    s.Pre = advance_head(s.Pre, p.PreSize, count)
+    s.Reflections = advance_head(s.Reflections, p.EarlySize, count)
+    for j in 0..8 {
+        s.Front[j].Pos = advance_head(s.Front[j].Pos, s.Front[j].Size, count)
+        s.Extra[j].Pos = advance_head(s.Extra[j].Pos, s.Extra[j].Size, count)
+        s.Lines[j].Pos = advance_head(s.Lines[j].Pos, s.Lines[j].Size, count)
+        s.Phase[j] = advance_phase(s.Phase[j], p.Step[j], 2.0, count)
+    }
+    s.Grain.Head = advance_head(s.Grain.Head, t.GrainSize as u32, count)
+    s.Grain.Phase = advance_phase(s.Grain.Phase, s.Grain.Step, 1.0, count)
+}
+
+func advance_chorus(s: &mut ChorusState, count: usize) {
+    let c = &mut s.Studio
+    if c.Mode == 1 {
+        var phase = s.Phases[0]
+        for i in 0..count {
+            chorus_triangle(c, phase)
+            phase += c.Steps[0]
+            if ((c.Frames + (i as u32) + 1) & 255) == 0 {
+                c.Triangle = math.FlushSubnormalF64(c.Triangle)
+            }
+        }
+    }
+    for i in 0..3 {
+        s.Phases[i] += c.Steps[i] * (count as u32)
+        s.Phases[i + 3] += s.Phases[i + 6] * (count as u32)
+    }
+    c.Frames += count as u32
+    s.Position = advance_head(s.Position as u32, (s.Size / 2) as u32, count) as usize
+}
+
+// No follower can observe a nonzero input, but its envelope and any LFO
+// still update at absolute tick boundaries. Gain glides run at sample rate.
+func intro_controls(rate: u32, first: usize, stop: usize) {
+    var at = first
+    while at < stop {
+        schedule.StepModulation(at)
+        var next = at + 128 - at % 128
+        if next > stop {
+            next = stop
+        }
+        for track in 0..schedule.Tracks() {
+            if !schedule.Muted(track) && schedule.ModTargets(track) != 0 {
+                let f = &mut faders[track]
+                modulated_track(track, rate, false, f)
+                var i = at
+                while i < next && f.Alpha > 0.0 && step_fader(f) {
+                    i += 1
+                }
+            }
+        }
+        at = next
+    }
+}
+
+func advance_intro(opts: &Options, base: usize, end: usize) -> bool {
+    // Drive's startup FIR and the first subnormal sweep run normally.
+    // Rebuild the final limiter window with the ordinary signal path.
+    var at = base
+    if at < 256 {
+        if process_page(opts, at, 256 - at, false) != 256 - at {
+            return false
+        }
+        at = 256
+    }
+    let count = end - (delay + 1) - at
+    if schedule.HasModulation() {
+        intro_controls(opts.Rate, at, at + count)
+    }
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            continue
+        }
+        if voices.CanAdvanceIntro(schedule.Kind(track)) {
+            voices.AdvanceIntro(track, count)
+        }
+        if send_states[track].Active[0] {
+            send_states[track].Frame += count
+        }
+        for i in 0..schedule.InsertCount(track) {
+            let s = &mut inserts[track * 8 + i]
+            if s.Kind == schedule.Chorus {
+                advance_chorus(&mut s.Chorus, count)
+            }
+        }
+    }
+    for i in 0..schedule.ReturnCount() {
+        advance_room(&mut studio_rooms[return_stages[i].StudioRoom], count)
+    }
+    return !fx_fault && restore_lookahead(opts, end)
+}

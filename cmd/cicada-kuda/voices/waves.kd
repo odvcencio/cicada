@@ -20,10 +20,10 @@ var wave: wave_track
 @banked
 var wave_saved: [32]wave_track
 
-@banked
+// Harmonics and mip normalization depend only on the table index.
+// Both render banks read this immutable result once it is complete.
 var wave_frames: [96]wavesdsp.WaveFrame
 
-@banked
 var wave_ready: [12]bool
 
 func gaussian(f: f64, center: f64, width: f64) -> f64 {
@@ -214,35 +214,60 @@ func harmonics(table: usize, t: f64, c: []mut f64, phase: []mut f64) {
     }
 }
 
-func wave_frame(table: usize, index: usize, frame: &mut wavesdsp.WaveFrame) {
-    var c: [257]f64
-    var phase: [257]f64
-    harmonics(table, (index as f64) / 7.0, c[..], phase[..])
-    var peak = 0.0
+struct Spectrum {
+    Level: [257]f64,
+    Phase: [257]f64,
+    Peak: f64,
+}
+
+// Neighboring morph frames often differ only in harmonic levels. Reuse
+// each sine at the same phase, preserving the original f64 sum in each
+// frame and the f32 rounding at each mip boundary.
+func build_wave(table: usize, frames: []mut wavesdsp.WaveFrame) {
+    var spectra: [8]Spectrum
+    for k in 0..8 {
+        let p = &mut spectra[k]
+        harmonics(table, (k as f64) / 7.0, p.Level[..], p.Phase[..])
+    }
     for i in 0..1024 {
         let angle = 6.283185307179586 * (i as f64) / 1024.0
-        var sum = 0.0
-        var h = 1usize
-        for j in 0..9 {
-            let limit = 1usize << j
-            while h <= limit {
-                if c[h] != 0.0 {
-                    sum += c[h] * math.SinRadiansF64((h as f64) * angle + phase[h])
+        var known: [257]bool
+        var phase: [257]f64
+        var sine: [257]f64
+        for k in 0..8 {
+            let p = &mut spectra[k]
+            var sum = 0.0
+            var h = 1usize
+            for j in 0..9 {
+                let limit = 1usize << j
+                while h <= limit {
+                    if p.Level[h] != 0.0 {
+                        if !known[h] || phase[h] != p.Phase[h] {
+                            phase[h] = p.Phase[h]
+                            sine[h] = math.SinRadiansF64((h as f64) * angle + phase[h])
+                            known[h] = true
+                        }
+                        sum += p.Level[h] * sine[h]
+                    }
+                    h += 1
                 }
-                h += 1
+                frames[k].Mips[9 - j][i] = sum as f32
             }
-            frame.Mips[9 - j][i] = sum as f32
+            // These presets have no partials above 256.
+            frames[k].Mips[0][i] = sum as f32
+            p.Peak = math.max(p.Peak, math.abs(sum))
         }
-        // These presets have no partials above 256.
-        frame.Mips[0][i] = sum as f32
-        peak = math.max(peak, math.abs(sum))
     }
-    for j in 0..10 {
-        frame.Mips[j][1024] = frame.Mips[j][0]
-        if peak > 0.000001 {
-            let scale = (0.85 / peak) as f32
-            for i in 0..1025 {
-                frame.Mips[j][i] *= scale
+    for k in 0..8 {
+        let frame = &mut frames[k]
+        let peak = spectra[k].Peak
+        for j in 0..10 {
+            frame.Mips[j][1024] = frame.Mips[j][0]
+            if peak > 0.000001 {
+                let scale = (0.85 / peak) as f32
+                for i in 0..1025 {
+                    frame.Mips[j][i] *= scale
+                }
             }
         }
     }
@@ -250,9 +275,8 @@ func wave_frame(table: usize, index: usize, frame: &mut wavesdsp.WaveFrame) {
 
 func reset_wave(rate: f64, p: &Texture) {
     if !wave_ready[p.Table] {
-        for i in 0..8 {
-            wave_frame(p.Table, i, &mut wave_frames[p.Table * 8 + i])
-        }
+        let at = p.Table * 8
+        build_wave(p.Table, wave_frames[at..at + 8])
         wave_ready[p.Table] = true
     }
     let c = &p.Wave

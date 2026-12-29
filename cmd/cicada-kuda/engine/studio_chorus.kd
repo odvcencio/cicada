@@ -184,6 +184,16 @@ func chorus_sweep(c: &mut ChorusLine) {
     }
 }
 
+func chorus_triangle(c: &mut ChorusLine, clock: u32) {
+    let phase = clock + 1073741824
+    let half = (phase as f64) / 1073741824.0
+    var triangle = half - 1.0
+    if phase >= 2147483648 {
+        triangle = 3.0 - half
+    }
+    c.Triangle += (triangle - c.Triangle) * c.Round
+}
+
 func chorus_span(s: &mut ChorusState, left: []mut f32, right: []mut f32) {
     let c = &mut s.Studio
     let spread = s.Values[2]
@@ -199,13 +209,7 @@ func chorus_span(s: &mut ChorusState, left: []mut f32, right: []mut f32) {
         s.Samples[2 * s.Position] = math.FlushSubnormalF32(l as f32)
         s.Samples[2 * s.Position + 1] = math.FlushSubnormalF32(r as f32)
         if c.Mode == 1 {
-            let phase = s.Phases[0] + 1073741824
-            let half = (phase as f64) / 1073741824.0
-            var triangle = half - 1.0
-            if phase >= 2147483648 {
-                triangle = 3.0 - half
-            }
-            c.Triangle += (triangle - c.Triangle) * c.Round
+            chorus_triangle(c, s.Phases[0])
         }
         var wet = chorus_taps(s)
         if c.Return > 0.0 {

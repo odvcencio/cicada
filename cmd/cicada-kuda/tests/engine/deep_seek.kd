@@ -41,14 +41,7 @@ func deep_seek() -> bool {
     }
     // Replaying the prefix would need at least 56 turns of 2048 frames.
     // Require a prepared seek to finish well before that, independent of CPU speed.
-    let pos = 44 + 116171 * 8 + 3
-    var turn = engine.ReadTurn(&opts, 0, 0, false, pos, data[..4919])
-    var retries = 0usize
-    while turn.Pending && retries < 24 {
-        retries += 1
-        turn = engine.ReadTurn(&opts, 0, 0, false, pos, data[..4919])
-    }
-    if turn.Pending || turn.Size != 4919 || !text.Equal(data[..4919], buffer[pos..pos + 4919]) {
+    if !bounded_seek(&opts, 44 + 116171 * 8 + 3, 24) {
         return false
     }
     // The first live block crosses a page boundary. A second pull in
@@ -117,4 +110,48 @@ func stale_seek(opts: &engine.Options, prior: engine.MonitorBlock) -> bool {
         return false
     }
     return engine.PullMonitor(&prior, data[..]) == 200 && text.Equal(data[..], silence[..])
+}
+
+// Two empty 4/4 bars at 120 BPM last 192000 frames at 48 kHz.
+// The chorus and reverb clocks run through both bars before the attack.
+func late_wave() -> bool {
+    let src = b"cicada 2 tempo 120 fx c chorus { mode = juno warmth = 42% feedback = 0.35 } fx r reverb { mode = hall } track tone wavetable { level = -6dB insert = c send r = -12dB } pattern probe notes steps=16 { c4 - - - - - - - - - - - - - - - } scene rest { tone = off } scene burst { tone = probe } song { rest*2 burst }"
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    if !compile_probe(src, opts.Rate) || schedule.At(0, 0).Frame != 192000 {
+        return false
+    }
+    defer engine.ResetRange()
+    if engine.Render(buffer[..], &opts) != 44 + 288000 * 8 + 24 {
+        return false
+    }
+    // Discard all history before the first unaligned read. Replaying
+    // the silent bars alone would take more than 90 turns.
+    engine.ResetRange()
+    if !bounded_seek(&opts, 44 + 200193 * 8 + 3, 10) {
+        return false
+    }
+    // Restore an active oscillator into the monitor bank. Then seek
+    // across the attack from silence and back into the sustained note.
+    var got: [8192]u8
+    var silence: [8192]u8
+    let starts: [3]usize = [200193, 191557, 263117]
+    for at in starts {
+        let block = engine.MonitorBlock.{ Stream: 29, Start: at, End: at + 1024, Gain: engine.FollowLane, First: true }
+        let off = 44 + at * 8
+        if engine.PullMonitor(&block, got[..]) != 200 || text.Equal(got[..], silence[..]) || !text.Equal(got[..], buffer[off..off + got.len]) {
+            return false
+        }
+    }
+    return true
+}
+
+func bounded_seek(opts: &engine.Options, pos: usize, limit: usize) -> bool {
+    var data: [4919]u8
+    var turn = engine.ReadTurn(opts, 0, 0, false, pos, data[..])
+    var retries = 0usize
+    while turn.Pending && retries < limit {
+        retries += 1
+        turn = engine.ReadTurn(opts, 0, 0, false, pos, data[..])
+    }
+    return !turn.Pending && turn.Size == data.len && text.Equal(data[..], buffer[pos..pos + data.len])
 }

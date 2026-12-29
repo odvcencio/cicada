@@ -1,0 +1,55 @@
+// Before a track's first event there is no filter, envelope or delay-line
+// history in these instruments. Free-running clocks must still land on
+// exactly the same sample as if every silent block had been rendered.
+pkg cicada.voices
+
+func CanAdvanceIntro(kind: u32) -> bool {
+    return IsFm(kind) || is_poly(kind) || is_modal(kind) || kind == 34
+}
+
+func idle_phase(value: f32, step: f32, count: usize) -> f32 {
+    // Preserve each f32 rounding. Multiplying step by count drifts.
+    var phase = value
+    for i in 0..count {
+        phase += step
+        if phase >= 1.0 {
+            phase -= 1.0
+        }
+    }
+    return phase
+}
+
+// The engine has already initialized this slot and checked the first
+// event. A modal instrument has no active contacts or clocks until then.
+func AdvanceIntro(slot: usize, count: usize) {
+    let p = &mut pages[slot]
+    if IsFm(p.Kind) {
+        p.Fm.Index = (p.Fm.Index + 2 * (count as u32)) & 127
+    } else if is_poly(p.Kind) {
+        let params = &poly_banks[poly_index(p.Kind)].Params
+        let s = &mut p.Poly
+        s.Frames += count as u32
+        s.PwmPhase = idle_phase(s.PwmPhase, params.PwmRate, count)
+        if params.Chorus > 0.0 {
+            s.Write = (s.Write + (count as u32)) & 8191
+            for j in 0..3 {
+                s.Phases[j] = idle_phase(s.Phases[j], params.Rates[j], count)
+            }
+        }
+    } else if p.Kind == 34 {
+        let w = &mut wave_saved[slot]
+        let c = &w.State.Controls
+        w.State.Frames = (w.State.Frames + (count as u32)) & 255
+        if c.LFOMorph != 0.0 || c.LFOCutoff != 0.0 || c.LFOPitch != 0.0 {
+            let step = c.LFORate * w.Params.InvRate
+            var phase = w.State.LFOPhase
+            for i in 0..count {
+                phase += step
+                if phase >= 1.0 {
+                    phase -= 1.0
+                }
+            }
+            w.State.LFOPhase = phase
+        }
+    }
+}

@@ -191,7 +191,7 @@ func advance_silent_stage(s: &mut InsertState, frame: usize) {
     if s.Kind == schedule.Drive {
         s.Drive.Studio.Frames = frame as u32
         s.Drive.Studio.Cursor = (frame % 21) as u32
-    } else {
+    } else if s.Kind == schedule.Comp {
         s.Detector.Frames = frame as u32
         if s.RmsLen > 0 {
             s.Detector.RmsIndex = (frame % s.RmsLen) as u32
@@ -253,6 +253,23 @@ func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
     if saved > at {
         advance_noise(opts, at, saved)
         return saved
+    }
+    if at < seek_plan.Intro && limit >= 256 + delay + 1 {
+        var end = seek_plan.Intro
+        if end > stop {
+            end = stop
+        }
+        if end - at > PageFrames {
+            end = at + PageFrames
+        }
+        if end - at > BlockSize {
+            if !advance_intro(opts, at, end) {
+                return 0
+            }
+            capture_seek(end)
+            advance_noise(opts, at, end)
+            return end
+        }
     }
     if at == 0 && stop > BlockSize && limit >= 256 + delay + 1 {
         let prefix = seek_prefix(opts, stop)

@@ -151,12 +151,8 @@ func Save(slot: usize) {
         guitar_saved[slot] = guitar
     } else if is_poly(instrument) {
         p.Poly = poly
-        for i in 0..poly_voices.len {
-            p.PolyVoices[i] = poly_voices[i]
-        }
-        for i in 0..poly_delay.len {
-            p.Delay[i] = poly_delay[i]
-        }
+        p.PolyVoices = poly_voices
+        p.Delay = poly_delay
     }
 }
 
@@ -206,11 +202,7 @@ func Load(slot: usize) {
         guitar = guitar_saved[slot]
     } else if is_poly(instrument) {
         poly = p.Poly
-        for i in 0..poly_voices.len {
-            poly_voices[i] = p.PolyVoices[i]
-        }
-        for i in 0..poly_delay.len {
-            poly_delay[i] = p.Delay[i]
-        }
+        poly_voices = p.PolyVoices
+        poly_delay = p.Delay
     }
 }

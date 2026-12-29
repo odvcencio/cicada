@@ -7,16 +7,14 @@ import (
     lib.math
 )
 
-@banked
+// The period, window and per-source seeds are independent of the score,
+// playhead and output rate. Only the active cloud needs its own bank.
 var grain_bank: grainsdsp.GrainBank
 
-@banked
 var grain_ready: [12]bool
 
-@banked
 var grain_window: bool
 
-@banked
 var period: [32768]f64
 
 func grain_seed(value: u64) -> u64 {

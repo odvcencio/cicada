@@ -29,6 +29,7 @@ struct SeekPlan {
     Extended: bool,
     Interval: usize,
     Slots: usize,
+    Intro: usize,
     Epoch: u64,
     Drive: usize,
     Comp: usize,
@@ -96,6 +97,7 @@ func plan_seek(opts: &Options) {
         if !plan_deep(&mut seek_plan, opts.Rate) {
             return
         }
+        seek_plan.Intro = intro_end(opts)
     }
     var muted = 0u32
     for track in 0..schedule.Tracks() {

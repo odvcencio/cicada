@@ -11,10 +11,10 @@ import (
     std.text
 )
 
-func delayed_take(rate: u32, chain: str, loud: bool) -> bool {
+func delayed_input(loud: bool) -> str {
     let data = input[..44 + 2 * 21347]
     if !wav.Header(data, 1, 44100) {
-        return false
+        return ""
     }
     for i in 0..21347 {
         var value = (((i * 73 + 657) % 9001) as i32) - 4500
@@ -22,10 +22,14 @@ func delayed_take(rate: u32, chain: str, loud: bool) -> bool {
             value = 31750
         }
         if !wav.Sample(data[44..], i, value as i16) {
-            return false
+            return ""
         }
     }
-    let hash = takes.Store(data)
+    return takes.Store(data)
+}
+
+func delayed_take(rate: u32, chain: str, loud: bool) -> bool {
+    let hash = delayed_input(loud)
     var s = text.NewStringBuilder(source)
     if hash.len != 64 || !s.Append("cicada 2 tempo 300 ") || !s.Append(chain) {
         return false
@@ -192,7 +196,49 @@ func seek_routes() -> bool {
     return routed_seek("bus aux { pan = -1 level = 6dB }", "pan = -0.5 send aux = 1", true)
 }
 
+// At 150 BPM the take starts before the drums. At 200 BPM the order
+// reverses. Keep the first attack, limiter release and dither sequence
+// intact when seeking independently into each source.
+func mixed_intro(tempo: str, rate: u32) -> bool {
+    let hash = delayed_input(true)
+    var s = text.NewStringBuilder(source)
+    if hash.len != 64 || !s.Append("cicada 2 tempo ") || !s.Append(tempo) {
+        return false
+    }
+    if !s.Append(" track a audio { at = 65537frames pan = -1 level = 6dB take = \"") || !s.Append(hash) {
+        return false
+    }
+    if !s.Append("\" } track kit drums { pan = 1 } pattern hit drums steps=16 { sd: x............... } scene rest { kit = off a = off } scene burst { kit = hit a = off } song { rest burst }") {
+        return false
+    }
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, s.Bytes())
+    if root == 0 || !schedule.Compile(s.Bytes(), tables, root, rate) || !engine.BindTakes() {
+        return false
+    }
+    let opts = engine.Options.{ Rate: rate, Bits: 24, Dither: true }
+    let n = engine.Render(output[..], &opts)
+    let take = engine.TakeStart(0, rate)
+    let hit = schedule.BarFrame(1)
+    if schedule.Count(1) == 0 || !schedule.At(1, 0).On || schedule.At(1, 0).Frame != hit || (take < hit) != (tempo == "150") {
+        return false
+    }
+    let frames: [4]usize = [take - 117, hit - 13, take + 7197, hit + 5531]
+    var data: [4097]u8
+    for frame in frames {
+        let pos = 44 + frame * 6 + 1
+        engine.ResetRange()
+        if pos + data.len > n || engine.ReadRange(&opts, pos, data[..]) != data.len || !text.Equal(data[..], output[pos..pos + data.len]) {
+            return false
+        }
+    }
+    return true
+}
+
 func seek_cases() -> bool {
+    if !mixed_intro("150", 48000) || !mixed_intro("200", 44100) {
+        return false
+    }
     if !seek_routes() {
         return false
     }

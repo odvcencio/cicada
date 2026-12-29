@@ -59,6 +59,18 @@ var track_l: [4096]f32
 
 var track_r: [4096]f32
 
+func step_fader(f: &mut Fader) -> bool {
+    let l = f.Left + (f.TargetLeft - f.Left) * f.Alpha
+    let r = f.Right + (f.TargetRight - f.Right) * f.Alpha
+    if l == f.Left && r == f.Right {
+        f.Alpha = 0.0
+        return false
+    }
+    f.Left = l
+    f.Right = r
+    return true
+}
+
 func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: usize, last: bool) -> bool {
     if schedule.Muted(track) && !schedule.HasKeys() {
         return true
@@ -273,24 +285,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 voices.Block(left, right)
             }
         }
-        // Keep block processing for static gains, including when the
-        // f32 glide has converged a few representable steps from target.
-        var i = 0usize
-        while i < left.len && fader.Alpha > 0.0 {
-            let l = fader.Left + (fader.TargetLeft - fader.Left) * fader.Alpha
-            let r = fader.Right + (fader.TargetRight - fader.Right) * fader.Alpha
-            if l == fader.Left && r == fader.Right {
-                fader.Alpha = 0.0
-                break
-            }
-            fader.Left = l
-            fader.Right = r
-            finish_track(track, offset + at + i, left[i..i + 1], right[i..i + 1], l, r)
-            i += 1
-        }
-        if i < left.len {
-            finish_track(track, offset + at + i, left[i..], right[i..], fader.Left, fader.Right)
-        }
+        finish_track(track, offset + at, left, right, fader)
         at = end
     }
     if !last {

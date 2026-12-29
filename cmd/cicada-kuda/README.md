@@ -903,6 +903,13 @@ Studio can jump directly through silence and through dry recordings when
 the track and bus levels prove that the limiter stayed below its ceiling.
 This includes pre- and post-fader sends to groups without effects.
 
+On a first seek, Studio can also skip a silent introduction before the
+first note, drum hit or recording on an unmuted track. It advances the
+synth and effect clocks and rebuilds the limiter window before playback.
+A quiet passage after a note still needs its history because a reverb
+tail or held note can sound later. Wavetable voices share the same
+tables, so adding another voice no longer builds another copy.
+
 Studio saves checkpoints as it renders the saved mix and during idle
 time. On a seek it restores the nearest checkpoint at or before the
 requested frame and renders the remaining gap. For eligible recordings

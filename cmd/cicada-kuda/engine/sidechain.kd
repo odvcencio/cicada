@@ -34,22 +34,34 @@ func clear_keyed(count: usize) {
     }
 }
 
-func finish_track(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: f32, gr: f32) {
+// Inserts precede the fader. A pan or level glide needs a gain for each
+// sample, but the strip and insert controls can keep their normal blocks.
+func finish_track(track: usize, at: usize, left: []mut f32, right: []mut f32, fader: &mut Fader) {
     apply_strip(track, left, right)
     if schedule.HasKeys() {
         let base = track * TrackPage + at
         for i in 0..left.len {
             raw_l[base + i] = left[i]
             raw_r[base + i] = right[i]
-            fader_l[base + i] = gl
-            fader_r[base + i] = gr
+            if fader.Alpha > 0.0 {
+                step_fader(fader)
+            }
+            fader_l[base + i] = fader.Left
+            fader_r[base + i] = fader.Right
         }
         return
     }
     apply_inserts(track, left, right)
     finish_strip(track, left, right)
     apply_gain_lane(track, at, left, right)
-    mix_routed(track, at, left, right, gl, gr)
+    var i = 0usize
+    while i < left.len && fader.Alpha > 0.0 && step_fader(fader) {
+        mix_routed(track, at + i, left[i..i + 1], right[i..i + 1], fader.Left, fader.Right)
+        i += 1
+    }
+    if i < left.len {
+        mix_routed(track, at + i, left[i..], right[i..], fader.Left, fader.Right)
+    }
 }
 
 func capture_key(track: usize, count: usize, gate: bool) {
