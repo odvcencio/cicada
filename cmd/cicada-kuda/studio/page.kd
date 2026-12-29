@@ -139,7 +139,7 @@ func timeline(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: &cli
     )
     clip_url(w, edit)
     w.Write(b"'></audio>")
-    monitor_panel(w, 0, 0)
+    monitor_panel(w, 0, 0, 0)
     w.Write(b"</section>")
 }
 

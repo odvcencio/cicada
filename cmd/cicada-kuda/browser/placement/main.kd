@@ -10,6 +10,31 @@ func busy(ui: browser.Value, pending: bool) {
     ui.cursor.disabled = pending
     ui.frame.disabled = pending
     ui.adjust.disabled = pending
+    if ui.over {
+        ui.over.disabled = pending
+    }
+}
+
+// The page lists takes that intersect the original selection. An early
+// stop can finish before one or more of those takes start.
+func punch_targets(ui: browser.Value) {
+    if !ui.over {
+        return
+    }
+    let env = browser.Global()
+    let end = ui.at + ui.length
+    let options = ui.over.options
+    var any = false
+    var i = 1
+    while i < options.length {
+        let option = options[i]
+        let overlap = env.Number(option.dataset.takeStart) < end
+        option.disabled = !overlap
+        option.hidden = !overlap
+        any = any || overlap
+        i += 1
+    }
+    ui.mix.hidden = !any
 }
 
 func place(ui: browser.Value) {
@@ -18,7 +43,17 @@ func place(ui: browser.Value) {
     if !ui.frame.reportValidity() || !env.Number.isSafeInteger(at) {
         return
     }
-    let url = "/api/v1/takes?r=" + ui.box.dataset.revision + "&at=" + at
+    var url = "/api/v1/takes?r=" + ui.box.dataset.revision + "&at=" + at
+    if ui.punch {
+        if at != ui.at {
+            ui.note.textContent = "Keep the punch at its recorded position."
+            return
+        }
+        url = url + "&in=" + ui.first + "&out=" + ui.end + "&length=" + ui.length
+        if ui.over && ui.over.value != "" {
+            url = url + "&over=" + ui.over.value
+        }
+    }
     let request = browser.Object.{ method: "POST", mode: "same-origin", redirect: "error", body: ui.blob }
     busy(ui, true)
     ui.note.textContent = "Placing take…"
@@ -55,6 +90,8 @@ func main() {
     ui.adjust = box.querySelector("[data-adjust]")
     ui.button = box.querySelector("[data-submit]")
     ui.note = box.querySelector("[data-result]")
+    ui.mix = box.querySelector("[data-punch-mix]")
+    ui.over = box.querySelector("[data-over]")
     ui.discard = panel.querySelector("[data-cancel]")
     let estimate = panel.querySelector("[data-roundtrip]")
     let start = env.Number(box.dataset.selectionStart)
@@ -64,7 +101,36 @@ func main() {
         ui.note.textContent = ""
         ui.frame.value = start
         box.hidden = !ui.blob
-        if ui.blob {
+        let data = panel.dataset
+        ui.punch = panel.hasAttribute("data-punch-at")
+        ui.frame.readOnly = ui.punch
+        ui.cursor.hidden = ui.punch
+        ui.adjust.hidden = true
+        if ui.mix {
+            ui.mix.hidden = true
+            ui.over.value = ""
+        }
+        ui.button.textContent = "Place on timeline"
+        ui.button.disabled = false
+        if ui.blob && ui.punch {
+            ui.at = env.Number(data.punchAt)
+            ui.first = env.Number(data.punchTrim)
+            ui.end = ui.first + env.Number(data.punchLength)
+            ui.length = env.Number(data.punchFrames)
+            if ui.at != start || !env.Number.isSafeInteger(ui.first) || ui.first < 0 || !env.Number.isSafeInteger(ui.end) || ui.end <= ui.first || !env.Number.isSafeInteger(ui.length) || ui.length < 1 || ui.at + ui.length > end {
+                ui.button.disabled = true
+                ui.note.textContent = "Incomplete punch timing. Download the original WAV."
+                return
+            }
+            punch_targets(ui)
+            ui.frame.value = ui.at
+            ui.button.textContent = "Place punch"
+            var label = "Punch"
+            if data.punchPartial == "true" {
+                label = "Partial punch"
+            }
+            ui.note.textContent = label + " from frame " + ui.at + " to " + (ui.at + ui.length) + " (exclusive)."
+        } else if ui.blob {
             let seconds = env.Number(estimate.dataset.roundtripFrames) / env.Number(estimate.dataset.roundtripRate)
             ui.delay = env.Math.round(seconds * 48000)
             ui.adjust.hidden = !env.Number.isSafeInteger(ui.delay) || ui.delay <= 0
@@ -80,6 +146,11 @@ func main() {
     ui.adjust.onclick = | click: browser.Value | {
         let frame = ui.frame.valueAsNumber
         if !ui.frame.reportValidity() || !env.Number.isSafeInteger(ui.delay) || ui.delay <= 0 {
+            return
+        }
+        if !estimate.dataset.roundtripFrames {
+            ui.adjust.hidden = true
+            ui.note.textContent = "Audio device changed. Kept the original start frame."
             return
         }
         if frame < ui.delay {

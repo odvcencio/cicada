@@ -187,6 +187,15 @@ func monitor() -> bool uses /net:rw {
         !binding(b"/capture.js", "registerProcessor", "setInt16", "shimu-capture") {
         return false
     }
+    if !binding(b"/record.js", "data-punch", "punchFrames", "roundtripError") {
+        return false
+    }
+    if !binding(b"/placement.js", "Place punch", "punchTrim", "punchLength") {
+        return false
+    }
+    if !binding(b"/placement.js", "takeStart", "data-over", "data-punch-mix") {
+        return false
+    }
     if !binding(b"/placement.js", "shimu-take", "/api/v1/takes?", "isTrusted") {
         return false
     }

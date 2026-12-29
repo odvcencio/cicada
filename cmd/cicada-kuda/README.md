@@ -6,7 +6,8 @@ notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. The browser can play the mix directly or route it
 through Shimu's WebAssembly monitor. Both editors can also record a
 microphone to a local WAV. In the score editor you can place that take
-on the timeline, mix it and save the original alongside the score.
+on the timeline, trim it or punch in a new part. Save the original WAVs
+alongside the score to keep every edit reversible.
 
 ## Build and run
 
@@ -143,8 +144,11 @@ Pause playback. Connect a loopback cable or place the microphone near
 a speaker. Press **Measure round trip** before recording. Shimu plays
 three quiet pulses, listens briefly and discards the input. The measured
 time includes the output, the path back to the microphone and the input.
-If the pulses are missing or inconsistent, Studio shows **Unavailable**.
-Measure again after changing an audio device.
+Studio reports a delay only if all three returns agree. **Unavailable**
+keeps compensation off. For a weak return, check the selected input and
+move the microphone closer to the speaker. For competing echoes, try
+a cable between a line output and a line input. Measure again after changing
+the input, output or monitor routing.
 
 ### Place a take on the score
 
@@ -158,7 +162,7 @@ Measure again after changing an audio device.
 3. Choose **Place on timeline** to send the WAV to this local session.
    Studio adds an audio track with a waveform. Choose **Loop range** to
    hear that span or **Solo** to hear the take alone. Placement is one
-   undo step. To move a take later, edit its `at = 96000frames` value.
+   undo step. To move a take later, open **Trim & move**.
 4. With `--write`, choose **Save to disk** to keep the score and its WAVs.
    Otherwise, download the score and each **Original WAV** to one folder.
    Keep the filenames intact when moving the score.
@@ -173,6 +177,49 @@ leave an unused WAV in the folder.
 The session holds up to 64 distinct recordings or 64 MiB, whichever
 comes first. This includes takes in history. Save or download the mix
 and its source files before reopening Studio to free the session storage.
+
+### Trim or move a recording
+
+1. In **Recorded takes**, open **Trim & move**. Set **Source in** to
+   the first frame you want to hear and **Source out** to the first one
+   to leave out. The frame numbers refer to the original WAV. On a
+   44.1 kHz recording, `4410` to `8820` keeps the second tenth of a second.
+2. Set **Timeline start** in 48 kHz project frames. For example, `96000`
+   plays the chosen in point two seconds into the score. **Apply trim**
+   changes the source range and position in one undo step.
+3. To use the playback range instead, choose **Set range** or **Set bars**
+   and then **Trim to selection**. This keeps complete source frames in
+   the overlap and places them at the start of that overlap.
+4. **Restore full WAV** expands an ordinary take at its current position.
+   **Undo** restores the previous position and range together. A punch
+   remains capped at the number of project frames recorded.
+
+A trim changes the score and waveform. The **Original WAV** download
+still includes everything outside the audible range.
+
+### Punch in a replacement
+
+1. Select the passage with **Set range** or **Set bars**. Leave playback
+   at normal speed. Headphones help keep the mix out of the recording.
+2. Open **Record audio**. After a successful [round-trip measurement](#measure-round-trip-latency),
+   you can select **Use measured delay**. This changes which input frames
+   you hear. The punch still starts at the first selected project frame.
+3. Press **Punch in**. Studio arms the input, plays the selection once and
+   stops recording automatically. **Stop** keeps the part recorded so far.
+   **Cancel** abandons the take. Studio restores your loop setting.
+4. Review the original WAV. It includes the input lead-in and any extra
+   audio captured for delay compensation. Check the displayed punch range.
+   Choose **Layer with existing tracks** or replace an overlapping take.
+   **Place punch** sends the original WAV to the local session and adds
+   a track. Until then, the take stays in the tab.
+5. To hear the previous performance, mute the new track. A replacement
+   silences the earlier recording only during the overlap, before effects.
+   Effects from earlier audio can still ring out. **Undo** removes the
+   placement in one step.
+
+Studio aligns playback and capture using the browser's clocks. Audition
+the result before saving, especially after changing devices. Use
+**Trim & move** for a final adjustment.
 
 ### Measure a mix
 
@@ -330,10 +377,39 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: audio/wav' \
 Use the current revision for `r`. The start frame `at` may equal the
 score length. The response is the updated score state. A stale revision
 returns 409, the wrong media type returns 415 and an invalid frame or
-recording returns 422. The timeline's `take` object gives `sha256`,
-`source_rate`, `source_frames`, `start` and exclusive `end` in project
-frames. Fetch `/api/v1/takes/<sha256>.wav?r=N` for the exact original.
-Only recordings used by the active score are available.
+recording returns 422. On the timeline, `take.sha256`, `source_rate` and
+`source_frames` identify the original. Its `trim_in` and exclusive
+`trim_out` are source frames. The audible `start` and exclusive `end`
+are project frames. Fetch `/api/v1/takes/<sha256>.wav?r=N` for the
+original. Only recordings used by the active score are available.
+
+To trim a take, use its zero-based timeline track and the current revision.
+This example keeps source frames 10 through 8799 on the fourth track.
+
+```sh
+curl -fsS -H "Origin: $base" \
+  -d 'action=trim&revision=2&track=3&in=10&out=8800&at=96001' "$base/api/v1/score"
+```
+
+Omit `at` to keep the current start. The score stores these points as
+`trim_in`, `trim_out` and `at` with a `frames` suffix. An unchanged edit
+keeps its revision. An empty or out-of-bounds interval returns 422.
+Edit inherited settings in the original score or preset.
+
+To place a punch, send the full WAV with a source interval and a positive
+`length` in 48 kHz project frames. The recording must cover that length.
+The following example uses a 44.1 kHz recording at revision 6. It replaces
+the overlapping part of track 3 for 4,800 project frames.
+
+```sh
+curl -fsS -H "Origin: $base" -H 'Content-Type: audio/wav' \
+  --data-binary @punch.wav "$base/api/v1/takes?r=6&at=97000&in=12&out=4422&length=4800&over=3"
+```
+
+Omit `over` to layer the punch. The timeline reports `punch_length` and,
+for a replacement, the earlier track's name in `punch_over`. Keep `r` and
+`at` first in the URL. A missing endpoint or duplicate field returns 400.
+An invalid target or a punch past the score end returns 422.
 
 The `mixer` array follows timeline order. Each track reports `score_muted`,
 `mix_muted`, `solo` and the effective `muted` flag. Send `action=solo`,
@@ -446,9 +522,11 @@ to exercise a fresh listener, including rejected edits and sample-exact undo.
 It checks that a recorder worklet can load during a stream and that the
 full WAV stays byte-identical. It also checks the monitor, timeline and
 mixer in live sessions. A synthetic take tests placement, exact download,
-the first mixed frame, undo, redo and rejected requests. Separate sessions
-check that a conflicting WAV survives a failed save and that a saved
-take reopens in place. These tests never open the microphone.
+the first mixed frame, undo, redo and rejected requests. The trim and
+punch tests check both sides of the cut, the replacement samples, the
+duration cap and restoration on mute. Separate sessions check that a
+conflicting WAV survives a failed save and that a saved take reopens in
+place. These tests never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each

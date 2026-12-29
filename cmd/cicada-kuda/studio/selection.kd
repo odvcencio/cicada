@@ -142,7 +142,7 @@ func selection_controls(w: &mut http.ChunkWriter, window: &Selection, frames: us
     }
     w.Write(b"</form>")
     bar_controls(w, window)
-    monitor_panel(w, frames, window.Start)
+    monitor_panel(w, frames, window.Start, window.Stop)
     w.Write(b"</section>")
 }
 
