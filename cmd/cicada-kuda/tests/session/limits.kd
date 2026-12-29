@@ -1,0 +1,123 @@
+// PORT --limits on a fresh First Song. Use distinct 64-frame mono WAVs
+// to fill the recording store, then reuse their digests to fill the score.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+)
+
+func limit_revision(rev: &mut u64, status: usize) -> bool {
+    if status == 200 {
+        *rev += 1
+    }
+    let current = text.ParseUint(json_field(body(), b"revision")) ?? 0
+    return current == *rev && field(b"playable", b"true") && field(b"error", b"\"\"") == (status == 200)
+}
+
+func limit_action(rev: &mut u64, action: str, status: usize) -> bool uses /net:rw {
+    var buf: [128]u8
+    var form = text.NewStringBuilder(buf)
+    if !form.Append("action=") || !form.Append(action) || !form.Append("&revision=") || !form.AppendU64(*rev) {
+        return false
+    }
+    return send(b"/api/v1/score", form.Bytes(), status) && limit_revision(rev, status)
+}
+
+func limit_place(rev: &mut u64, first: usize, count: usize, status: usize) -> bool uses /net:rw {
+    var buf: [80]u8
+    var path = text.NewStringBuilder(buf)
+    if !path.Append("/api/v1/takes?r=") || !path.AppendU64(*rev) || !path.Append("&at=96000") {
+        return false
+    }
+    var media = b"audio/wav"
+    if count > 1 {
+        media = b"application/octet-stream"
+        if !path.Append("&channels=") || !path.AppendU64(count as u64) {
+            return false
+        }
+    }
+    var data: [1376]u8
+    for i in 0..count {
+        let base = i * 172
+        if !wav.Header(data[base..base + 172], 1, 48000) {
+            return false
+        }
+        for j in 0..64 {
+            if !wav.Sample(data[base + 44..base + 172], j, (first + i) as i16) {
+                return false
+            }
+        }
+    }
+    // A track overflow rejects the header. A storage overflow needs the
+    // complete body because an existing digest still fits a full store.
+    return exchange(path.Bytes(), data[..count * 172], media, status, status == 422) && limit_revision(rev, status)
+}
+
+func limit_score(expected: []u8) -> bool uses /net:rw {
+    return send(b"/score.cicada", b"", 200) && text.Equal(body(), expected)
+}
+
+func limits_session(initial: []u8) -> i32 uses /net:rw {
+    var rev = 1u64
+    if !field(b"writable", b"false") || !limit_score(initial) {
+        return 142
+    }
+    var first = 1usize
+    var count = 8usize
+    while first < 64 {
+        while first + count > 64 {
+            count /= 2
+        }
+        if !limit_place(&mut rev, first, count, 200) || !limit_action(&mut rev, "undo", 200) {
+            return 143
+        }
+        first += count
+    }
+    // With one free slot the second channel fails. The first must release
+    // its slot immediately for a different recording, without another undo.
+    if !limit_place(&mut rev, 64, 2, 413) || !field(b"can_redo", b"true") || !limit_score(initial) {
+        return 144
+    }
+    if !limit_place(&mut rev, 66, 1, 200) || !limit_place(&mut rev, 67, 1, 413) {
+        return 145
+    }
+    if !limit_action(&mut rev, "undo", 200) || !limit_score(initial) {
+        return 146
+    }
+    // Three score tracks plus 28 reused takes leave just one track free.
+    for i in 0..3 {
+        if !limit_place(&mut rev, 1 + i * 8, 8, 200) {
+            return 147
+        }
+    }
+    if !limit_place(&mut rev, 25, 4, 200) || !send(b"/score.cicada", b"", 200) {
+        return 148
+    }
+    var saved: [8192]u8
+    let n = text.Put(saved, 0, body())
+    if n > saved.len || !limit_place(&mut rev, 29, 2, 422) || !limit_score(saved[..n]) {
+        return 149
+    }
+    if !limit_place(&mut rev, 31, 1, 200) || !send(b"/score.cicada", b"", 200) {
+        return 150
+    }
+    var full: [8192]u8
+    let m = text.Put(full, 0, body())
+    let pick = "comp&track=4&over=3&start=96004&end=96052&fade=4"
+    if m > full.len || !limit_action(&mut rev, pick, 422) || !limit_score(full[..m]) {
+        return 151
+    }
+    // The same comp must work after freeing one track, and one undo must
+    // restore both the score text and the previously unmuted donor.
+    if !limit_action(&mut rev, "undo", 200) || !limit_score(saved[..n]) {
+        return 152
+    }
+    if !limit_action(&mut rev, pick, 200) || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("mute = on") {
+        return 153
+    }
+    if !limit_action(&mut rev, "undo", 200) || !limit_score(saved[..n]) {
+        return 154
+    }
+    return 0
+}

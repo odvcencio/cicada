@@ -63,18 +63,25 @@ func trim_refusals() -> bool uses /net:rw {
     return state(b"action=trim&revision=1&track=3&in=10&out=8800", 409, b"2", b"true", b"false")
 }
 
-func pcm24(pcm: []u8, i: usize) -> i32 {
+func pcm24(pcm: []u8, i: usize) -> ?i32 {
+    guard i < pcm.len && pcm.len - i >= 3 else {
+        return none
+    }
     let raw = (pcm[i] as i32) | ((pcm[i + 1] as i32) << 8) | ((pcm[i + 2] as i32) << 16)
     if raw >= 8388608 {
-        return raw - 16777216
+        return some(raw - 16777216)
     }
-    return raw
+    return some(raw)
 }
 
 // Check signed stereo PCM24, allowing one step of dither on silence.
 func frame_sign(pcm: []u8, offset: usize, sign: i32) -> bool {
     for channel in 0..2 {
-        let value = pcm24(pcm, offset + channel * 3)
+        let sample = pcm24(pcm, offset + channel * 3)
+        if sample.is_none() {
+            return false
+        }
+        let value = sample.val
         if sign == 0 {
             if value < -1 || value > 1 {
                 return false
@@ -144,12 +151,12 @@ func punch_session(original: []u8) -> i32 uses /net:rw {
     // A constant source stays constant to within two dither steps. This
     // detects even fractional interpolation past the exclusive out point.
     let level = pcm24(solo, 50)
-    if level < 65536 {
+    if level.is_none() || level.val < 65536 {
         return 108
     }
     for i in 0..9600 {
         let sample = pcm24(solo, 50 + 3 * i)
-        if sample < level - 2 || sample > level + 2 {
+        if sample.is_none() || sample.val < level.val - 2 || sample.val > level.val + 2 {
             return 108
         }
     }
@@ -176,6 +183,9 @@ func punch_session(original: []u8) -> i32 uses /net:rw {
 }
 
 func trim_session(initial: []u8) -> i32 uses /net:rw {
+    if !pcm24(b"\x00\x00", 0).is_none() || !pcm24(b"\x00\x00\x00", 1).is_none() {
+        return 138
+    }
     if !field(b"writable", b"false") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
         return 87
     }

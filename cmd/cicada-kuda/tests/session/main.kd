@@ -267,13 +267,14 @@ func selection(saved: []u8) -> bool uses /net:rw {
 }
 
 func main() -> !i32 uses /net:rw, /fs:ro {
+    let limits = os.argc() == 3 && os.argv(2) == "--limits"
     let comping = os.argc() == 3 && os.argv(2) == "--comp"
     let recording = os.argc() == 3 && os.argv(2) == "--takes"
     let trimming = os.argc() == 3 && os.argv(2) == "--trim"
     let writes = os.argc() == 3 && !os.argv(2).starts_with("--")
     let compare = os.argc() == 4 && os.argv(2) == "--snapshot"
     let persisted = os.argc() == 4 && (os.argv(2) == "--save-takes" || os.argv(2) == "--reopen-takes" || os.argv(2) == "--conflict-takes")
-    if !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
+    if !limits && !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
@@ -291,6 +292,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !field(b"frames", b"912000") || !field(b"sample_rate", b"48000") {
         return 40
+    }
+    if limits {
+        return limits_session(initial)
     }
     if comping {
         return comp_session(initial)

@@ -580,9 +580,10 @@ the first mixed frame, undo, redo and rejected requests. The trim and
 punch tests check both sides of the cut, the replacement samples, the
 duration cap and restoration on mute. A group test checks 2, 4 and 8
 inputs, rejection of a malformed second WAV, atomic undo, comp selection
-and both edges of a crossfade. Separate sessions check that a
-conflicting WAV survives a failed save and that a saved take reopens in
-place. These tests never open the microphone.
+and both edges of a crossfade. Studio also tests rollback at 64 recordings
+and 32 tracks. Separate sessions check that a conflicting WAV survives
+a failed save and that a saved take reopens in place. These tests never
+open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, use `make test-kuda-native-studio-scores`

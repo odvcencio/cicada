@@ -65,11 +65,14 @@ func comp_audio(base: []u8, donor: []u8) -> bool uses /net:rw {
             let a = pcm24(base, at)
             let b = pcm24(donor, at)
             let mixed = pcm24(data, at)
-            let diff = mixed * 8 - a * (8 - weight) - b * weight
-            if a >= 0 || b <= 0 || diff < -16 || diff > 16 {
+            if a.is_none() || b.is_none() || mixed.is_none() {
                 return false
             }
-            if (weight == 0 && mixed != a) || (weight == 8 && mixed != b) {
+            let diff = mixed.val * 8 - a.val * (8 - weight) - b.val * weight
+            if a.val >= 0 || b.val <= 0 || diff < -16 || diff > 16 {
+                return false
+            }
+            if (weight == 0 && mixed.val != a.val) || (weight == 8 && mixed.val != b.val) {
                 return false
             }
         }
