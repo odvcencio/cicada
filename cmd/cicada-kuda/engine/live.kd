@@ -1,0 +1,90 @@
+// Real-time access to the native score engine. The caller owns the score
+// session, including all mapped packs. Do not interleave offline rendering.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    kudac
+)
+
+var live_cursor: usize
+var live_input_len: usize
+var live_length: usize
+var live_drain: usize
+var live_options: Options
+
+// Total trailing frames emitted after schedule.Frames() to drain inserts and limiter.
+func LiveLatency() -> usize {
+    return live_drain
+}
+
+func reset_live() {
+    live_cursor = 0
+    live_input_len = 0
+    live_length = 0
+    live_drain = 0
+}
+
+// The caller keeps data alive for the entire performance. OpenConcert
+// handles this lifetime for callers using a file.
+func CompileLive(data: []u8) -> bool {
+    reset_live()
+    schedule.Clear()
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, data)
+    return root != 0 && schedule.Compile(data, tables, root, 48000)
+}
+
+// Bind each sampler bank after compilation, before starting the voices.
+func StartLive() -> bool {
+    reset_live()
+    live_options = Defaults()
+    live_options.Tail = 0
+    live_options.Dither = false
+    if Layout(&live_options) == 0 { return false }
+    begin(&live_options)
+    let inserts = insert_latency()
+    live_input_len = schedule.Frames() + inserts
+    live_drain = inserts + delay
+    live_length = schedule.Frames() + live_drain
+    live_cursor = 0
+    return true
+}
+
+// Render a short planar block. Preserve limiter latency as initial silence,
+// keep all instrument/envelope/effect state across calls, and drain insert
+// and limiter latency at EOF before reporting completion.
+func LiveBlock(left: []mut f32, right: []mut f32) -> bool {
+    if left.len == 0 || left.len != right.len || left.len > BlockSize || live_cursor >= live_length { return false }
+    var filled = 0usize
+    if live_cursor < live_input_len {
+        var n = left.len
+        if n > live_input_len - live_cursor { n = live_input_len - live_cursor }
+        if !mix_page(&live_options, live_cursor, n, false) {
+            reset_live()
+            return false
+        }
+        for i in 0..n {
+            left[i] = mix_l[i]
+            right[i] = mix_r[i]
+        }
+        live_cursor += n
+        filled = n
+    }
+    if filled < left.len && live_cursor < live_length {
+        var m = left.len - filled
+        if m > live_length - live_cursor { m = live_length - live_cursor }
+        if !drain_limiter(m) {
+            reset_live()
+            return false
+        }
+        for i in 0..m {
+            left[filled + i] = mix_l[i]
+            right[filled + i] = mix_r[i]
+        }
+        live_cursor += m
+        filled += m
+    }
+    for i in filled..left.len { left[i] = 0.0; right[i] = 0.0 }
+    return true
+}

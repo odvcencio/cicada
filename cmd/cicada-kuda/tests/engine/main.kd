@@ -119,5 +119,28 @@ func compatibility() -> !i32 uses /fs:ro {
     if engine.Render(buffer[..], &o) != 0 {
         return 8
     }
+    if !live_transport() { return 19 }
     return 0
+}
+
+func live_transport() -> bool uses /fs:ro {
+    let name = "examples/first-song/main.cicada"
+    var l: [480]f32
+    var r: [480]f32
+    if !engine.OpenConcert(name, "", 0) { return false }
+    defer engine.CloseConcert()
+    if engine.LiveBlock(l[..], r[..1]) || engine.LiveBlock(l[..0], r[..0]) { return false }
+    if !engine.LiveBlock(l[..], r[..]) { return false }
+    let end = schedule.Frames()
+    // Failed reopen must invalidate the prior schedule and stop LiveBlock.
+    if engine.OpenConcert(name, "", end) || engine.LiveBlock(l[..], r[..]) || schedule.Frames() != 0 { return false }
+    if engine.OpenConcert("does-not-exist.cicada", "", 0) || engine.LiveBlock(l[..], r[..]) { return false }
+    if !engine.OpenConcert(name, "", end - 17) { return false }
+    let tail = 17 + engine.LiveLatency()
+    if tail <= 17 || tail > 480 { return false }
+    for i in 0..480 { l[i] = 0.5; r[i] = -0.5 }
+    if !engine.LiveBlock(l[..], r[..]) || engine.LiveBlock(l[..], r[..]) { return false }
+    for i in tail..480 { if l[i] != 0.0 || r[i] != 0.0 { return false } }
+    engine.CloseConcert()
+    return !engine.LiveBlock(l[..], r[..])
 }

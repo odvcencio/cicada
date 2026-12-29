@@ -7,8 +7,8 @@ import cicada.sampler
 func pulse(path: str, file: str) -> !i32 uses /fs:rw {
     if fs.exists(path) || fs.exists(file) { return 6 }
     let bytes = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x04\xff\x01\x34\x00\xcb\xff\x52\x49\x46\x46\x2c\x00\x00\x00\x57\x41\x56\x45\x66\x6d\x74\x20\x10\x00\x00\x00\x01\x00\x01\x00\x80\xbb\x00\x00\x00\x77\x01\x00\x02\x00\x10\x00\x64\x61\x74\x61\x08\x00\x00\x00\x00\x80\x00\x00\x00\x40\x00\x00\x2d\x95\x58\x8d\x34\x00\x00\x00"
-    let manifest = b"{\"format\":\"cicada.instrument-pack/1\",\"config\":{\"Voices\":2,\"Amp\":{\"Attack\":0,\"Decay\":0,\"Sustain\":1,\"Release\":20},\"Gain\":1,\"TuneCents\":0,\"Humanize\":{\"DelayMS\":0,\"Velocity\":0,\"Cents\":0},\"Cutoff\":0,\"FilterDepth\":0},\"assets\":[{\"id\":\"pulse\",\"path\":\"pulse.wav.gz\",\"sha256\":\"dc3c1d6e8104bde7bf938e8873c6de42ace1fe5a0727146e4d9c5e518b71179e\",\"bytes\":75,\"wav_sha256\":\"22caedde0035b7fc2be0680e42239b6982778951ed43c69804f8c241b1e1c667\",\"wav_bytes\":52,\"frames\":4,\"rate\":48000,\"channels\":1}],\"zones\":[{\"asset\":\"pulse\",\"Root\":69,\"Start\":0,\"End\":4,\"KeyLow\":21,\"KeyHigh\":108,\"VelocityLow\":1,\"VelocityHigh\":127,\"Layer\":64,\"Group\":0,\"Position\":0,\"Count\":1,\"ChokeGroup\":0,\"Release\":false,\"OneShot\":false,\"Gain\":1,\"TuneCents\":0,\"Loop\":false}]}"
-    let expected = "99e3765a401a78f9b37f31efbb4d997c364cb2857d2545ae817ef38dd20382be"
+    let manifest = b"{\"format\":\"cicada.instrument-pack/1\",\"config\":{\"Voices\":2,\"Amp\":{\"Attack\":0,\"Decay\":0,\"Sustain\":1,\"Release\":20},\"Gain\":1,\"TuneCents\":0,\"Humanize\":{\"DelayMS\":0,\"Velocity\":0,\"Cents\":0},\"Cutoff\":0,\"FilterDepth\":0},\"assets\":[{\"id\":\"pulse\",\"path\":\"pulse.wav.gz\",\"sha256\":\"dc3c1d6e8104bde7bf938e8873c6de42ace1fe5a0727146e4d9c5e518b71179e\",\"bytes\":75,\"wav_sha256\":\"22caedde0035b7fc2be0680e42239b6982778951ed43c69804f8c241b1e1c667\",\"wav_bytes\":52,\"frames\":4,\"rate\":48000,\"channels\":1}],\"zones\":[{\"asset\":\"pulse\",\"Root\":69,\"Start\":0,\"End\":4,\"KeyLow\":60,\"KeyHigh\":84,\"VelocityLow\":1,\"VelocityHigh\":127,\"Layer\":64,\"Group\":0,\"Position\":0,\"Count\":1,\"ChokeGroup\":0,\"Release\":false,\"OneShot\":false,\"Gain\":1,\"TuneCents\":0,\"Loop\":false}]}"
+    let expected = "2dab3c84125aec5fb062d91d63bc20f01073ee47fd45db43586cfce5a235152c"
     if fs.write_file(path, manifest)? != manifest.len { return 7 }
     if (sampler.Load(path, expected) ?? sampler.BankLimit) != sampler.BankLimit { return 8 }
     if fs.write_file(file, bytes)? != bytes.len { return 9 }
@@ -21,8 +21,30 @@ func pulse(path: str, file: str) -> !i32 uses /fs:rw {
         let data = sampler.PCM(zone.Asset, channel == 1)
         if data.len != 4 || data[0] != -1.0 || data[1] != 0.0 || data[2] != 0.5 || data[3] != 0.0 { return 13 }
     }
+    var reference: [8]f32
+    var r: [8]f32
+    if !sampler.Begin(0, index, 48000, 0) || !sampler.NoteOn(0, 69, 127) ||
+       !sampler.Block(0, reference[..], r[..]) || reference[0] >= 0.0 || reference[2] <= 0.0 { return 24 }
     sampler.ResetBanks()
     if sampler.PCM(0, false).len != 0 || sampler.Zones(0).len != 0 { return 14 }
+    var dest: [4096]u8
+    if path.len + 4 > dest.len { return 17 }
+    for i in 0..path.len { dest[i] = path[i] }
+    let ext = b".pcm"
+    for i in 0..4 { dest[path.len + i] = ext[i] }
+    let cache = dest[..path.len + 4].as_str()
+    if !sampler.CacheBank(path, expected, cache) || sampler.CacheBank(path, expected, cache) { return 18 }
+    let mapped = fs.mmap_ro(cache)?
+    defer fs.munmap(mapped)
+    defer sampler.ResetBanks()
+    if (sampler.MapBank(mapped[..mapped.len - 1], expected) ?? sampler.BankLimit) != sampler.BankLimit { return 19 }
+    if (sampler.MapBank(mapped, "0000000000000000000000000000000000000000000000000000000000000000") ?? sampler.BankLimit) != sampler.BankLimit { return 20 }
+    let bank = sampler.MapBank(mapped, expected)?
+    if bank != 0 || !sampler.Begin(0, bank, 48000, 0) || !sampler.NoteOn(0, 69, 127) { return 21 }
+    var l: [8]f32
+    if !sampler.Block(0, l[..], r[..]) { return 23 }
+    for j in 0..8 { if l[j] != reference[j] || r[j] != reference[j] { return 22 } }
+    sampler.ResetBanks()
     var damaged: [75]u8
     for i in 0..bytes.len { damaged[i] = bytes[i] }
     damaged[20] ^= 1

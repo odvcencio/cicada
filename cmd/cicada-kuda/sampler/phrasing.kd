@@ -1,0 +1,124 @@
+pkg cicada.sampler
+
+import lib.math
+
+struct Phrasing {
+    Depth: f32,
+    Breath: f32,
+    Independence: f32,
+}
+
+struct phrase {
+    Style: Phrasing,
+    Step: [3]f64,
+    Bend: f64,
+    Vibrato: f64,
+    Rate: f64,
+    Speed: f64,
+    Scale: f64,
+    Phase: f64,
+    Volume: f64,
+    Air: f64,
+    Color: f64,
+    Shade: f64,
+    LowL: f64,
+    LowR: f64,
+    Age: usize,
+    Until: usize,
+    Active: bool,
+}
+
+func SetPhrasing(track: usize, depth: f32, breath: f32, independence: f32) -> bool {
+    if !ready(track) || !(depth >= 0.0 && depth <= 1.0 && breath >= 0.0 && breath <= 1.0 &&
+        independence >= 0.0 && independence <= 1.0) { return false }
+    players[track].Phrasing = Phrasing.{ Depth: depth, Breath: breath, Independence: independence }
+    return true
+}
+
+func begin_phrase(p: &player, v: &mut slot) {
+    let f = &mut v.Phrase
+    f.Style = p.Phrasing
+    f.Active = f.Style.Breath != 0.0 || f.Style.Depth != 0.0 || f.Style.Independence != 0.0
+    f.Scale = 1.0 / (p.Rate as f64)
+    f.Volume = 1.0
+    f.Air = 0.0
+    f.Speed = 1.0 + 0.085 * (f.Style.Independence as f64) * unit_draw(p.Random ^ v.Id)
+    for k in 0..v.Attack.len { f.Step[k] = v.Attack[k].Step }
+}
+
+// Every player in the newest still-held gate receives the same gesture.
+// Do not restart the recorded attack when changing pitch or colour.
+// Bend and vibrato inputs accept ±9600 cents, but effective playback step is
+// clamped to [0.125, 8.0] (±3600 cents at unity) in retune().
+func Gesture(track: usize, note: u8, pressure: f32, bend: f32, timbre: f32, vibrato: f32, rate: f32) -> bool {
+    if note > 127 || !(timbre >= 0.0 && timbre <= 1.0 && bend >= -9600.0 && bend <= 9600.0 &&
+        vibrato >= 0.0 && vibrato <= 9600.0 && rate >= 0.0 && rate <= 100.0) { return false }
+    if !Pressure(track, note, pressure) { return false }
+    let p = &mut players[track]
+    if p.Section.Count <= 1 {
+        var best = p.Options.Voices
+        var best_id: u64 = 0
+        for i in 0..p.Options.Voices {
+            let v = &p.Slots[i]
+            if !v.Active || v.Off || !v.Expressive || v.Note != note { continue }
+            if best == p.Options.Voices || v.Id >= best_id {
+                best = i
+                best_id = v.Id
+            }
+        }
+        if best < p.Options.Voices {
+            let f = &mut p.Slots[best].Phrase
+            f.Color = (timbre as f64) - 0.5
+            f.Bend = bend as f64
+            f.Vibrato = vibrato as f64
+            f.Rate = rate as f64
+            f.Until = 0
+            if f.Color != 0.0 || bend != 0.0 || vibrato != 0.0 { f.Active = true }
+        }
+        return true
+    }
+    for i in 0..p.Options.Voices {
+        let v = &mut p.Slots[i]
+        if !v.Active || v.Off || !v.Expressive || v.Note != note { continue }
+        if v.Gate != p.Section.Started[note as usize] { continue }
+        let f = &mut v.Phrase
+        f.Color = (timbre as f64) - 0.5
+        f.Bend = bend as f64
+        f.Vibrato = vibrato as f64
+        f.Rate = rate as f64
+        f.Until = 0
+        if f.Color != 0.0 || bend != 0.0 || vibrato != 0.0 { f.Active = true }
+    }
+    return true
+}
+
+// Keep modulation aligned to the voice, including when the host splits a
+// block at a note boundary. Limit the playback ratio to the sinc bank.
+func retune(f: &mut phrase, readers: []mut stream) {
+    let cents = f.Bend + f.Vibrato * math.SinTurnsF64(f.Phase)
+    let ratio = math.Exp2F64(cents / 1200.0)
+    for j in 0..readers.len {
+        let s = &mut readers[j]
+        if !s.Active { continue }
+        s.Step = math.ClampF64(f.Step[j] * ratio, 0.125, 8.0)
+        s.Band = select_band(s.Step)
+        if assets[zones[s.Region].Asset].Live.len == 0 { prepare(s.Band) }
+    }
+    f.Until = 64
+}
+
+func phrase_gain(v: &mut slot) -> f64 {
+    let f = &mut v.Phrase
+    let style = f.Style
+    var goal = 1.0
+    if v.Expressive { goal = v.Target }
+    if f.Age == 0 { f.Volume = goal }
+    f.Volume += (goal - f.Volume) * 55.0 * f.Scale
+    if v.Off { f.Air -= f.Air * 18.0 * f.Scale }
+    else { f.Air += (1.0 - f.Air) * 19.0 * f.Speed * f.Scale }
+    let soft = (style.Depth as f64) * (1.0 - f.Volume)
+    let loss = (style.Breath as f64) * (1.0 - f.Air)
+    f.Shade += (f.Color - 0.65 * soft - 0.55 * loss - f.Shade) * 120.0 * f.Scale
+    f.Age += 1
+    return (1.0 - 0.84 * soft) * (1.0 - 0.68 * loss)
+}

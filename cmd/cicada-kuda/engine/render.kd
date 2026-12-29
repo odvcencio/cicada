@@ -74,6 +74,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             if !sampler.BeginSection(track, sampler.BankFor(track), rate, pack.Voices, pack.Players, pack.Attack, pack.Release, seed) {
                 return false
             }
+            if !sampler.SetPhrasing(track, pack.PressureDepth, pack.Breath, pack.Independence) { return false }
         }
     } else if schedule.StudioVoice(kind) {
         if base == 0 && !schedule.BeginStudio(track, rate) { return false }
@@ -227,7 +228,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 if event.On {
                     if !sampler.Perform(track, event.Note, event.Velocity, event.Articulation, event.HasExpression) { return false }
                 } else if event.Expression {
-                    if !sampler.Pressure(track, event.Note, event.Pressure) { return false }
+                    if !sampler.Gesture(track, event.Note, event.Pressure, event.Bend, event.Timbre, event.Vibrato, event.Rate) { return false }
                 } else {
                     sampler.NoteOff(track, event.Note)
                 }
@@ -338,10 +339,10 @@ func begin(opts: &Options) {
 
 // Render at most PageFrames of input. Skip the leading limiter latency
 // once, and drain the same number of frames on the very last page.
-func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
+func mix_page(opts: &Options, base: usize, count: usize, last: bool) -> bool {
     var input = count
     if last { input += insert_latency() }
-    if input > mix_l.len - delay { return 0 }
+    if input > mix_l.len - delay { return false }
     gain_page = base
     clear_buses(input)
     var n = input
@@ -364,12 +365,12 @@ func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) 
         }
         for track in 0..schedule.Tracks() {
             if !track_audio(track, opts.Rate, base + offset, offset, frames, last && offset + frames == input) {
-                return 0
+                return false
             }
         }
         offset += frames
     }
-    if !finish_buses(input) { return 0 }
+    if !finish_buses(input) { return false }
     let size = delay + 1
     var readings: [1]f64
     let valid = mixingdsp.Limit(
@@ -382,9 +383,33 @@ func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) 
         &mut limiter,
         readings[..0],
     )
-    if valid != n {
-        return 0
+    return valid == n
+}
+
+func drain_limiter(count: usize) -> bool {
+    if count > mix_l.len { return false }
+    for i in 0..count {
+        mix_l[i] = 0.0
+        mix_r[i] = 0.0
     }
+    let size = delay + 1
+    var readings: [1]f64
+    return mixingdsp.Limit(
+        mix_l[..count],
+        mix_r[..count],
+        ring_l[..size],
+        ring_r[..size],
+        times[..size],
+        peaks[..size],
+        &mut limiter,
+        readings[..0],
+    ) == count
+}
+
+func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
+    if !mix_page(opts, base, count, last) { return 0 }
+    var n = count
+    if last { n += insert_latency() + delay }
     var skip = 0usize
     if base == 0 {
         skip = delay + insert_latency()

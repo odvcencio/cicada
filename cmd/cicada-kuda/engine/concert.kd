@@ -1,0 +1,123 @@
+pkg cicada.engine
+
+import (
+    cicada.sampler
+    cicada.schedule
+)
+
+// One resident mapping per pinned bank, even if two sections or scores
+// share its recordings. No disk access in LiveBlock.
+struct Mapping {
+    Pin: [64]u8,
+    Data: []u8,
+    Bank: usize,
+}
+
+var mappings: [32]Mapping
+var mapped_count: usize
+var concert_source: []u8
+var prefault_sink: u8
+
+// Touch every 4 KiB page of a mapped PCM bank outside the audio callback so
+// LiveBlock does not trigger initial demand-paging disk faults. Hard no-swap
+// residency still requires OS mlockall policy if memory is under pressure.
+func prefault_pages(data: []u8) {
+    if data.len == 0 { return }
+    var acc: u8 = prefault_sink
+    var at = 0usize
+    while at < data.len {
+        acc ^= data[at]
+        at += 4096
+    }
+    acc ^= data[data.len - 1]
+    prefault_sink = acc
+}
+
+func release_source() uses /fs:ro {
+    if concert_source.len > 0 { fs.munmap(concert_source) }
+    concert_source = b""
+}
+
+func CloseConcert() uses /fs:ro {
+    reset_live()
+    schedule.Clear()
+    sampler.ResetBanks()
+    release_source()
+    for i in 0..mapped_count {
+        fs.munmap(mappings[i].Data)
+        mappings[i].Data = b""
+    }
+    mapped_count = 0
+}
+
+func live_bank(root: str, pack: schedule.SamplerSpec) -> usize uses /fs:ro {
+    let suffix = "manifest.json"
+    if pack.Hash.len != 64 || !pack.Path.ends_with(suffix) || pack.Path[0] == 47 || pack.Path.contains("..") {
+        return sampler.BankLimit
+    }
+    for i in 0..mapped_count {
+        if mappings[i].Pin[..].as_str() == pack.Hash { return mappings[i].Bank }
+    }
+    let prefix = pack.Path.len - suffix.len
+    let file = b"live.pcm"
+    var path: [4096]u8
+    if root.len + prefix + file.len > path.len || mapped_count >= mappings.len { return sampler.BankLimit }
+    for j in 0..root.len { path[j] = root[j] }
+    for j in 0..prefix { path[root.len + j] = pack.Path[j] }
+    for j in 0..file.len { path[root.len + prefix + j] = file[j] }
+    let raw = fs.mmap_ro(path[..root.len + prefix + file.len].as_str())
+    if raw.err != 0 { return sampler.BankLimit }
+    let bank = sampler.MapBank(raw.val, pack.Hash) ?? sampler.BankLimit
+    if bank >= sampler.BankLimit {
+        fs.munmap(raw.val)
+        return sampler.BankLimit
+    }
+    prefault_pages(raw.val)
+    let m = &mut mappings[mapped_count]
+    for j in 0..64 { m.Pin[j] = pack.Hash[j] }
+    m.Bank = bank
+    m.Data = raw.val
+    mapped_count += 1
+    return bank
+}
+
+// The root ends in a slash, or is empty for the working directory.
+// A bookmark starts a new performance, with fresh insert and reverb state.
+// Invalidates the prior schedule before releasing its source buffer and rolls
+// back any newly acquired banks/mappings if opening fails.
+func OpenConcert(name: str, root: str, frame: usize) -> bool uses /fs:ro {
+    reset_live()
+    schedule.Clear()
+    release_source()
+    let src = fs.mmap_ro(name)
+    if src.err != 0 { return false }
+    // The schedule retains string views into the source until replaced.
+    concert_source = src.val
+    let prior_mapped = mapped_count
+    let mark = sampler.BankMark()
+    var ok = false
+    defer {
+        if !ok {
+            reset_live()
+            schedule.Clear()
+            release_source()
+            sampler.RestoreBanks(mark)
+            for i in prior_mapped..mapped_count {
+                fs.munmap(mappings[i].Data)
+                mappings[i].Data = b""
+            }
+            mapped_count = prior_mapped
+        }
+    }
+    if !CompileLive(concert_source) || !schedule.ResumeNotes(frame) { return false }
+    for i in 0..schedule.Tracks() {
+        if schedule.Kind(i) == 42 {
+            let index = live_bank(root, schedule.Sampler(i))
+            if index >= sampler.BankLimit { return false }
+            sampler.BindBank(i, index)
+        }
+    }
+    if !StartLive() { return false }
+    ok = true
+    return true
+}

@@ -225,12 +225,6 @@ func note_gestures(node: usize, kind: u32, note: &mut TimedNote) -> bool {
     while i < tree[node].After {
         if tree[i].Kind != N_PERFORMED_EXPRESSION { return reject("unsupported performed articulation") }
         if !read_gesture(i, note.First, note.End - note.Start, false) { return false }
-        if kind == 42 {
-            let e = expression_points[expression_count - 1].Value
-            if e.Bend != 0.0 || e.Timbre != 0.5 || e.Vibrato != 0.0 {
-                return reject("sampler gestures support pressure only")
-            }
-        }
         i = tree[i].After
     }
     note.After = expression_count

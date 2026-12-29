@@ -61,17 +61,39 @@ func mix_tail(v: &mut slot, total: usize, skip: usize, attack: []stereo, amp: []
             v.ReleaseAge += 1
             fade = math.min(1.0, (v.ReleaseAge as f64) / (total as f64))
         }
-        for j in 0..2 {
+        var level = amp[i]
+        if v.Phrase.Active && i >= skip { level *= phrase_gain(v) }
+        var lo = 0usize
+        var blend = v.Pressure
+        var layers = 2usize
+        if v.Middle > 0.0 {
+            layers = 3
+            if blend < v.Middle { blend /= v.Middle }
+            else {
+                lo = 1
+                blend = (blend - v.Middle) / (1.0 - v.Middle)
+            }
+        }
+        for j in 0..layers {
             var gain = v.Attack[j].Gain
             if v.Alpha > 0.0 {
-                if j == 0 { gain *= 1.0 - v.Pressure } else { gain *= v.Pressure }
+                if j == lo { gain *= 1.0 - blend }
+                else if j == lo + 1 { gain *= blend }
+                else { gain = 0.0 }
             }
-            left += (attack[j].L[i] as f64) * gain * amp[i]
-            right += (attack[j].R[i] as f64) * gain * amp[i]
-            if releasing {
+            left += (attack[j].L[i] as f64) * gain * level
+            right += (attack[j].R[i] as f64) * gain * level
+            if releasing && j < 2 {
                 left += (release[j].L[i] as f64) * v.Release[j].Gain * fade
                 right += (release[j].R[i] as f64) * v.Release[j].Gain * fade
             }
+        }
+        if v.Phrase.Active && i >= skip {
+            let f = &mut v.Phrase
+            f.LowL += (left - f.LowL) * 0.18
+            f.LowR += (right - f.LowR) * 0.18
+            left += f.Shade * (left - f.LowL)
+            right += f.Shade * (right - f.LowR)
         }
         left *= v.MixL
         right *= v.MixR
@@ -92,7 +114,7 @@ func mix_tail(v: &mut slot, total: usize, skip: usize, attack: []stereo, amp: []
 func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
     let n = l.len
     var amp: [128]f64
-    var attack: [2]stereo
+    var attack: [3]stereo
     var skip = n
     if v.Active {
         skip = v.Delay
@@ -103,11 +125,25 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
         for i in skip..n {
             amp[i] = envelope(p, v)
         }
-        for i in 0..2 {
-            read_stream(&mut v.Attack[i], p.Fade, attack[i].L[skip..n], attack[i].R[skip..n])
+        var pos = skip
+        while pos < n {
+            var stop = n
+            let f = &mut v.Phrase
+            if f.Active {
+                if f.Until == 0 { retune(f, v.Attack[..]) }
+                if f.Until < n - pos { stop = pos + f.Until }
+                f.Until -= stop - pos
+                f.Phase += f.Rate * f.Speed * f.Scale * ((stop - pos) as f64)
+                if f.Phase >= 1.0 { f.Phase -= 1.0 }
+            }
+            for i in 0..v.Attack.len {
+                if i == 2 && v.Middle == 0.0 { break }
+                read_stream(&mut v.Attack[i], p.Fade, attack[i].L[pos..stop], attack[i].R[pos..stop])
+            }
+            pos = stop
         }
     }
-    if v.Alpha > 0.0 || v.Tail != 0 || v.Release[0].Active || v.Release[1].Active {
+    if v.Phrase.Active || v.Alpha > 0.0 || v.Tail != 0 || v.Release[0].Active || v.Release[1].Active {
         mix_tail(v, p.Fade, skip, attack[..], amp[..n], l, r)
     } else {
         var state: [4]f64
@@ -133,7 +169,7 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
         v.LastL = state[2] as f32
         v.LastR = state[3] as f32
     }
-    if !v.Release[0].Active && !v.Release[1].Active && ((!v.Attack[0].Active && !v.Attack[1].Active) || (v.Off && v.Level == 0.0)) {
+    if !v.Release[0].Active && !v.Release[1].Active && ((!v.Attack[0].Active && !v.Attack[1].Active && !v.Attack[2].Active) || (v.Off && v.Level == 0.0)) {
         v.Active = false
     }
 }
