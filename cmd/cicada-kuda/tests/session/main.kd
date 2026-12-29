@@ -110,6 +110,9 @@ func navigation() -> bool uses /net:rw {
     if !html.contains("data-calibrate") || !html.contains("data-roundtrip") || !html.contains("data-selection-start='0'") || !html.contains("src='/placement.js'") {
         return false
     }
+    if !html.contains("data-channels") || !html.contains("data-review-channel") || !html.contains("data-calibrate-wired") || !html.contains("data-loop-input") {
+        return false
+    }
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
 }
 
@@ -188,6 +191,11 @@ func monitor() -> bool uses /net:rw {
         return false
     }
     if !binding(b"/record.js", "data-punch", "punchFrames", "roundtripError") {
+        return false
+    }
+    if !binding(b"/record.js", "data-calibrate-wired", "data-loop-input", "data-review-channel") ||
+        !binding(b"/capture.js", "missing", "stride", "channels") ||
+        !binding(b"/placement.js", "application/octet-stream", "&channels=", "data-fade") {
         return false
     }
     if !binding(b"/placement.js", "Place punch", "punchTrim", "punchLength") {

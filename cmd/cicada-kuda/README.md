@@ -4,10 +4,10 @@ Open the starter score in Studio to edit it, hear the mix and download
 the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. The browser can play the mix directly or route it
-through Shimu's WebAssembly monitor. Both editors can also record a
-microphone to a local WAV. In the score editor you can place that take
-on the timeline, trim it or punch in a new part. Save the original WAVs
-alongside the score to keep every edit reversible.
+through Shimu's WebAssembly monitor. Both editors can record up to eight
+inputs on one interface. In the score editor you can trim a take, punch in
+a replacement or comp a performance from several recordings. Save the
+original WAVs alongside the score to keep every edit reversible.
 
 ## Build and run
 
@@ -120,35 +120,41 @@ AudioWorklet bindings and Cicada's placement controls. Gain, mute and metering r
 audio thread. Standard playback, the track mixer, range selection and
 export also work with scripts disabled.
 
-### Record a microphone
+### Record one or more inputs
 
 1. Open Studio on the loopback address it prints. Expand **Record audio**
    in the score or clip editor. You need a browser with microphone access,
    Web Audio and AudioWorklet support.
-2. Choose an input, press **Record** and grant access. The microphone
-   does not feed the speakers. You can play the score while you record.
+2. Choose one audio interface and set **Tracks** to mono, 2, 4 or 8.
+   Press **Record** and grant access. Each numbered input becomes a mono
+   track on the same clock. Studio stops if the browser cannot supply the
+   requested channels. The recorder never routes the input to the speakers.
 3. Watch the input peak and elapsed time. **Dropped** counts frames
    replaced with silence, including invalid samples. The rate is the
    recording context's sample rate. Input latency comes from the microphone
    track settings when available.
 4. Press **Stop** to review the take or **Cancel** to abandon it.
-   Recording ends automatically at five minutes or 16 million mono
-   frames, whichever comes first.
-5. Select **Download WAV** for a local copy. **Discard take** releases
-   the preview and enables another recording. You can open a downloaded
-   WAV with `./build/cicada-kuda studio /path/to/cicada-take.wav`.
+   Recording ends at five minutes or 16 million samples across all tracks,
+   whichever comes first. Eight inputs at 48 kHz allow about 41 seconds.
+5. Choose each input to review it and use **Download WAV** to keep a
+   local copy. **Discard take** releases the whole group. Open a downloaded
+   WAV with `./build/cicada-kuda studio /path/to/input-1.wav`.
 
 ### Measure round-trip latency
 
-Pause playback. Connect a loopback cable or place the microphone near
-a speaker. Press **Measure round trip** before recording. Shimu plays
-three quiet pulses, listens briefly and discards the input. The measured
-time includes the output, the path back to the microphone and the input.
-Studio reports a delay only if all three returns agree. **Unavailable**
-keeps compensation off. For a weak return, check the selected input and
-move the microphone closer to the speaker. For competing echoes, try
-a cable between a line output and a line input. Measure again after changing
-the input, output or monitor routing.
+Pause playback and choose the audio interface before measuring.
+
+- For a cable, connect the default line output to a line input on that
+  interface. Turn off direct monitoring. Expand **Wired loopback**, set
+  **Return channel** to the input number (1–8) and choose **Measure wired
+  loopback**. Shimu waits for that channel before it sends a probe.
+- For an acoustic check, put the microphone near a speaker and choose
+  **Measure round trip**.
+
+Both checks play three quiet pulses and discard the input. The delay
+includes output, the return path and input. Studio only offers compensation
+when all three returns agree. If the reading is unavailable, check the
+routing and signal level. Measure again after changing the audio path.
 
 ### Place a take on the score
 
@@ -159,10 +165,11 @@ the input, output or monitor routing.
    position. At 48 kHz, frame `96000` starts two seconds into the score.
    After a successful measurement you can subtract the displayed delay
    in project frames. Studio never shifts the start automatically.
-3. Choose **Place on timeline** to send the WAV to this local session.
-   Studio adds an audio track with a waveform. Choose **Loop range** to
-   hear that span or **Solo** to hear the take alone. Placement is one
-   undo step. To move a take later, open **Trim & move**.
+3. Choose **Place on timeline** for mono or **Place 2 tracks** for a
+   pair. Studio sends the selected group to the local session in input
+   order. All tracks start at the same frame and share one undo step.
+   The review selector only changes which input you hear or download.
+   Choose **Solo** to hear a track alone or **Trim & move** to move it.
 4. With `--write`, choose **Save to disk** to keep the score and its WAVs.
    Otherwise, download the score and each **Original WAV** to one folder.
    Keep the filenames intact when moving the score.
@@ -209,17 +216,36 @@ still includes everything outside the audible range.
    **Cancel** abandons the take. Studio restores your loop setting.
 4. Review the original WAV. It includes the input lead-in and any extra
    audio captured for delay compensation. Check the displayed punch range.
-   Choose **Layer with existing tracks** or replace an overlapping take.
-   **Place punch** sends the original WAV to the local session and adds
-   a track. Until then, the take stays in the tab.
-5. To hear the previous performance, mute the new track. A replacement
-   silences the earlier recording only during the overlap, before effects.
-   Effects from earlier audio can still ring out. **Undo** removes the
+   For mono, choose **Layer with existing tracks** or replace an
+   overlapping take and set the crossfade. **Place punch** sends the WAV
+   to the local session. A multitrack punch layers all inputs together.
+5. Mute a replacement to hear the earlier performance. The blend happens
+   before effects, so a tail can still ring out. **Undo** removes the
    placement in one step.
 
 Studio aligns playback and capture using the browser's clocks. Audition
 the result before saving, especially after changing devices. Use
 **Trim & move** for a final adjustment.
+
+### Comp a performance from several takes
+
+1. Place two recordings over the same passage. Under **Recorded takes**,
+   choose **Set aside as alternate** to silence a full take while you
+   choose sections. **Return to mix** brings the full take back.
+2. Use **Set range** or **Set bars** to mark a passage that both takes
+   cover. On the alternate, choose the main recording under **Comp over**.
+   The main recording must be unmuted in the score.
+3. Set **Crossfade (frames per edge)** and press **Use selection**. Studio
+   mutes the alternate in the score and adds a track for just the passage.
+   The section reads the original WAV at its original timing. One **Undo**
+   restores both changes. Each selection uses one of the score's 32 tracks.
+4. Repeat for another passage. Where selections overlap, the newest one
+   plays over the earlier mix. Mute it to hear the previous choice.
+
+For replacements and comps, Studio starts with a linear fade of 240 project
+frames (5 ms) at each edge. Short passages shorten the ramps. Enter zero
+for a hard cut. Choose **Apply fade** on the section to change it later.
+All edits leave the WAVs intact.
 
 ### Measure a mix
 
@@ -383,6 +409,16 @@ recording returns 422. On the timeline, `take.sha256`, `source_rate` and
 are project frames. Fetch `/api/v1/takes/<sha256>.wav?r=N` for the
 original. Only recordings used by the active score are available.
 
+For 2, 4 or 8 synchronized inputs, concatenate the complete mono WAVs
+in input order. Use the same sample rate, frame count and 44-byte header
+format for every input. A rejected group leaves the score unchanged.
+
+```sh
+cat input-1.wav input-2.wav | curl -fsS -H "Origin: $base" \
+  -H 'Content-Type: application/octet-stream' --data-binary @- \
+  "$base/api/v1/takes?r=1&at=96000&channels=2"
+```
+
 To trim a take, use its zero-based timeline track and the current revision.
 This example keeps source frames 10 through 8799 on the fourth track.
 
@@ -406,10 +442,28 @@ curl -fsS -H "Origin: $base" -H 'Content-Type: audio/wav' \
   --data-binary @punch.wav "$base/api/v1/takes?r=6&at=97000&in=12&out=4422&length=4800&over=3"
 ```
 
-Omit `over` to layer the punch. The timeline reports `punch_length` and,
-for a replacement, the earlier track's name in `punch_over`. Keep `r` and
-`at` first in the URL. A missing endpoint or duplicate field returns 400.
-An invalid target or a punch past the score end returns 422.
+Append `&fade=240` to blend both edges of the replacement. Omit `over`
+and `fade` to layer the punch. A group punch uses `channels`, `in`, `out`
+and `length` for all inputs. Keep `r` and `at` first. A missing endpoint
+or duplicate field returns 400. An invalid target or a punch past the
+score end returns 422.
+
+To comp, use `track` for the alternate and `over` for the main recording.
+Both recordings must cover the range from `start` up to but excluding
+`end`. This example takes a section from track 4 and places it over track 3.
+
+```sh
+curl -fsS -H "Origin: $base" \
+  -d 'action=comp&revision=7&track=4&over=3&start=97001&end=99006&fade=240' \
+  "$base/api/v1/score"
+```
+
+Use `action=park` or `action=return_take` with `revision` and `track` to
+change the alternate's score mute. Send `action=fade` with the section's
+track, revision and `fade` to change both edges. On the timeline,
+`take.punch_over` names the earlier track. The fields `punch_length`,
+`crossfade` and `comp_offset` use 48 kHz project frames. The offset
+preserves the alternate's position even between source samples.
 
 The `mixer` array follows timeline order. Each track reports `score_muted`,
 `mix_muted`, `solo` and the effective `muted` flag. Send `action=solo`,
@@ -524,17 +578,18 @@ full WAV stays byte-identical. It also checks the monitor, timeline and
 mixer in live sessions. A synthetic take tests placement, exact download,
 the first mixed frame, undo, redo and rejected requests. The trim and
 punch tests check both sides of the cut, the replacement samples, the
-duration cap and restoration on mute. Separate sessions check that a
+duration cap and restoration on mute. A group test checks 2, 4 and 8
+inputs, rejection of a malformed second WAV, atomic undo, comp selection
+and both edges of a crossfade. Separate sessions check that a
 conflicting WAV survives a failed save and that a saved take reopens in
 place. These tests never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
-With the sample packs installed, `make test-kuda-studio-scores` compares each
-24-bit Studio preview and its export after **Format & apply** with the
-Clang CLI render using `curl` and `cmp`. All three builds must reject the
-expected negative fixtures.
-Use `make test-kuda-scores` for the float32 CLI and signal checks.
-Limit either sweep with `KUDA_SCORE_GLOB='examples/first-song/*.cicada'`.
+With the sample packs installed, use `make test-kuda-native-studio-scores`
+to compare 24-bit Studio output with the native Kuda CLI. Use
+`make test-kuda-native-scores` for float32 signal checks. Limit either
+sweep with `KUDA_SCORE_GLOB='examples/first-song/*.cicada'`. See
+[Build inputs and tests](#build-inputs-and-tests) for cross-compiler checks.
 
 ```sh
 make bench-kuda-playback SCORE=examples/first-song/main.cicada

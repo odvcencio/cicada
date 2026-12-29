@@ -11,6 +11,7 @@ func busy(ui: browser.Value, pending: bool) {
     ui.frame.disabled = pending
     ui.adjust.disabled = pending
     if ui.over {
+        ui.fade.disabled = pending
         ui.over.disabled = pending
     }
 }
@@ -18,7 +19,7 @@ func busy(ui: browser.Value, pending: bool) {
 // The page lists takes that intersect the original selection. An early
 // stop can finish before one or more of those takes start.
 func punch_targets(ui: browser.Value) {
-    if !ui.over {
+    if !ui.over || ui.channels > 1 {
         return
     }
     let env = browser.Global()
@@ -44,14 +45,20 @@ func place(ui: browser.Value) {
         return
     }
     var url = "/api/v1/takes?r=" + ui.box.dataset.revision + "&at=" + at
+    if ui.channels > 1 {
+        url = url + "&channels=" + ui.channels
+    }
     if ui.punch {
         if at != ui.at {
             ui.note.textContent = "Keep the punch at its recorded position."
             return
         }
         url = url + "&in=" + ui.first + "&out=" + ui.end + "&length=" + ui.length
-        if ui.over && ui.over.value != "" {
-            url = url + "&over=" + ui.over.value
+        if ui.channels == 1 && ui.over && ui.over.value != "" {
+            if !ui.fade.reportValidity() || !env.Number.isSafeInteger(ui.fade.valueAsNumber) {
+                return
+            }
+            url = url + "&over=" + ui.over.value + "&fade=" + ui.fade.valueAsNumber
         }
     }
     let request = browser.Object.{ method: "POST", mode: "same-origin", redirect: "error", body: ui.blob }
@@ -59,7 +66,7 @@ func place(ui: browser.Value) {
     ui.note.textContent = "Placing take…"
     let requestFailed = | error: browser.Value | {
         busy(ui, false)
-        ui.note.textContent = "Could not confirm placement. Download the WAV before reloading."
+        ui.note.textContent = "Could not confirm placement. Download each WAV before reloading."
     }
     env.fetch(url, request).then(| response: browser.Value | {
         response.json().then(| state: browser.Value | {
@@ -92,12 +99,24 @@ func main() {
     ui.note = box.querySelector("[data-result]")
     ui.mix = box.querySelector("[data-punch-mix]")
     ui.over = box.querySelector("[data-over]")
+    ui.fade = box.querySelector("[data-fade]")
+    ui.fadeBox = box.querySelector("[data-fade-box]")
+    if ui.over {
+        ui.over.onchange = | change: browser.Value | {
+            ui.fadeBox.hidden = ui.over.value == ""
+        }
+    }
     ui.discard = panel.querySelector("[data-cancel]")
     let estimate = panel.querySelector("[data-roundtrip]")
     let start = env.Number(box.dataset.selectionStart)
     let end = env.Number(ui.frame.max)
     panel.addEventListener("shimu-take", | event: browser.Value | {
         ui.blob = event.detail
+        ui.channels = 1
+        if env.Array.isArray(event.detail) {
+            ui.channels = event.detail.length
+            ui.blob = browser.New(env.Blob, event.detail, browser.Object.{ type: "application/octet-stream" })
+        }
         ui.note.textContent = ""
         ui.frame.value = start
         box.hidden = !ui.blob
@@ -108,9 +127,14 @@ func main() {
         ui.adjust.hidden = true
         if ui.mix {
             ui.mix.hidden = true
+            ui.fadeBox.hidden = true
             ui.over.value = ""
         }
         ui.button.textContent = "Place on timeline"
+        if ui.channels > 1 {
+            ui.button.textContent = "Place " + ui.channels + " tracks"
+            ui.note.textContent = "All tracks start together. Placement adds one undo step."
+        }
         ui.button.disabled = false
         if ui.blob && ui.punch {
             ui.at = env.Number(data.punchAt)
@@ -125,6 +149,9 @@ func main() {
             punch_targets(ui)
             ui.frame.value = ui.at
             ui.button.textContent = "Place punch"
+            if ui.channels > 1 {
+                ui.button.textContent = "Place " + ui.channels + " punch tracks"
+            }
             var label = "Punch"
             if data.punchPartial == "true" {
                 label = "Partial punch"
