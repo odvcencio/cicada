@@ -4,10 +4,48 @@ pkg sessiontest
 
 import std.text
 
-func twice(token: []u8) -> bool {
+func occurrences(token: []u8) -> usize {
     let data = body()
-    let pos = text.Find(data, token) ?? data.len
-    return pos < data.len && text.IndexOfSub(data[pos + token.len..], token) >= 0
+    var at = 0usize
+    var count = 0usize
+    while at < data.len && token.len > 0 {
+        let hit = text.Find(data[at..], token)
+        if hit.is_none() {
+            break
+        }
+        count += 1
+        at += hit.val + token.len
+    }
+    return count
+}
+
+func twice(token: []u8) -> bool {
+    return occurrences(token) == 2
+}
+
+func full_group(rev: &mut u64) -> i32 uses /net:rw {
+    // Eight members times three replacements fills the draft exactly.
+    if !limit_place(rev, 8, 8, 200) || !limit_action(rev, "group_trim&track=7&in=1&out=60&at=70000", 200) {
+        return 214
+    }
+    if !limit_action(rev, "group_trim&track=14&in=2&out=59&at=71000", 200) || !send(b"/score.cicada", b"", 200) {
+        return 215
+    }
+    if occurrences(b"at = 71000frames") != 8 || occurrences(b"trim_in = 2frames") != 8 || occurrences(b"trim_out = 59frames") != 8 {
+        return 216
+    }
+    var before: [16384]u8
+    let n = text.Put(before, 0, body())
+    if n > before.len || !limit_place(rev, 18, 1, 200) || !limit_action(rev, "link&track=15&over=7", 422) {
+        return 217
+    }
+    if !limit_action(rev, "undo", 200) || !limit_score(before[..n]) || !limit_action(rev, "undo", 200) || !send(b"/score.cicada", b"", 200) {
+        return 218
+    }
+    if occurrences(b"at = 70000frames") != 8 || occurrences(b"trim_in = 1frames") != 8 || occurrences(b"trim_out = 60frames") != 8 {
+        return 219
+    }
+    return 0
 }
 
 func grouped_trims(rev: &mut u64) -> i32 uses /net:rw {
@@ -79,5 +117,9 @@ func groups_session(initial: []u8) -> i32 uses /net:rw {
     if !limit_action(&mut rev, "link&track=3&over=3", 422) || !limit_action(&mut rev, "link&track=3&over=4", 200) || !send(b"/score.cicada", b"", 200) || !twice(b"take_group = 1") {
         return 203
     }
-    return grouped_trims(&mut rev)
+    let result = grouped_trims(&mut rev)
+    if result != 0 {
+        return result
+    }
+    return full_group(&mut rev)
 }
