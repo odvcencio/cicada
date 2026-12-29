@@ -140,6 +140,22 @@ During a punch or loop, the two backing buffers share the recording
 clock. During ordinary playback the second stream follows the first
 and can drift. Separate devices can add different delays.
 
+### Automate a headphone send
+
+Open **Headphone mixes**, choose **Cue A** or **Cue B** and expand
+**Automate cue sends**. Choose a track, enter a project frame and set
+**Send (%)**. Press **Set point**. Choose a draft point to replace it
+at the same frame or use **Remove point**. **Clear lane** removes all
+points for the selected track in this cue.
+
+For example, set the track level to 80%. Add points at frame 0 with 100%
+and frame 48,000 with 50%. Over the first second that performer hears
+the track fade from 80% to 40%. The other cue keeps its own curve.
+Apply the cue to hear changes. Each cue holds up to 128 points per
+track and 256 total. The curves follow the project clock through a
+selection and recording pre-roll. They stay in this tab until navigation
+and do not affect the main mix or exports.
+
 ### Automate track gain
 
 In **Track gain automation**, enter a project frame and a whole percentage
@@ -169,22 +185,37 @@ and `send_b`. Add `gain_lane` inside `master` to control the final mix.
 
 ### Record fader moves
 
-1. Open an editable track, bus or send. Select a playback range first
-   if you want to work on a particular passage.
-2. Choose **Record moves**. Move the fader while the player runs. Writing
-   starts at the first movement. You hear the saved mix until you apply
-   the pass. This operation needs no microphone.
-3. Press **Stop writing** or pause. Seeking also ends the pass. Review
-   the graph and frame range. Choose **Discard** to keep the original
-   score, or **Apply pass** to commit the moves as one undo step.
+1. Open an editable track, bus or send. Select a playback range to
+   work on a passage. Choose a mode from the table below.
+2. For live feedback, return to **Use main mix**, select **Enable monitor**
+   and choose **Live monitor** on the fader. Wait for the ready message.
+   You can also write moves while listening to the saved mix.
+3. Press **Record moves**. Playback starts if paused. Use the slider or
+   its adjustment keys. **Stop writing**, pause or seek to end the pass.
+4. Review the graph and frame range. **Apply pass** writes the entire
+   pass in one undo step. **Discard** leaves the score unchanged.
+
+| Mode | When it writes |
+| --- | --- |
+| Touch | Hold the fader or an adjustment key. Releasing it returns to the saved lane. Touch again to write a second interval in the same pass. |
+| Latch | The first move starts writing. The last level holds until you stop. This is the default. |
+| Write | Writing starts immediately at the displayed level, even if you never move the fader. |
+
+**Live monitor** prepares three main mixes of the selected passage with
+just this fader at 0%, 100% and 200%. It blends the two nearest renders
+in the browser while you write. Changes between these levels can sound
+different after applying a curve, especially through compression or
+distortion. Select up to two minutes at a time. **Stop monitor** releases
+the three buffers. Changing the playback source or starting an audio
+recording also clears them. This preview needs no microphone.
 
 The recorder uses the player's position plus the selection start.
-A pass accepts up to 2,048 fader readings. Studio reduces the curve within one
-percentage point and keeps its endpoints. It replaces points only inside
-the recorded interval and keeps all outside points. Adjacent frames get
-guard points rounded to the nearest whole percent. A lane with no
-existing points returns to 100%. If the result exceeds 128 points,
-Studio refuses the edit. Discard it and try a shorter passage.
+A pass accepts up to 2,048 fader readings. Studio simplifies each interval
+separately within one percentage point and keeps its endpoints. All
+points outside the written intervals stay in the score. Where needed,
+Studio samples the original curve on the adjacent frames and rounds
+to whole percentages. An empty lane returns to 100%. If the result
+exceeds 128 points, Studio refuses the edit without changing the score.
 
 ### Record one or more inputs
 
@@ -374,6 +405,12 @@ Link up to eight recordings. **Unlink group** makes them independent again.
 - Move the first member to a project frame to shift the whole group by the
   same amount. **Trim group** sets the same source range on each ordinary
   take at the same sample rate. Loop and comp sections have separate controls.
+- **Split group** cuts every member at the same 48 kHz project frame.
+  That frame must be inside each recording and clear of existing cuts.
+  **Set group part gain** changes parts that share both boundaries.
+  Use 0% to mute a phrase across all microphones. **Join group at frame**
+  removes a shared cut when the levels on its two sides match on each
+  recording. The original WAVs stay intact.
 - Use **Mute group** or **Unmute group** to change score mutes together.
 - For a loop, choose **Use pass on group** to switch all members. Select a
   range and choose **Comp group selection** to borrow a common inactive
@@ -650,6 +687,8 @@ current `revision`. A group action takes any member as its anchor.
 | `link` | `over` names another track to join |
 | `unlink`, `group_park`, `group_return` | None |
 | `group_move` | `at` sets the anchor's project frame |
+| `group_split`, `group_join` | `frame` at the common cut |
+| `group_part_gain` | `frame` at the common part start and `gain` in percent |
 | `group_trim` | `in` and exclusive `out` in source frames, optional `at` |
 | `group_lane` | `pass` starting at 1 |
 | `group_comp` | `pass`, `start`, exclusive `end`, optional `fade` in project frames |
@@ -671,11 +710,26 @@ For example, post
 to write a half-second rise on the music bus. A stale revision returns
 409. Out-of-order frames or a curve that cannot fit return 422.
 
+For multiple touches, separate ascending runs with a URL-encoded
+vertical bar (`%7C`). For example,
+`points=0:100+24000:50%7C48000:50+72000:100` leaves the original
+curve between the two gestures. Each run needs at least one point.
+
+Studio uses `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
+to render a temporary reference. Read the lane ID from `data-lane` on
+the fader form. Specify the current revision, an explicit range up to
+5,760,000 project frames and a gain of 0, 100 or 200. This request
+leaves the score, undo history and normal playback mix intact.
+
 For a separate cue render, request
 `/cue.wav?r=2&start=0&end=96000&levels=100,80,100&mutes=4` on a
 three-track score at revision 2. Supply one level per track in order.
 The decimal mute mask uses bit zero for track zero. This example mutes
-track two. Omit both range fields to hear the whole score.
+track two. Omit both range fields to hear the whole score. Append
+`&lanes=0:0:100,0:48000:50` to halve the first track's cue send over
+the first second. Each triple is a track index, an absolute project
+frame and a percentage from 0 to 100. Sort by track and then by frame.
+Keep frames strictly increasing within each track.
 
 To comp, use `track` for the alternate and `over` for the main recording.
 Both recordings must cover the range from `start` up to but excluding
