@@ -1,0 +1,54 @@
+// Clip editor URLs contain the entire edit. Moving through browser history
+// restores the original range and envelope as well as the split and levels.
+pkg cicada.studio
+
+import (
+    cicada.clip
+    std.http
+)
+
+func split_number(w: &mut http.ChunkWriter, label: []u8, value: usize, frames: usize) uses /net:rw {
+    w.Write(b"<label>")
+    w.Write(label)
+    w.Write(b"<input type='number' name='split' required min='1' max='")
+    w.WriteU64((frames - 1) as u64)
+    w.Write(b"' value='")
+    w.WriteU64(value as u64)
+    w.Write(b"'></label>")
+}
+
+func standalone_split(w: &mut http.ChunkWriter, edit: &clip.Edit) uses /net:rw {
+    let frames = edit.End - edit.Start
+    if frames < 2 {
+        return
+    }
+    w.Write(b"<form method='get' action='/' data-clip-parts><h2>Split clip</h2>")
+    if edit.Split == 0 {
+        hidden_number(w, b"start", edit.Start)
+        hidden_number(w, b"end", edit.End)
+        hidden_number(w, b"in", edit.FadeIn)
+        hidden_number(w, b"out", edit.FadeOut)
+        hidden_number(w, b"gain", edit.Gain as usize)
+        if edit.Reverse {
+            hidden_number(w, b"reverse", 1)
+        }
+        split_number(w, b"Frames from playback start", frames / 2, frames)
+        w.Write(b"<button>Split applied clip</button>")
+    } else {
+        w.Write(b"<div class='bar'><a download='first.wav' href='/export.wav")
+        clip_url(w, edit)
+        w.Write(b"&amp;part=1'>Export first</a><a download='second.wav' href='/export.wav")
+        clip_url(w, edit)
+        w.Write(b"&amp;part=2'>Export second</a></div>")
+        if edit.Gain == edit.TailGain {
+            var joined = *edit
+            joined.Split = 0
+            w.Write(b"<a href='/")
+            clip_url(w, &joined)
+            w.Write(b"'>Join parts</a>")
+        } else {
+            w.Write(b"<span>Match the two gains before joining.</span>")
+        }
+    }
+    w.Write(b"<div class='meta'>Fades run across both parts. Use Back and Forward to undo and redo.</div></form>")
+}

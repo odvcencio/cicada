@@ -46,6 +46,12 @@ func clip_url(w: &mut http.ChunkWriter, edit: &clip.Edit) uses /net:rw {
     if edit.Reverse {
         w.Write(b"&amp;reverse=1")
     }
+    if edit.Split > 0 {
+        w.Write(b"&amp;split=")
+        w.WriteU64(edit.Split as u64)
+        w.Write(b"&amp;tail=")
+        w.WriteU64(edit.TailGain as u64)
+    }
 }
 
 func channel_path(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: &clip.Edit, channel: usize) -> f32 uses /net:rw {
@@ -120,6 +126,11 @@ func timeline(w: &mut http.ChunkWriter, src: []u8, wave: &audio.Wave, edit: &cli
     )
     let left = channel_path(w, src, wave, edit, 0)
     let right = channel_path(w, src, wave, edit, 1)
+    if edit.Split != 0 {
+        w.Write(b"<path stroke='#f2c66d' stroke-width='4' d='M")
+        w.WriteU64((edit.Split as u64) * 2048 / (frames as u64))
+        w.Write(b" 0V400'/>")
+    }
     w.Write(
         b"</svg><span class='channel'>L</span><span class='channel right'>R</span></div></div>",
     )
@@ -165,13 +176,23 @@ func inspector(w: &mut http.ChunkWriter, wave: &audio.Wave, edit: &clip.Edit) us
     w.Write(b"</div></fieldset><fieldset><legend>Fades in frames</legend><div class='fields'>")
     number_field(w, b"Fade in", b"in", edit.FadeIn, wave.Frames)
     number_field(w, b"Fade out", b"out", edit.FadeOut, wave.Frames)
-    w.Write(b"</div></fieldset><div class='fields level'>")
-    number_field(w, b"Gain (%)", b"gain", edit.Gain as usize, 200)
+    w.Write(b"</div></fieldset>")
+    if edit.Split == 0 {
+        w.Write(b"<div class='fields level'>")
+        number_field(w, b"Gain (%)", b"gain", edit.Gain as usize, 200)
+    } else {
+        w.Write(b"<fieldset><legend>Part gains (%)</legend><div class='fields'>")
+        number_field(w, b"First", b"gain", edit.Gain as usize, 200)
+        number_field(w, b"Second", b"tail", edit.TailGain as usize, 200)
+        w.Write(b"</div></fieldset><div class='fields level'>")
+        split_number(w, b"Playback split", edit.Split, edit.End - edit.Start)
+    }
     w.Write(b"<label class='reverse'><input type='checkbox' name='reverse' value='1'")
     if edit.Reverse {
         w.Write(b" checked")
     }
     w.Write(b">Reverse</label></div><button type='submit'>Apply changes</button></form>")
+    standalone_split(w, edit)
 }
 
 func Page(fd: i32, src: []u8, wave: &audio.Wave, edit: &clip.Edit, name: str) -> bool uses /net:rw {
@@ -209,7 +230,9 @@ func Page(fd: i32, src: []u8, wave: &audio.Wave, edit: &clip.Edit, name: str) ->
         b"'><svg width='18' height='18' viewBox='0 0 18 18' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M9 2v9m-4-4 4 4 4-4M2 12v4h14v-4'/></svg>Export WAV</a></div><div class='desk'>",
     )
     timeline(&mut w, src, wave, edit)
+    w.Write(b"<div>")
     inspector(&mut w, wave, edit)
+    w.Write(b"</div>")
     w.Write(
         b"</div><footer>Export uses the applied settings. Stereo WAV &middot; 16-bit PCM &middot; ",
     )

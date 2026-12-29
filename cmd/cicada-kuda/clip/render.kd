@@ -13,6 +13,11 @@ struct Edit {
     End: usize,
     FadeIn: usize,
     FadeOut: usize,
+    // Split is a playback offset, after reversal. Part 0 keeps the
+    // whole clip, 1 and 2 export the two halves without resetting fades.
+    Split: usize,
+    Part: u32,
+    TailGain: u32,
     Reverse: bool,
     Gain: u32,
 }
@@ -27,7 +32,35 @@ func Valid(wave: &audio.Wave, edit: &Edit) -> bool {
         return false
     }
     let frames = edit.End - edit.Start
+    if edit.Part > 2 || edit.TailGain > 200 || edit.Split >= frames || (edit.Split == 0 && edit.Part != 0) {
+        return false
+    }
     return frames <= (4294967295usize - 36) / 4 && edit.FadeIn <= frames && edit.FadeOut <= frames
+}
+
+func Frames(edit: &Edit) -> usize {
+    if edit.Part == 1 {
+        return edit.Split
+    }
+    let n = edit.End - edit.Start
+    if edit.Part == 2 {
+        return n - edit.Split
+    }
+    return n
+}
+
+func playback_frame(edit: &Edit, frame: usize) -> usize {
+    if edit.Part == 2 {
+        return edit.Split + frame
+    }
+    return frame
+}
+
+func clip_gain(edit: &Edit, frame: usize) -> f64 {
+    if edit.Split != 0 && frame >= edit.Split {
+        return (edit.TailGain as f64) / 100.0
+    }
+    return (edit.Gain as f64) / 100.0
 }
 
 func source_frame(edit: &Edit, frame: usize) -> usize {
@@ -66,11 +99,12 @@ func scaled(value: f32, gain: f64, level: f64) -> f32 {
 // Sample addresses an output frame and channel before PCM saturation.
 @assert_fact(allocates == none)
 func Sample(src: []u8, wave: &audio.Wave, edit: &Edit, frame: usize, channel: usize) -> f32 {
-    if !Valid(wave, edit) || frame >= edit.End - edit.Start || channel > 1 || !audio.Valid(src, wave) {
+    if !Valid(wave, edit) || frame >= Frames(edit) || channel > 1 || !audio.Valid(src, wave) {
         return 0.0
     }
-    let value = audio.Sample(src, wave, source_frame(edit, frame), channel)
-    return scaled(value, (edit.Gain as f64) / 100.0, envelope(edit, frame))
+    let at = playback_frame(edit, frame)
+    let value = audio.Sample(src, wave, source_frame(edit, at), channel)
+    return scaled(value, clip_gain(edit, at), envelope(edit, at))
 }
 
 // Undithered PCM16 follows Cicada's EncodePCM scale and ties-to-even rule.
@@ -92,7 +126,7 @@ func RenderMeasured(src: []u8, wave: &audio.Wave, edit: &Edit, dst: []mut u8, me
     if !Valid(wave, edit) || !audio.Valid(src, wave) {
         return 0
     }
-    let n = edit.End - edit.Start
+    let n = Frames(edit)
     if dst.len < wav.HeaderBytes || n > (dst.len - wav.HeaderBytes) / 4 {
         return 0
     }
@@ -101,11 +135,15 @@ func RenderMeasured(src: []u8, wave: &audio.Wave, edit: &Edit, dst: []mut u8, me
         return 0
     }
     let payload = dst[wav.HeaderBytes..size]
-    let gain = (edit.Gain as f64) / 100.0
+    var gain = clip_gain(edit, playback_frame(edit, 0))
     var peak: f32 = 0.0
     for i in 0..n {
-        let at = source_frame(edit, i)
-        let level = envelope(edit, i)
+        let frame = playback_frame(edit, i)
+        if frame == edit.Split {
+            gain = clip_gain(edit, frame)
+        }
+        let at = source_frame(edit, frame)
+        let level = envelope(edit, frame)
         for channel in 0..2 {
             let sample = scaled(audio.Sample(src, wave, at, channel), gain, level)
             let magnitude = math.abs(sample)

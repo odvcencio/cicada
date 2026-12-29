@@ -74,6 +74,14 @@ func edits() -> i32 {
     if file.Edit.Start != 0 || file.Edit.End != 5 || file.Edit.FadeIn != 3 || file.Edit.FadeOut != 5 {
         return 6
     }
+    let split = get(b"/?split=3&gain=117", b"")
+    if split.Status != 200 || split.Edit.Split != 3 || split.Edit.TailGain != 117 {
+        return 7
+    }
+    let tail = get(b"/export.wav?part=2&split=1&tail=0&reverse=1", b"")
+    if tail.Status != 200 || tail.Edit.Part != 2 || tail.Edit.TailGain != 0 || !tail.Edit.Reverse {
+        return 8
+    }
     return 0
 }
 
@@ -97,6 +105,12 @@ func rejected() -> i32 {
     }
     if !invalid(b"/?unknown=0") || !invalid(b"/?reverse=0") || !invalid(b"/?start=0&") {
         return 14
+    }
+    if !invalid(b"/?split=0") || !invalid(b"/?split=6") || !invalid(b"/?split=2&split=3") || !invalid(b"/?tail=55") {
+        return 15
+    }
+    if !invalid(b"/?split=2&part=1") || !invalid(b"/export.wav?part=1") || !invalid(b"/export.wav?split=2&part=3") || !invalid(b"/?split=2&tail=201") {
+        return 16
     }
     return 0
 }

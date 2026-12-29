@@ -104,6 +104,7 @@ func Styles(fd: i32) -> bool uses /net:rw {
     w.Write(
         b".mix{max-width:780px;padding-bottom:42px}.mix h1{overflow-wrap:anywhere}.mix .meta{overflow-wrap:anywhere}.mix .monitor{margin-bottom:20px}.mix dl{margin:0;padding:0 20px}.mix dl div{display:flex;align-items:baseline;justify-content:space-between;gap:6px 20px;padding:14px 0;flex-wrap:wrap}.mix dl div+div{border-top:1px solid var(--line)}.mix dd{font:15px var(--mono);color:var(--mint);margin:0 0 0 auto}.mix p,.mix small{color:var(--dim);line-height:1.6}\n",
     )
+    w.Write(b".desk [data-clip-parts]{margin-top:16px;padding-top:16px;display:flex;gap:12px}.desk [data-clip-parts] .bar{min-height:28px}.desk [data-clip-parts] .meta{margin-top:0}\n")
     monitor_styles(&mut w)
     ScoreStyles(&mut w)
     return w.Finish()

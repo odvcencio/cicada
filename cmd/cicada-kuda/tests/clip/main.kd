@@ -8,6 +8,9 @@ import (
 
 // Read the rendered bytes independently of the input decoder.
 func code(src: []u8, i: usize) -> i16 {
+    if src.len < 44 || i >= (src.len - 44) / 2 {
+        return 0
+    }
     let at = 44 + i * 2
     return ((src[at] as u16) | ((src[at + 1] as u16) << 8)) as i16
 }
@@ -202,7 +205,80 @@ func rejected() -> i32 {
     return 0
 }
 
+// Cutting a reversed, trimmed stereo clip must keep each fade tied to
+// its original playback frame. Concatenated parts reproduce every byte.
+func split_clip() -> bool {
+    var src: [120]u8
+    if !wav.Header(src[..], 2, 44100) {
+        return false
+    }
+    for i in 0..19 {
+        if !wav.Sample(src[44..], i * 2, (2000 + i * 117) as i16) || !wav.Sample(src[44..], i * 2 + 1, -8000) {
+            return false
+        }
+    }
+    let wave = audio.Parse(src[..])
+    var edit = clip.Edit.{ Start: 1, End: 18, FadeIn: 12, FadeOut: 9, Reverse: true, Gain: 133 }
+    var whole: [112]u8
+    var part: [112]u8
+    if clip.Render(src[..], &wave, &edit, whole[..]) != whole.len {
+        return false
+    }
+    edit.TailGain = edit.Gain
+    for cut in 1..17 {
+        edit.Split = cut
+        for section in 0..3 {
+            edit.Part = section as u32
+            var first = 0usize
+            var n = 17usize
+            if section == 1 {
+                n = cut
+            }
+            if section == 2 {
+                first = cut
+                n -= cut
+            }
+            if clip.Render(src[..], &wave, &edit, part[..]) != 44 + n * 4 || part[40] != (n * 4) as u8 {
+                return false
+            }
+            for j in 0..n * 4 {
+                if part[44 + j] != whole[44 + first * 4 + j] {
+                    return false
+                }
+            }
+        }
+    }
+    edit.Part = 0
+    edit.Split = 7
+    edit.TailGain = 0
+    if clip.Render(src[..], &wave, &edit, part[..]) != whole.len {
+        return false
+    }
+    for i in 0..17 {
+        for c in 0..2 {
+            let at = 2 * i + c
+            if i < 7 {
+                if code(part[..], at) != code(whole[..], at) {
+                    return false
+                }
+            } else if code(part[..], at) != 0 || clip.Sample(src[..], &wave, &edit, i, c) != 0.0 {
+                return false
+            }
+        }
+    }
+    edit.Split = 17
+    if clip.Valid(&wave, &edit) {
+        return false
+    }
+    edit.Split = 0
+    edit.Part = 2
+    return !clip.Valid(&wave, &edit)
+}
+
 func main() -> i32 {
+    if !split_clip() {
+        return 44
+    }
     let a = mono()
     if a != 0 {
         return a
