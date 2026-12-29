@@ -21,9 +21,13 @@ struct RangeCursor {
     frame: usize,
     pos: usize,
     recent: usize,
+    playback_end: usize,
+    reserve: usize,
 }
 
-var range_pages: [4]EncodedPage
+// Slots 0..3 serve the normal range reader. The remaining pages are
+// touched only when a live fader takes over a nearly buffered passage.
+var range_pages: [16]EncodedPage
 
 var reader: RangeCursor
 
@@ -91,6 +95,12 @@ func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize 
         if reader.pos != wav.HeaderBytes && prefix == 0 {
             if last {
                 slot = 3
+            } else if reader.reserve != 0 {
+                slot = reader.reserve
+                if slot >= range_pages.len {
+                    return range_pages.len
+                }
+                reader.reserve += 1
             } else {
                 slot = 1 + reader.recent
                 reader.recent = 1 - reader.recent
@@ -110,6 +120,29 @@ func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize 
         }
     }
     return range_pages.len
+}
+
+// A media element can cancel a range on seek and resume several
+// blocks later. Finish a bounded suffix with the existing dry renderer
+// before lending the instruments to live DSP. Never replay a prefix here.
+func reserve_playback(opts: &Options, start: usize, total: usize) {
+    let stop = reader.playback_end
+    if reader.pos == 0 || !same_options(opts) || start >= stop || stop > total || reader.frame < start {
+        return
+    }
+    let stride = (opts.Bits as usize) / 4
+    let limit = wav.HeaderBytes + stop * stride
+    let span = (range_pages.len - 4) * PageFrames * stride
+    if limit <= reader.pos || limit - reader.pos > span {
+        return
+    }
+    reader.reserve = 4
+    let end = wav.HeaderBytes + total * stride
+    let slot = find_page(opts, limit - 1, reader.size, end)
+    reader.reserve = 0
+    if slot >= range_pages.len {
+        ResetRange()
+    }
 }
 
 func range_copy(dst: []mut u8, src: []u8) -> usize {
@@ -208,5 +241,6 @@ func ReadPlayback(opts: &Options, offset: usize, dst: []mut u8) -> usize {
         }
         used += n
     }
+    reader.playback_end = frames
     return used
 }

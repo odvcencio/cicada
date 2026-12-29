@@ -180,5 +180,8 @@ func main() -> i32 {
     if !live_seek() {
         return 8
     }
+    if !playback_refill() {
+        return 9
+    }
     return 0
 }

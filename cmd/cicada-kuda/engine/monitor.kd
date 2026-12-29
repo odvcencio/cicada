@@ -149,6 +149,9 @@ func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
     if block.Stream == 0 || !schedule.CanAudition(block.Lane) || block.Gain > FollowLane || block.Start >= block.End || block.End > total || block.End - block.Start > 1024 || dst.len < (block.End - block.Start) * 8 {
         return 400
     }
+    if block.First {
+        reserve_playback(&opts, block.Start, total)
+    }
     opts.Bits = 32
     opts.Dither = false
     if block.First {

@@ -66,3 +66,36 @@ func live_seek() -> bool {
     }
     return true
 }
+
+// The browser can abandon its first range and later refill the rest of
+// a short selection. That refill must neither restart nor color the
+// live stream. Compare both the saved bytes and the next live block.
+func playback_refill() -> bool {
+    if !load(48000, "", "pan = -1", "") || !render(48000) {
+        return false
+    }
+    let opts = engine.Defaults()
+    var dry: [120]u8
+    var wet: [8192]u8
+    let pos = 44 + 80000 * 6
+    if engine.ReadWindow(&opts, 0, 96000, pos, dry[..]) != dry.len {
+        return false
+    }
+    engine.ResetRange()
+    var probe: [120]u8
+    if engine.ReadWindow(&opts, 0, 96000, 44, probe[..]) != probe.len {
+        return false
+    }
+    var block = engine.MonitorBlock.{ Stream: 11, First: true, End: 1024, Gain: 50 }
+    if engine.PullMonitor(&block, wet[..]) != 200 {
+        return false
+    }
+    if engine.ReadWindow(&opts, 0, 96000, pos, probe[..]) != dry.len || !text.Equal(dry[..], probe[..]) {
+        return false
+    }
+    block.First = false
+    block.Start = 1024
+    block.End = 2048
+    var next: [8192]u8
+    return engine.PullMonitor(&block, next[..]) == 200 && text.Equal(wet[..], next[..])
+}
