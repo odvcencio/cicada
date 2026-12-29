@@ -5,7 +5,8 @@ the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. The browser can play the mix directly or route it
 through Shimu's WebAssembly monitor. Both editors can also record a
-microphone to a local WAV.
+microphone to a local WAV. In the score editor you can place that take
+on the timeline, mix it and save the original alongside the score.
 
 ## Build and run
 
@@ -25,10 +26,11 @@ git -C ../shimu fetch origin feat/cicada-shimu-audio
 
 The Shimu revision comes from `cmd/cicada-kuda/kuda.toml`. Its local
 replacement includes the WAV, FLAC, level meter, playback and Web Audio
-modules. Studio uses Kuda's `std.http`. The build compiles the Shimu
-playback and recording controls and their two audio worklets with
+modules. Studio uses Kuda's `std.http`. The build compiles Shimu's
+playback and recording controls, their two audio worklets and Cicada's
+placement controls with
 `--target=browser`. It compiles the `shimu.audio.playback` kernel with
-`--target=wasm32`. All five assets come from Kuda source. The native
+`--target=wasm32`. All six assets come from Kuda source. The native
 build uses `--embed` for each output, so you can move the executable
 without copying browser assets. For local development, set `SHIMU_ROOT` to the
 Shimu source directory, `KUDA_ROOT` to the grammar and library sources,
@@ -109,11 +111,11 @@ use the track mix before monitor gain and mute.
 
 **Audio buffer** and **Output** show the browser's estimates in milliseconds.
 **Underruns** counts gaps reported by the monitor's audio context. A browser
-that omits a statistic shows **Unknown**. To measure round-trip latency
-you need a separate loopback test.
+that omits a statistic shows **Unknown**. Use **Measure round trip** in
+the recording panel to time the full path.
 
-Kuda generates four JavaScript modules from Shimu's player, recorder and
-AudioWorklet bindings. Gain, mute and metering run in WebAssembly on the
+Kuda generates five browser modules from Shimu's player, recorder and
+AudioWorklet bindings and Cicada's placement controls. Gain, mute and metering run in WebAssembly on the
 audio thread. Standard playback, the track mixer, range selection and
 export also work with scripts disabled.
 
@@ -131,12 +133,46 @@ export also work with scripts disabled.
 4. Press **Stop** to review the take or **Cancel** to abandon it.
    Recording ends automatically at five minutes or 16 million mono
    frames, whichever comes first.
-5. Select **Download WAV** before editing, reloading or leaving.
-   **Discard take** releases the local preview and enables another recording.
+5. Select **Download WAV** for a local copy. **Discard take** releases
+   the preview and enables another recording. You can open a downloaded
+   WAV with `./build/cicada-kuda studio /path/to/cicada-take.wav`.
 
-Studio keeps the take in the browser. It never uploads it or adds it to
-the score. To edit the downloaded 16-bit WAV, run
-`./build/cicada-kuda studio /path/to/cicada-take.wav`.
+### Measure round-trip latency
+
+Pause playback. Connect a loopback cable or place the microphone near
+a speaker. Press **Measure round trip** before recording. Shimu plays
+three quiet pulses, listens briefly and discards the input. The measured
+time includes the output, the path back to the microphone and the input.
+If the pulses are missing or inconsistent, Studio shows **Unavailable**.
+Measure again after changing an audio device.
+
+### Place a take on the score
+
+1. Record a take in a playable score. The take stays in the tab until
+   you place or download it. Leaving the page discards the preview.
+2. Choose a start frame. The field starts at the selection's first frame
+   or zero for the full score. **Use playhead** copies the current
+   position. At 48 kHz, frame `96000` starts two seconds into the score.
+   After a successful measurement you can subtract the displayed delay
+   in project frames. Studio never shifts the start automatically.
+3. Choose **Place on timeline** to send the WAV to this local session.
+   Studio adds an audio track with a waveform. Choose **Loop range** to
+   hear that span or **Solo** to hear the take alone. Placement is one
+   undo step. To move a take later, edit its `at = 96000frames` value.
+4. With `--write`, choose **Save to disk** to keep the score and its WAVs.
+   Otherwise, download the score and each **Original WAV** to one folder.
+   Keep the filenames intact when moving the score.
+
+Each `take` field identifies a mono PCM16 WAV by its SHA-256 digest.
+Studio looks for `cicada-take-<digest>.wav` beside the score. It keeps
+the original sample rate on disk and resamples during playback. Missing
+or changed files prevent playback. Saving never overwrites a different
+WAV. Save writes recordings first, so a failed save or a later undo can
+leave an unused WAV in the folder.
+
+The session holds up to 64 distinct recordings or 64 MiB, whichever
+comes first. This includes takes in history. Save or download the mix
+and its source files before reopening Studio to free the session storage.
 
 ### Measure a mix
 
@@ -282,6 +318,23 @@ before retrying. Pin downloads and playback to that revision with `?r=N`
 on `/score.cicada`, `/preview.wav` or `/export.wav`. The preview accepts a
 single HTTP byte range. Requests without a revision use the active score.
 
+To place a take, send the recorder's 44-byte WAV header and mono PCM16
+samples as a single fixed-length body. The following command assumes a
+fresh session with a score at least two seconds long.
+
+```sh
+curl -fsS -H "Origin: $base" -H 'Content-Type: audio/wav' \
+  --data-binary @cicada-take.wav "$base/api/v1/takes?r=1&at=96000"
+```
+
+Use the current revision for `r`. The start frame `at` may equal the
+score length. The response is the updated score state. A stale revision
+returns 409, the wrong media type returns 415 and an invalid frame or
+recording returns 422. The timeline's `take` object gives `sha256`,
+`source_rate`, `source_frames`, `start` and exclusive `end` in project
+frames. Fetch `/api/v1/takes/<sha256>.wav?r=N` for the exact original.
+Only recordings used by the active score are available.
+
 The `mixer` array follows timeline order. Each track reports `score_muted`,
 `mix_muted`, `solo` and the effective `muted` flag. Send `action=solo`,
 `unsolo`, `mute` or `unmute` with `revision` and a zero-based `track`.
@@ -371,13 +424,14 @@ A schedule holds up to 32 tracks, 128 patterns, 64 scenes, 256 song
 entries, 8192 events per track and 131072 prepared controls. Tracks
 share a budget of 256 voices, including muted tracks. The compiler
 accepts up to 1 MiB of assembled source and 32768 named nodes.
-An empty `audio` track is silent. The player
-rejects clip placements and instruments it cannot play. Run `check`
+An empty `audio` track is silent. Each audio track can play one
+[recorded take](#place-a-take-on-the-score). The player rejects
+unsupported clip placements and instruments. Run `check`
 before exporting.
 
 Studio serves audio on demand up to the RIFF file size limit. The player
 can receive the first 4,096-frame block while the renderer finishes the
-opening page. Between WAV blocks Studio can serve the five embedded audio
+opening page. Between WAV blocks Studio can serve the six embedded audio
 assets, so you can start recording during playback. Edits and other score
 requests stay in order until the WAV finishes. Studio caches four encoded
 pages. A distant seek can take time because the renderer needs earlier
@@ -391,7 +445,9 @@ Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`
 to exercise a fresh listener, including rejected edits and sample-exact undo.
 It checks that a recorder worklet can load during a stream and that the
 full WAV stays byte-identical. It also checks the monitor, timeline and
-mixer in live sessions. These checks never open the microphone.
+mixer in live sessions. A synthetic take tests placement, exact download,
+the first mixed frame, undo, redo and rejected requests. These checks
+never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each

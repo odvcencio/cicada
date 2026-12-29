@@ -41,6 +41,7 @@ func timeline_track(w: &mut http.ChunkWriter, track: usize) -> bool uses /net:rw
     if mix.overflow || mix.pos < 2 { return false }
     w.WriteByte(44)
     w.Write(fields[1..mix.pos - 1])
+    take_fields(w, track)
     w.Write(b",\"notes\":[")
     var comma = false
     for i in 0..schedule.Count(track) {

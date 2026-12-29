@@ -16,6 +16,9 @@ func main() -> i32 {
     if one.len != 64 || takes.Mark() != 1 || takes.Rate(one) != 44100 {
         return 2
     }
+    if takes.Peaks(one).len != 256 || takes.Peaks(one)[0] != 17 || takes.Peaks(one)[255] != 0 {
+        return 12
+    }
     if takes.Store(a[..]) != one || takes.Mark() != 1 {
         return 3
     }

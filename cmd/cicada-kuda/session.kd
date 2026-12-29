@@ -8,9 +8,11 @@ import (
     cicada.format
     cicada.schedule
     cicada.studio
+    cicada.takes
     kudac
     request
     std.text
+    x.web
 )
 
 // Keep the editable text separate from the linker scratch. Rebuild the
@@ -56,6 +58,12 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
 }
 
 func prepare_edit(action: &studio.Action, draft: []u8, session: &mut Session) -> str {
+    if action.Op == 6 {
+        if editor.Append(action.Revision, draft) {
+            return ""
+        }
+        return editor.Error()
+    }
     if action.Op == 2 {
         if editor.Undo(action.Revision) {
             return ""
@@ -99,7 +107,7 @@ struct Session {
 
 func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
     var status = 200usize
-    let has_draft = action.Op == 1 || action.Op == 5
+    let has_draft = action.Op == 1 || action.Op == 5 || action.Op == 6
     var reason = prepare_edit(action, draft, session)
     var saved: [512]u8
     if reason != "" {
@@ -112,6 +120,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
         }
     } else {
         if editor.Changed() {
+            let mark = takes.Mark()
             let mix = schedule.CurrentMix()
             let candidate = activate(editor.Candidate(), session.Path, true)
             // Undo may restore an initially broken score after a repair.
@@ -126,6 +135,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
                 }
                 status = 422
                 editor.Cancel()
+                takes.Rewind(mark)
                 session.File = activate(editor.Source(), session.Path, false)
                 schedule.SetMix(mix)
             } else {
@@ -155,7 +165,15 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
     // for a worst-case escaped CRLF form and its decoded text.
     let decoded = 2 * editor.MaxBytes
     let capacity = request.MaxHead + 3 * decoded + 128
-    let msg = request.Read(fd, source[..capacity], 2000)
+    let head = web.ReadFixedHead(fd, source[..request.MaxHead], 2000)
+    if head.state >= 0 && head.method == 2 && source[head.path..head.end].as_str().starts_with("/api/v1/takes?") {
+        place_take(fd, &head, origin, session)
+        return
+    }
+    var msg = head
+    if head.state >= 0 {
+        msg = web.ReadFixedBody(fd, source[..capacity], head, 2000)
+    }
     if msg.state != 1 {
         if msg.state == -413 || msg.state == -431 {
             studio.Problem(fd, (0 - msg.state) as usize, b"Request too large\n")

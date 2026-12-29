@@ -1,0 +1,110 @@
+// Run with PORT --takes against a fresh First Song Studio without --write.
+// The mono PCM16 ramp -4410..4409 at 44.1 kHz spans 9,600 project frames.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.json
+    std.text
+    x.web
+)
+
+// SHA-256 of the exact 17,684-byte fixture, including the recorder header.
+const take_digest: str = "932b9068900234e559b366eaf9c2cc1cdfc437665b5d4ca526a78d14415e72f3"
+
+func take_timeline(path: []u8, rev: str, active: bool) -> bool uses /net:rw {
+    if !send(path, b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [16384]u8
+    let n = web.Unchunk(body(), page[..])
+    if n > page.len {
+        return false
+    }
+    let src = page[..n]
+    let revision = json.Field(src, b"revision") ?? json.JsonSpan.{  }
+    if src[revision.start..revision.end].as_str() != rev {
+        return false
+    }
+    let tracks = json.Field(src, b"tracks") ?? json.JsonSpan.{  }
+    let lanes = src[tracks.start..tracks.end].as_str()
+    if !lanes.contains("\"name\":\"drums\"") {
+        return false
+    }
+    if !active {
+        return !lanes.contains("\"name\":\"take1\"") && !lanes.contains("\"take\":")
+    }
+    return lanes.contains("\"name\":\"take1\"") && lanes.contains("\"take\":{") && lanes.contains(take_digest) && lanes.contains("\"start\":96000") && lanes.contains("\"end\":105600") && lanes.contains("\"source_rate\":44100") && lanes.contains("\"source_frames\":8820")
+}
+
+func original_take(revision: usize, data: []u8) -> bool uses /net:rw {
+    var path: [128]u8
+    var n = text.Put(path[..], 0, b"/api/v1/takes/")
+    n = text.Put(path[..], n, take_digest.bytes())
+    n = text.Put(path[..], n, b".wav?r=")
+    n = web.Format(path[..], n, revision, 10)
+    if data.len == 0 {
+        return send(path[..n], b"", 404)
+    }
+    return wave(path[..n], data)
+}
+
+func take_session(initial: []u8) -> i32 uses /net:rw {
+    if !field(b"writable", b"false") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 61
+    }
+    var data: [17684]u8
+    if !wav.Header(data[..], 1, 44100) {
+        return 62
+    }
+    for i in 0..8820 {
+        if !wav.Sample(data[44..], i, ((i as i32) - 4410) as i16) {
+            return 62
+        }
+    }
+    let place = b"/api/v1/takes?r=1&at=96000"
+    if !exchange(place, data[..], b"application/octet-stream", 415, true) || !exchange(b"/api/v1/takes?r=1&at=912001", data[..], b"audio/wav", 422, true) {
+        return 63
+    }
+    // Damage the RIFF tag without changing the declared byte count.
+    data[0] ^= 1
+    if !exchange(place, data[..], b"audio/wav", 422, false) {
+        return 64
+    }
+    data[0] ^= 1
+    if !state(b"", 200, b"1", b"false", b"false") || !original_take(1, b"") {
+        return 65
+    }
+    // Compare the frame just before the take and the first two frames
+    // inside it. An undo and redo must restore both mixes byte for byte.
+    var before: [62]u8
+    var after: [62]u8
+    if !send(b"/export.wav?r=1&start=95999&end=96002", b"", 200) || text.Put(before[..], 0, body()) != before.len {
+        return 66
+    }
+    if !exchange(place, data[..], b"audio/wav", 200, false) || !field(b"revision", b"2") || !field(b"can_undo", b"true") || !field(b"playable", b"true") {
+        return 67
+    }
+    if !exchange(place, data[..], b"audio/wav", 409, true) || !field(b"revision", b"2") {
+        return 68
+    }
+    if !take_timeline(b"/api/v1/timeline?r=2", "2", true) || !original_take(2, data[..]) {
+        return 69
+    }
+    if !send(b"/score.cicada", b"", 200) || !body().as_str().contains("track take1 audio") || !body().as_str().contains(take_digest) || !body().as_str().contains("at = 96000frames") {
+        return 70
+    }
+    if !send(b"/export.wav?r=2&start=95999&end=96002", b"", 200) || text.Put(after[..], 0, body()) != after.len || !text.Equal(before[..50], after[..50]) || text.Equal(before[50..56], after[50..56]) {
+        return 71
+    }
+    if !state(b"revision=2&action=undo", 200, b"3", b"false", b"true") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 72
+    }
+    if !take_timeline(b"/api/v1/timeline?r=3", "3", false) || !original_take(3, b"") || !wave(b"/export.wav?r=3&start=95999&end=96002", before[..]) {
+        return 73
+    }
+    if !state(b"revision=3&action=redo", 200, b"4", b"true", b"false") || !take_timeline(b"/api/v1/timeline?r=4", "4", true) || !original_take(4, data[..]) || !wave(b"/export.wav?r=4&start=95999&end=96002", after[..]) {
+        return 74
+    }
+    return 0
+}

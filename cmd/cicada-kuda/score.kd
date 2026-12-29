@@ -39,7 +39,7 @@ func compile_score(data: []u8, blob: []u8, root: u32, rate: u32, path: str) -> s
             }
         }
     }
-    return ""
+    return resolve_takes(path)
 }
 
 func bind_pack(dir: str, pack: schedule.SamplerSpec, track: usize, lane: usize) -> str uses /fs:ro {

@@ -1,0 +1,123 @@
+// The timeline, JSON and audio reader share half-open frame ranges.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    std.http
+)
+
+func take_shape(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net:rw {
+    let start = roll_x(engine.TakeStart(track, 48000), frames)
+    var stop = roll_x(engine.TakeStop(track, 48000), frames)
+    if stop <= start {
+        stop = start + 1
+    }
+    let width = stop - start
+    let peaks = takes.Peaks(schedule.TakeHash(track))
+    if peaks.len == 0 {
+        return
+    }
+    w.Write(b"<rect class='clip-span' x='")
+    w.WriteU64(start as u64)
+    w.Write(b"' width='")
+    w.WriteU64(width as u64)
+    w.Write(b"' y='2' height='28' rx='2'/><path class='clip-peaks' d='")
+    var column = 0usize
+    var i = 0usize
+    while i < peaks.len {
+        let x = i * width / peaks.len
+        var peak = 0usize
+        while i < peaks.len && i * width / peaks.len == x {
+            if peaks[i] as usize > peak {
+                peak = peaks[i] as usize
+            }
+            i += 1
+        }
+        let amp = 1 + 12 * peak / 32768
+        let end = i * width / peaks.len
+        w.WriteByte(77)
+        w.WriteU64((start + column) as u64)
+        w.WriteByte(32)
+        w.WriteU64((16 - amp) as u64)
+        w.WriteByte(72)
+        w.WriteU64((start + end) as u64)
+        w.WriteByte(86)
+        w.WriteU64((16 + amp) as u64)
+        w.WriteByte(72)
+        w.WriteU64((start + column) as u64)
+        w.WriteByte(90)
+        column = end
+    }
+    w.Write(b"'/>")
+}
+
+func take_list(w: &mut http.ChunkWriter, writable: bool) uses /net:rw {
+    var any = false
+    for track in 0..schedule.Tracks() {
+        let hash = schedule.TakeHash(track)
+        if hash == "" {
+            continue
+        }
+        if !any {
+            w.Write(b"<section id='takes' tabindex='-1' class='monitor placed'><div class='bar'><h2>Recorded takes</h2><form method='post' action='/edit'>")
+            revision_field(w)
+            history_button(w, b"undo", b"Undo", editor.CanUndo())
+            history_button(w, b"redo", b"Redo", editor.CanRedo())
+            w.Write(b"</form></div>")
+            if writable {
+                w.Write(b"<p>Save to disk keeps the original WAV beside the score.</p>")
+            } else {
+                w.Write(b"<p>Download the score and each original WAV into one folder to reopen this mix.</p>")
+            }
+            any = true
+        }
+        let start = engine.TakeStart(track, 48000)
+        let stop = engine.TakeStop(track, 48000)
+        w.Write(b"<div class='take-row'><strong>")
+        w.WriteEsc(schedule.Name(track).bytes())
+        w.Write(b"</strong><span>Frame ")
+        w.WriteU64(start as u64)
+        w.Write(b" &middot; ")
+        w.WriteU64((stop - start) as u64)
+        w.Write(b" frames</span><a href='/?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"&amp;start=")
+        w.WriteU64(start as u64)
+        w.Write(b"&amp;end=")
+        w.WriteU64(stop as u64)
+        w.Write(b"&amp;loop=1'>Loop range</a><a href='/api/v1/takes/")
+        w.Write(hash.bytes())
+        w.Write(b".wav?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"' download>Original WAV</a></div>")
+    }
+    if any {
+        w.Write(b"</section>")
+    }
+}
+
+func take_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+    let hash = schedule.TakeHash(track)
+    if hash == "" {
+        return
+    }
+    w.Write(b",\"take\":{\"sha256\":\"")
+    w.Write(hash.bytes())
+    w.Write(b"\",\"start\":")
+    w.WriteU64(engine.TakeStart(track, 48000) as u64)
+    w.Write(b",\"end\":")
+    w.WriteU64(engine.TakeStop(track, 48000) as u64)
+    w.Write(b",\"source_rate\":")
+    w.WriteU64(takes.Rate(hash) as u64)
+    w.Write(b",\"source_frames\":")
+    w.WriteU64((takes.PCM(hash).len / 2) as u64)
+    w.WriteByte(125)
+}
+
+func take_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".roll .clip-span{fill:#352d20;stroke:#997535;stroke-width:1}.roll .clip-peaks{fill:var(--amber)}.roll .muted .clip-peaks{opacity:.4}.placed{margin-bottom:20px;scroll-margin:14px}.placed form{display:flex;flex-direction:row;border:none;background:transparent;padding:0;gap:8px}.placed button{color:var(--mint);background:var(--bg);border:1px solid #526759;padding:7px 12px;min-height:42px;font-size:14px}.placed p{color:var(--dim);font-size:14px;margin:0 20px 12px}.placed button:disabled{opacity:.5;cursor:default}\n")
+    w.Write(b".take-row{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:10px 20px;border-top:1px solid var(--line)}.take-row strong{overflow-wrap:anywhere}.take-row span{font:13px var(--mono);color:var(--dim);margin-right:auto}.take-row a{color:var(--mint);font-size:15px;padding:8px 0}.take-row a:last-child{color:var(--amber)}@media(max-width:600px){.take-row{padding-inline:14px}.placed .bar{flex-wrap:wrap;gap:8px}.placed p{margin-inline:14px}}\n")
+}

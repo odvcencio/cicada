@@ -1,20 +1,39 @@
-// The recorder owns a temporary take in the browser. A new take needs a
-// separate gesture, and no audio is sent to the Studio HTTP server.
+// Only the score editor offers placement. A recording is private to the
+// tab until the user explicitly sends a take to the local session.
 pkg cicada.studio
 
-import std.http
+import (
+    cicada.editor
+    std.http
+)
 
-func recorder_panel(w: &mut http.ChunkWriter) uses /net:rw {
+func recorder_panel(w: &mut http.ChunkWriter, frames: usize, start: usize) uses /net:rw {
     w.Write(b"<details class='recorder' hidden data-shimu-record data-capture='/capture.js'><summary>Record audio <span role='status'></span></summary>")
     w.Write(b"<div class='take-controls'><label>Microphone<select data-device><option value=''>Default microphone</option></select></label>")
     w.Write(b"<button type='button' data-start>Record</button><button type='button' data-stop disabled>Stop</button><button type='button' data-cancel disabled>Cancel</button></div>")
     w.Write(b"<div class='take-state'><meter aria-label='Input peak' data-peak min='0' max='1' value='0'></meter><output aria-live='off' data-elapsed>0.0 s</output></div>")
     w.Write(b"<div class='take-stats'><span>Frames <output aria-live='off' data-frames>0</output></span><span>Rate <output data-rate></output></span><span>Input latency <output data-latency></output></span><span>Dropped <output aria-live='off' data-dropped>0</output></span></div>")
     w.Write(b"<audio hidden controls data-review aria-label='Review recording'></audio><a hidden data-save download='cicada-take.wav'>Download WAV</a>")
-    w.Write(b"<p>Mono WAV &middot; Up to 5 minutes. The take stays in this tab. Download it before editing or leaving.</p></details><script defer src='/record.js'></script>")
+    if frames > 0 {
+        w.Write(b"<div class='place-take' hidden data-place data-revision='")
+        w.WriteU64(editor.Revision())
+        w.Write(b"' data-selection-start='")
+        w.WriteU64(start as u64)
+        w.Write(b"'><label>Place at frame<input data-frame type='number' min='0' required step='1' max='")
+        w.WriteU64(frames as u64)
+        w.Write(b"'></label><button type='button' data-cursor>Use playhead</button><button type='button' hidden data-adjust>Subtract delay</button><button type='button' data-submit>Place on timeline</button><span data-result aria-live='polite'></span></div>")
+        w.Write(b"<p>Place sends the WAV to this local session as a new track. It starts at the selection or the frame you enter.</p>")
+    }
+    w.Write(b"<p>Mono WAV &middot; Up to 5 minutes. Download the take before leaving this page to keep a copy.</p>")
+    w.Write(b"<div class='calibrate'><button type='button' data-calibrate>Measure round trip</button><output data-roundtrip aria-live='polite'>Not measured</output></div>")
+    w.Write(b"<p>Pause playback first. This plays three quiet pulses and listens for their return. Use a loopback cable or a microphone near the speaker. No audio is saved.</p></details><script defer src='/record.js'></script>")
+    if frames > 0 {
+        w.Write(b"<script defer src='/placement.js'></script>")
+    }
 }
 
 func recorder_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".calibrate,.place-take{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin-top:14px}.recorder .calibrate button,.place-take button{width:auto;min-height:42px;padding:8px 14px;background:transparent;color:var(--mint);font-size:14px;border:1px solid #526759}.place-take{align-items:end}.place-take label{min-width:0}.place-take input{max-width:175px;margin-top:4px}.place-take [data-submit]{background:var(--mint);color:var(--bg)}.place-take [data-result]:not(:empty){flex-basis:100%;color:var(--amber)}.calibrate output{overflow-wrap:anywhere}.recorder button:disabled{cursor:default;opacity:.55}\n")
     w.Write(b".recorder{border-top:1px solid var(--line);min-width:0}.desk .recorder{margin:0 20px 12px}.recorder [hidden]{display:none}.recorder [role=status]{margin-left:8px;color:var(--ink);font-size:14px;font-weight:500}.recorder summary{cursor:pointer;width:fit-content;padding:10px 0;font-size:15px;font-weight:650;color:var(--mint)}\n")
     w.Write(b".take-controls,.take-state,.take-stats{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.take-controls label{flex:1 1 230px;min-width:0}.take-controls select{display:block;width:100%;min-width:0;color:var(--ink);font:15px system-ui;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin-top:4px;padding:8px;min-height:42px}\n")
     w.Write(b".take-controls button{width:auto;min-height:42px;font-size:14px;padding:8px 14px;background:#283e34;color:var(--mint)}.take-controls [data-start]{background:#ffad97;color:#341b14}.take-controls [data-start]:before{content:'';display:inline-block;width:9px;height:9px;background:currentColor;border-radius:50%;margin-right:7px}.take-controls button:disabled{cursor:default;opacity:.55}\n")

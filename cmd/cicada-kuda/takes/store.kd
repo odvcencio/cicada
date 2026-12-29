@@ -12,6 +12,7 @@ const MaxBytes: usize = 32000044
 
 struct Entry {
     Hash: [64]u8,
+    Envelope: [256]u16,
     Offset: usize,
     Size: usize,
     Rate: u32,
@@ -90,6 +91,34 @@ func InputRate(data: []u8) -> u32 {
     return info.Rate
 }
 
+// Compute once per unique take, never in the render loop or page request.
+func envelope(pcm: []u8, mut out: []mut u16) {
+    let frames = pcm.len / 2
+    for i in 0..out.len {
+        var peak = 0usize
+        let start = i * frames / out.len
+        let end = ((i + 1) * frames + out.len - 1) / out.len
+        for f in start..end {
+            var v = (pcm[f * 2] as usize) + 256 * (pcm[f * 2 + 1] as usize)
+            if v >= 32768 {
+                v = 65536 - v
+            }
+            if v > peak {
+                peak = v
+            }
+        }
+        out[i] = peak as u16
+    }
+}
+
+func Peaks(hash: str) -> []u16 {
+    let i = lookup(hash)
+    if i == count {
+        return entries[0].Envelope[..0]
+    }
+    return entries[i].Envelope[..]
+}
+
 func Store(data: []u8) -> str {
     let rate = InputRate(data)
     if rate == 0 {
@@ -110,6 +139,7 @@ func Store(data: []u8) -> str {
             return ""
         }
         entries[i].Hash = key
+        envelope(data[44..], entries[i].Envelope[..])
         entries[i].Rate = rate
         entries[i].Offset = used
         entries[i].Size = data.len

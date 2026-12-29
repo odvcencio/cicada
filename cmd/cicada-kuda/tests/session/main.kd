@@ -21,9 +21,13 @@ func body() -> []u8 {
     return response[message.body..message.used]
 }
 
-// Read one complete, bounded HTTP response, even when headers and
-// audio arrive in different reads.
 func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
+    return exchange(path, form, b"application/x-www-form-urlencoded", status, false)
+}
+
+// Keep binary uploads separate from the small header buffer. A headers-only
+// probe requires the server to reject a request before reading its body.
+func exchange(path: []u8, payload: []u8, media: []u8, status: usize, headers_only: bool) -> bool uses /net:rw {
     let host = address[..size]
     let socket = net.dial_timeout(host.as_str(), 2000)
     if socket.err != 0 {
@@ -32,19 +36,18 @@ func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
     defer net.close(socket.val)
     var req: [512]u8
     var n = text.Put(req[..], 0, b"GET ")
-    if form.len > 0 {
+    if payload.len > 0 {
         n = text.Put(req[..], 0, b"POST ")
     }
     n = text.Put(req[..], n, path)
     n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
     n = text.Put(req[..], n, host)
     n = text.Put(req[..], n, b"\r\n")
-    if form.len > 0 {
+    if payload.len > 0 {
         n = text.Put(req[..], n, b"Origin: http://")
         n = text.Put(req[..], n, host)
         n = text.Put(req[..], n, b"\r\n")
-        n = web.Body(req[..], n, b"application/x-www-form-urlencoded", form.len, false, false)
-        n = text.Put(req[..], n, form)
+        n = web.Body(req[..], n, media, payload.len, false, false)
     } else {
         if path.as_str().starts_with("/play.wav?r=1&start=") {
             n = text.Put(req[..], n, b"Range: bytes=44-6187\r\n")
@@ -57,6 +60,9 @@ func send(path: []u8, form: []u8, status: usize) -> bool uses /net:rw {
         n = text.Put(req[..], n, b"\r\n")
     }
     if n > req.len || !studio.Send(socket.val, req[..n]) {
+        return false
+    }
+    if payload.len != 0 && !headers_only && !studio.Send(socket.val, payload) {
         return false
     }
     var have = 0usize
@@ -101,6 +107,9 @@ func navigation() -> bool uses /net:rw {
         !html.contains("data-output-latency") || !html.contains("data-underruns") || !html.contains("data-review") || !html.contains("data-save") {
         return false
     }
+    if !html.contains("data-calibrate") || !html.contains("data-roundtrip") || !html.contains("data-selection-start='0'") || !html.contains("src='/placement.js'") {
+        return false
+    }
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
 }
 
@@ -123,18 +132,16 @@ func mix_report(path: []u8, muted: bool) -> bool uses /net:rw {
 
 func field(key: []u8, value: []u8) -> bool {
     let src = body()
-    let found = json.FindFieldValue(src, key)
-    if found.is_none() { return false }
-    let span = found.val
-    return text.Equal(src[span.start..span.end], value)
+    let span = json.Field(src, key) ?? json.JsonSpan.{  }
+    return span.end > span.start && text.Equal(src[span.start..span.end], value)
 }
 
 func state(form: []u8, status: usize, revision: []u8, undo: []u8, redo: []u8) -> bool uses /net:rw {
     if !send(b"/api/v1/score", form, status) {
         return false
     }
-    let err = json.FindFieldValue(body(), b"error")
-    return field(b"schema", b"\"cicada.studio.score.v1\"") && field(b"playable", b"true") && field(b"revision", revision) && field(b"can_undo", undo) && field(b"can_redo", redo) && err.is_some() && field(b"error", b"\"\"") == (status == 200)
+    let err = json.Field(body(), b"error") ?? json.JsonSpan.{  }
+    return field(b"schema", b"\"cicada.studio.score.v1\"") && field(b"playable", b"true") && field(b"revision", revision) && field(b"can_undo", undo) && field(b"can_redo", redo) && err.end > err.start && field(b"error", b"\"\"") == (status == 200)
 }
 
 // The range covers frames 1024..2047 in the stereo PCM24 preview.
@@ -178,6 +185,9 @@ func monitor() -> bool uses /net:rw {
     }
     if !binding(b"/record.js", "getUserMedia", "isTrusted", "shimu-capture") ||
         !binding(b"/capture.js", "registerProcessor", "setInt16", "shimu-capture") {
+        return false
+    }
+    if !binding(b"/placement.js", "shimu-take", "/api/v1/takes?", "isTrusted") {
         return false
     }
     if !send(b"/playback.wasm", b"", 200) || body().len < 8 || !text.Equal(body()[..8], b"\x00asm\x01\x00\x00\x00") {
@@ -240,9 +250,10 @@ func selection(saved: []u8) -> bool uses /net:rw {
 }
 
 func main() -> !i32 uses /net:rw, /fs:ro {
-    let writes = os.argc() == 3
+    let recording = os.argc() == 3 && os.argv(2) == "--takes"
+    let writes = os.argc() == 3 && !recording
     let compare = os.argc() == 4 && os.argv(2) == "--snapshot"
-    if !writes && !compare && os.argc() != 2 {
+    if !recording && !writes && !compare && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
@@ -260,6 +271,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !field(b"frames", b"912000") || !field(b"sample_rate", b"48000") {
         return 40
+    }
+    if recording {
+        return take_session(initial)
     }
     if !navigation() || !mix_report(b"/measure?r=1", false) {
         return 31

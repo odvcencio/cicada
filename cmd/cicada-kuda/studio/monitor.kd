@@ -9,7 +9,7 @@ import (
 )
 
 func monitor_asset(path: str) -> bool {
-    return path == "/monitor.js" || path == "/processor.js" || path == "/playback.wasm" || path == "/record.js" || path == "/capture.js"
+    return path == "/monitor.js" || path == "/processor.js" || path == "/playback.wasm" || path == "/record.js" || path == "/capture.js" || path == "/placement.js"
 }
 
 func send_monitor(fd: i32, path: str) -> bool uses /net:rw {
@@ -26,6 +26,8 @@ func send_monitor(fd: i32, path: str) -> bool uses /net:rw {
         data = audio.Recorder()
     } else if path == "/capture.js" {
         data = audio.Capture()
+    } else if path == "/placement.js" {
+        data = @embed_bytes("placement.js")
     } else {
         return Problem(fd, 404, b"")
     }
@@ -35,14 +37,14 @@ func send_monitor(fd: i32, path: str) -> bool uses /net:rw {
     return n <= head.len && Send(fd, head[..n]) && Send(fd, data)
 }
 
-func monitor_panel(w: &mut http.ChunkWriter) uses /net:rw {
+func monitor_panel(w: &mut http.ChunkWriter, frames: usize, start: usize) uses /net:rw {
     w.Write(b"<section class='listen' hidden aria-label='Monitor mix' data-shimu-audio='player' data-kernel='/playback.wasm' data-worklet='/processor.js' data-loading='Starting monitor' data-active='Monitor on' data-failed='Monitor unavailable. Standard playback is active.' data-stopped='Monitor stopped. Reload to reconnect.'>")
     w.Write(b"<div class='listen-state'><button type='button'>Enable monitor</button><span role='status'></span><small>Playback only</small></div>")
     w.Write(b"<fieldset disabled aria-label='Monitor levels'><label>Gain <output>100%</output><input type='range' min='0' max='100' value='100' aria-label='Monitor gain'></label><label class='silence'><input type='checkbox'> Mute</label>")
     w.Write(b"<div class='stereo'><span aria-hidden='true'></span><span>L</span><span>R</span><span>Peak</span><meter aria-label='Left peak' min='0' max='1' value='0'></meter><meter aria-label='Right peak' min='0' max='1' value='0'></meter>")
     w.Write(b"<span>RMS</span><meter aria-label='Left RMS' min='0' max='1' value='0'></meter><meter aria-label='Right RMS' min='0' max='1' value='0'></meter></div></fieldset>")
     w.Write(b"<div class='listen-delay'><span>Audio buffer <span data-base-latency></span></span><span>Output <span data-output-latency></span></span><span>Underruns <span data-underruns></span></span></div></section><script defer src='/monitor.js'></script>")
-    recorder_panel(w)
+    recorder_panel(w, frames, start)
 }
 
 func monitor_styles(w: &mut http.ChunkWriter) uses /net:rw {

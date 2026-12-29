@@ -1,0 +1,107 @@
+// Take data may be much larger than a text edit. Authorize the fixed
+// header, route and revision before asking the reader for the body.
+pkg cicada.studio
+
+import (
+    cicada.schedule
+    cicada.takes
+    std.text
+    x.web
+)
+
+struct Placement {
+    Status: usize,
+    Frame: usize,
+}
+
+func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> Placement {
+    let bad = Placement.{ Status: 400 }
+    if head.method != 2 || head.status != 0 || head.chunked || head.body == 0 || head.body > req.len || head.path >= head.end || head.end > head.body || origin.len < 8 {
+        return bad
+    }
+    let code = headerError(req, head.headers, origin)
+    if code != 0 {
+        return Placement.{ Status: code }
+    }
+    if !text.Equal(web.Header(req, head.headers, b"Origin"), origin) {
+        return Placement.{ Status: 403 }
+    }
+    var pos = head.headers
+    var media = false
+    while pos < head.body {
+        let h = web.Next(req, pos)
+        if h.next == 0 {
+            break
+        }
+        let key = req[h.name..h.end]
+        if text.EqIgnoreCaseASCII(key, b"Range") || text.EqIgnoreCaseASCII(key, b"Content-Encoding") {
+            return bad
+        }
+        if text.EqIgnoreCaseASCII(key, b"Content-Type") {
+            if media {
+                return bad
+            }
+            if !text.EqIgnoreCaseASCII(req[h.value..h.stop], b"audio/wav") {
+                return Placement.{ Status: 415 }
+            }
+            media = true
+        }
+        pos = h.next
+    }
+    if !media {
+        return Placement.{ Status: 415 }
+    }
+    if head.length > takes.MaxBytes {
+        return Placement.{ Status: 413 }
+    }
+    if head.length < 46 || head.length % 2 != 0 {
+        return bad
+    }
+    let path = req[head.path..head.end]
+    let prefix = b"/api/v1/takes?"
+    if !path.as_str().starts_with(prefix.as_str()) {
+        return bad
+    }
+    let split = web.Find(path, prefix.len, 38)
+    if split + 4 >= path.len || path[split..split + 4].as_str() != "&at=" {
+        return bad
+    }
+    let revision = revision_status(path[prefix.len..split])
+    if revision != 200 {
+        return Placement.{ Status: revision }
+    }
+    let at = text.ParseU64(path[split + 4..])
+    if at.is_none() || at.val.consumed != path.len - split - 4 {
+        return bad
+    }
+    if frames == 0 || at.val.val > (frames as u64) {
+        return Placement.{ Status: 422 }
+    }
+    return Placement.{ Status: 200, Frame: at.val.val as usize }
+}
+
+// Expose original audio only while it is referenced by the active score.
+// Neither the history nor arbitrary filenames are download targets.
+func download_take(fd: i32, target: []u8) -> bool uses /net:rw {
+    let prefix = b"/api/v1/takes/"
+    if target.len != prefix.len + 64 + 4 || !target.as_str().ends_with(".wav") {
+        return Problem(fd, 404, b"")
+    }
+    let hash = target[prefix.len..prefix.len + 64].as_str()
+    for track in 0..schedule.Tracks() {
+        if schedule.TakeHash(track) == hash {
+            let data = takes.File(hash)
+            if data.len == 0 {
+                break
+            }
+            var head: [1024]u8
+            var at = responseHead(head[..], 200)
+            at = text.Put(head[..], at, b"Content-Disposition: attachment; filename=\"cicada-take-")
+            at = text.Put(head[..], at, hash.bytes())
+            at = text.Put(head[..], at, b".wav\"\r\n")
+            let n = web.Body(head[..], at, b"audio/wav", data.len, false, false)
+            return n <= head.len && Send(fd, head[..n]) && Send(fd, data)
+        }
+    }
+    return Problem(fd, 404, b"")
+}

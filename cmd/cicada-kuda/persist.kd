@@ -34,6 +34,12 @@ func save_score(fd: i32, action: &studio.Action, session: &mut Session) -> bool 
     } else if session.File.Size == 0 {
         status = 422
         reason = "repair the score before saving"
+    } else if !fileedit.Matches(session.Path, saved_source[..saved_len]) {
+        status = 409
+        reason = "the file changed on disk or became unreadable. Download your score before reopening Studio"
+    } else if !save_takes(session.Path) {
+        status = 500
+        reason = "could not save the recording. Check the project directory and any conflicting WAV. The score is unchanged"
     } else {
         let saved = fileedit.Replace(session.Path, saved_source[..saved_len], editor.Source())
         if saved == fileedit.Conflict {

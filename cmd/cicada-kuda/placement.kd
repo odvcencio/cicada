@@ -1,0 +1,114 @@
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.schedule
+    cicada.studio
+    cicada.takes
+    std.text
+    x.web
+)
+
+func new_lane(mut out: []mut u8) -> usize {
+    let prefix = text.Put(out, 0, b"take")
+    for number in 1..34 {
+        let digits = text.FormatU64(number as u64, out[prefix..]) ?? b""
+        let size = prefix + digits.len
+        var taken = false
+        for track in 0..schedule.Tracks() {
+            if schedule.Name(track) == out[..size].as_str() {
+                taken = true
+                break
+            }
+        }
+        if !taken {
+            return size
+        }
+    }
+    return 0
+}
+
+// A close with unread bytes can reset the connection on Windows and
+// hide the error we just sent. Finish the response first. Discard only
+// the declared remainder, bounded even if the peer keeps writing.
+func finish_rejection(fd: i32, head: &web.Message) uses /net:rw, /clock:ro {
+    if head.used < head.body || head.used - head.body >= head.length {
+        return
+    }
+    let done = net.shutdown(fd, 1)
+    if done.err != 0 {
+        return
+    }
+    var left = head.length - (head.used - head.body)
+    if left > takes.MaxBytes {
+        left = takes.MaxBytes
+    }
+    let start = clock.mono_ns() as u64
+    while left > 0 && (clock.mono_ns() as u64) - start < 100000000u64 {
+        var count = left
+        if count > 65536 {
+            count = 65536
+        }
+        let n = net.read_timeout(fd, source[..count], 10)
+        if n.err != 0 || n.val == 0 {
+            break
+        }
+        left -= n.val
+    }
+}
+
+func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session) uses /net:rw, /fs:ro, /clock:ro {
+    let place = studio.TakeRequest(source[..head.body], head, origin, session.File.Frames)
+    if place.Status != 200 {
+        var reason = "invalid placement request"
+        if place.Status == 409 {
+            reason = "the score has changed. Download the take before reloading"
+        }
+        if place.Status == 422 {
+            reason = "choose a frame inside a playable score"
+        }
+        if place.Status == 413 {
+            reason = "recording exceeds 16 million frames"
+        }
+        if place.Status == 403 {
+            studio.Problem(fd, 403, b"")
+        } else {
+            studio.ScoreState(fd, &session.File, place.Status, reason)
+        }
+        finish_rejection(fd, head)
+        return
+    }
+    let message = web.ReadFixedBody(fd, source[..head.body + takes.MaxBytes], *head, 2000)
+    if message.state != 1 {
+        studio.ScoreState(fd, &session.File, 400, "incomplete recording")
+        return
+    }
+    let data = source[message.body..message.used]
+    if takes.InputRate(data) == 0 {
+        studio.ScoreState(fd, &session.File, 422, "expected a mono 16-bit recorder WAV up to five minutes")
+        return
+    }
+    let mark = takes.Mark()
+    let hash = takes.Store(data)
+    if hash == "" {
+        studio.ScoreState(fd, &session.File, 413, "session take storage is full. Download the take before reopening Studio")
+        return
+    }
+    var name: [16]u8
+    var extra: [256]u8
+    let len = new_lane(name[..])
+    var n = text.Put(extra[..], 0, b"\ntrack ")
+    n = text.Put(extra[..], n, name[..len])
+    n = text.Put(extra[..], n, b" audio {\n  take = \"")
+    n = text.Put(extra[..], n, hash.bytes())
+    n = text.Put(extra[..], n, b"\"\n  at = ")
+    let digits = text.FormatU64(place.Frame as u64, extra[n..]) ?? b""
+    n += digits.len
+    n = text.Put(extra[..], n, b"frames\n  level = 0dB\n}\n")
+    let revision = editor.Revision()
+    let action = studio.Action.{ Op: 6, JSON: true, Revision: revision }
+    change_score(fd, &action, extra[..n], session)
+    if editor.Revision() == revision {
+        takes.Rewind(mark)
+    }
+}

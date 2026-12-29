@@ -1,0 +1,106 @@
+// A recording belongs beside the score. Paths come from the trusted
+// session path and a validated content hash, never from the request.
+pkg cicada
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    fileedit
+    std.text
+)
+
+func take_path(score: str, hash: str, mut out: []mut u8) -> str {
+    if hash.len != 64 {
+        return ""
+    }
+    for i in 0..hash.len {
+        let c = hash[i]
+        if (c < 48 || c > 57) && (c < 97 || c > 102) {
+            return ""
+        }
+    }
+    var base = score.len
+    while base > 0 && score[base - 1] != 47 {
+        base -= 1
+    }
+    let n = text.Put(out, 0, score.bytes()[..base])
+    let first = text.Put(out, n, b"cicada-take-")
+    let after = text.Put(out, first, hash.bytes())
+    let end = text.Put(out, after, b".wav")
+    if end >= out.len {
+        return ""
+    }
+    return out[..end].as_str()
+}
+
+func load_take(name: str, hash: str) -> !bool uses /fs:ro {
+    let data = fs.mmap_ro(name)?
+    defer fs.munmap(data)
+    return takes.Store(data) == hash
+}
+
+func resolve_takes(path: str) -> str uses /fs:ro {
+    let mark = takes.Mark()
+    var buf: [4096]u8
+    for i in 0..schedule.Tracks() {
+        let hash = schedule.TakeHash(i)
+        if hash != "" && takes.File(hash).len == 0 {
+            let name = take_path(path, hash, buf[..])
+            if name == "" || !(load_take(name, hash) ?? false) {
+                takes.Rewind(mark)
+                return "missing, changed or invalid cicada-take WAV, or session take storage full"
+            }
+        }
+    }
+    if !engine.BindTakes() {
+        takes.Rewind(mark)
+        return "invalid audio take or recording exceeds the render limit"
+    }
+    return ""
+}
+
+// Never open an existing destination for writing. A previously published
+// WAV is reusable only if every byte matches the in-memory recording.
+func publish_take(name: str, data: []u8) -> bool uses /fs:rw {
+    if name == "" || data.len == 0 {
+        return false
+    }
+    let opened = fs.open_new(name)
+    if opened.err != 0 {
+        return opened.err == 17 && fileedit.Matches(name, data)
+    }
+    let fd = opened.val
+    defer fs.close(fd)
+    if (fs.pwrite(fd, 0, data) ?? 0usize) != data.len {
+        return false
+    }
+    return fs.fsync(fd).err == 0 && fileedit.Matches(name, data)
+}
+
+func save_takes(path: str) -> bool uses /fs:rw {
+    var buf: [4096]u8
+    var any = false
+    for i in 0..schedule.Tracks() {
+        let hash = schedule.TakeHash(i)
+        if hash == "" {
+            continue
+        }
+        if !publish_take(take_path(path, hash, buf[..]), takes.File(hash)) {
+            return false
+        }
+        any = true
+    }
+    if !any {
+        return true
+    }
+    var base = path.len
+    while base > 0 && path[base - 1] != 47 {
+        base -= 1
+    }
+    var parent = "."
+    if base > 0 {
+        parent = str.slice(path, 0, base)
+    }
+    return fs.sync_dir(parent).err == 0
+}

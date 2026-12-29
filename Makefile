@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 68acd094b6a947038e1fc4033df90580554ad592
+KUDA_COMPILER_REV := 6dab473ff5a1f9a13784807944669e27aa1572e9
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -313,16 +313,18 @@ kuda-dsp: kuda-grammar kuda-shimu
 KUDA_MONITOR := build/kuda-shimu/web/audio
 KUDA_ASSET := $(if $(filter native,$(KUDA_TARGET)),--embed playback.wasm=$(KUDA_MONITOR)/playback.wasm \
 	--embed monitor.js=$(KUDA_MONITOR)/monitor.js --embed processor.js=$(KUDA_MONITOR)/processor.js \
-	--embed record.js=$(KUDA_MONITOR)/record.js --embed capture.js=$(KUDA_MONITOR)/capture.js)
+	--embed record.js=$(KUDA_MONITOR)/record.js --embed capture.js=$(KUDA_MONITOR)/capture.js \
+	--embed placement.js=$(KUDA_MONITOR)/placement.js)
 kuda-monitor: kuda-shimu kuda-grammar
 	@set -eu; tmp=$$(mktemp -d build/kuda-monitor.XXXXXXXX); \
-	trap 'rm -f "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js"; rmdir "$$tmp"' EXIT; \
+	trap 'rm -f "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js" "$$tmp/placement.js"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" build --target=wasm32 build/kuda-shimu/audio/playback/playback.kd "$$tmp/playback.wasm"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/host/main.kd" "$$tmp/monitor.js"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/processor/main.kd" "$$tmp/processor.js"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/record/main.kd" "$$tmp/record.js"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/capture/main.kd" "$$tmp/capture.js"; \
-	mv "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js" "$(KUDA_MONITOR)/"
+	"$(KUDA)" build --target=browser cmd/cicada-kuda/browser/placement/main.kd "$$tmp/placement.js"; \
+	mv "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js" "$$tmp/placement.js" "$(KUDA_MONITOR)/"
 
 build-kuda: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda,$(KUDA_ASSET))
@@ -447,6 +449,9 @@ test-kuda-studio: build-kuda
 	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)" --takes; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer -- "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
 	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \
@@ -514,6 +519,7 @@ endif
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
 	"$(KUDA)" run cmd/cicada-kuda/tests/takes
+	"$(KUDA)" run cmd/cicada-kuda/tests/takeaudio
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/symbols
