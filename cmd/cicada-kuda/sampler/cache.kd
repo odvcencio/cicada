@@ -1,0 +1,84 @@
+// A live bank contains an unmodified, pinned instrument-pack manifest
+// and planar PCM16 in asset order. Cache the takes, never a performance.
+// The build step checks the original gzip and WAV hashes via Load.
+pkg cicada.sampler
+
+import lib.math
+
+func cache_asset(src: []u8, first: usize, data: []u8) -> !usize {
+    let id = string_field(src, "id")
+    if asset_count == assets.len || id.len == 0 || id.len > 128 || lookup_asset(first, id) != asset_count { fail 1 }
+    let count = integer(src, "frames", 16777216)?
+    let channels = integer(src, "channels", 2)?
+    let rate = integer(src, "rate", 384000)?
+    let bytes = count * channels * 2
+    if count == 0 || channels == 0 || bytes > data.len { fail 1 }
+    names[asset_count].Size = id.len
+    for i in 0..id.len { names[asset_count].Data[i] = id[i] }
+    assets[asset_count] = asset.{
+        Live: data[..bytes], Frames: count, Right: (channels - 1) * count, Rate: rate as u32,
+    }
+    asset_count += 1
+    return bytes
+}
+
+// The caller owns the mapping until ResetBanks. A new load is transactional.
+// This is a local deployment cache, not a substitute for verifying a pack.
+func MapBank(data: []u8, expected: str) -> !usize uses /fs:ro {
+    if expected.len != 64 || data.len < 13 || data[..8].as_str() != "CICPCM01" { fail 1 }
+    var n = 0usize
+    for j in 0..4 { n |= (data[8 + j] as usize) << (8 * j) }
+    if n == 0 || n > 16777216 || 12 + n >= data.len { fail 1 }
+    let src = data[12..12 + n]
+    if !matches(src, expected) || bank_count >= banks.len { fail 1 }
+    let first = asset_count
+    let prior = zone_count
+    let result = decode_bank(src, "", data[12 + n..]) ?? bank.{}
+    if result.Stop == 0 {
+        asset_count = first
+        zone_count = prior
+        fail 1
+    }
+    let index = bank_count
+    loaded[index].Size = 0
+    banks[index] = result
+    bank_count += 1
+    return index
+}
+
+// Run before opening a session. Uses the full decoder once, with a
+// constant-size scratch buffer regardless of the length of the takes.
+func CacheBank(path: str, expected: str, dest: str) -> bool uses /fs:rw {
+    if bank_count != 0 || fs.exists(dest) { return false }
+    let index = Load(path, expected) ?? BankLimit
+    if index == BankLimit { return false }
+    defer ResetBanks()
+    let src = fs.mmap_ro(path)
+    if src.err != 0 { return false }
+    defer fs.munmap(src.val)
+    if !matches(src.val, expected) { return false }
+    let fd = fs.open_new(dest) ?? -1i32
+    if fd < 0 { return false }
+    defer fs.close(fd)
+    var buf: [65536]u8
+    let magic = b"CICPCM01"
+    for i in 0..8 { buf[i] = magic[i] }
+    for i in 0..4 { buf[8 + i] = (src.val.len >> (8 * i)) as u8 }
+    if (fs.pwrite(fd, 0, buf[..12]) ?? 0usize) != 12 ||
+        (fs.pwrite(fd, 12, src.val) ?? 0usize) != src.val.len { return false }
+    var offset = 0usize
+    while offset < used {
+        var n = used - offset
+        if n > buf.len / 2 { n = buf.len / 2 }
+        for i in 0..n {
+            let sample = math.ClampF64((samples[offset + i] as f64) * 32768.0, -32768.0, 32767.0)
+            let q = (math.RoundF64(sample) as i32) as u16
+            buf[2 * i] = q as u8
+            buf[2 * i + 1] = (q >> 8) as u8
+        }
+        let pos = (12 + src.val.len + offset * 2) as u64
+        if (fs.pwrite(fd, pos, buf[..n * 2]) ?? 0usize) != n * 2 { return false }
+        offset += n
+    }
+    return true
+}

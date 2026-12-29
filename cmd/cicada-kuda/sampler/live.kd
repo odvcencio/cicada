@@ -1,0 +1,50 @@
+// Interpolate the two adjacent frames without building a sinc table or
+// decoding an entire bank into RAM. Only MapBank selects this live path.
+// Ordinary Load and AddPCM continue to use the offline reconstruction filter.
+pkg cicada.sampler
+
+func live_sample(bytes: []u8, frame: usize) -> f32 {
+    let i = 2 * frame
+    let word = (bytes[i] as u16) | ((bytes[i + 1] as u16) << 8)
+    return ((word as i16) as f32) * 0.000030517578125
+}
+
+func live_span(s: &mut stream, z: &Zone, a: &asset, end: usize, total: usize, left: []mut f32, right: []mut f32) -> usize {
+    var phase = s.Phase
+    var i = 0usize
+    let data = a.Live
+    let offset = a.Right
+    while i < left.len && phase < (end as f64) {
+        let x = phase as usize
+        let frac = (phase - (x as f64)) as f32
+        var y = x + 1
+        if y == end {
+            y = x
+            if z.Loop { y = z.LoopStart + z.Crossfade }
+        }
+        let l = live_sample(data, x)
+        let r = live_sample(data, offset + x)
+        var u = l + frac * (live_sample(data, y) - l)
+        var v = r + frac * (live_sample(data, offset + y) - r)
+        if z.Loop && z.Crossfade != 0 && x >= end - z.Crossfade {
+            let delta = x - (end - z.Crossfade)
+            let j = z.LoopStart + delta
+            let t = ((delta as f32) + frac) / (z.Crossfade as f32)
+            let hl = live_sample(data, j)
+            let hr = live_sample(data, offset + j)
+            u += t * (hl + frac * (live_sample(data, j + 1) - hl) - u)
+            v += t * (hr + frac * (live_sample(data, offset + j + 1) - hr) - v)
+        }
+        if s.Remaining != 0 {
+            let fade = ((s.Remaining - i) as f32) / (total as f32)
+            u *= fade
+            v *= fade
+        }
+        left[i] = u
+        right[i] = v
+        phase += s.Step
+        i += 1
+    }
+    s.Phase = phase
+    return i
+}

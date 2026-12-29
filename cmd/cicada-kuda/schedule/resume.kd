@@ -1,0 +1,54 @@
+pkg cicada.schedule
+
+// Rebase a freshly compiled instrumental schedule at a live transport
+// bookmark. Start held notes with their last gesture. Offline excerpts
+// continue to reconstruct the complete lead-in, including effect tails.
+func ResumeNotes(frame: usize) -> bool {
+    if !ready || frame >= total_frames { return false }
+    if frame == 0 { return true }
+    if HasModulation() || MasterControlCount() != 0 { return false }
+    for k in 0..track_count {
+        if ControlCount(k) != 0 || SendControlCount(k) != 0 || GainCount(k) != 0 || Kind(k) == AudioTrack { return false }
+        for i in 0..Count(k) {
+            let e = At(k, i)
+            if e.Group != 0 || e.GroupExpression || e.Note > 127 { return false }
+        }
+    }
+    for k in 0..track_count {
+        let base = k * EVENTS_PER_TRACK
+        var active: [128]usize
+        var controls: [128]usize
+        var next = 0usize
+        while next < Count(k) {
+            let e = At(k, next)
+            if e.Frame >= frame { break }
+            let key = e.Note as usize
+            if e.On {
+                active[key] = next + 1
+                controls[key] = 0
+            } else if e.Expression {
+                controls[key] = next + 1
+            } else {
+                active[key] = 0
+                controls[key] = 0
+            }
+            next += 1
+        }
+        var written = 0usize
+        for i in 0..Count(k) {
+            var e = At(k, i)
+            if i < next {
+                let key = e.Note as usize
+                if active[key] == 0 || (i + 1 != active[key] && i + 1 != controls[key]) { continue }
+                e.Frame = 0
+            } else {
+                e.Frame -= frame
+            }
+            events[base + written] = e
+            written += 1
+        }
+        tracks[k].Count = written
+    }
+    total_frames -= frame
+    return true
+}

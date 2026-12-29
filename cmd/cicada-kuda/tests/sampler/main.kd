@@ -478,6 +478,7 @@ func techniques() -> bool {
 }
 
 func main() -> i32 {
+    if !phrasing() { return 10 }
     if !techniques() { return 8 }
     if !section_checks() { return 9 }
     if !admission() {

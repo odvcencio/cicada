@@ -69,6 +69,7 @@ struct bank {
 }
 
 struct asset {
+    Live: []u8,
     Offset: usize,
     Frames: usize,
     Right: usize,
@@ -111,6 +112,7 @@ func Zones(index: usize) -> []Zone {
 func PCM(index: usize, right: bool) -> []f32 {
     if index >= asset_count { return samples[..0] }
     let a = assets[index]
+    if a.Live.len != 0 { return samples[..0] }
     var start = a.Offset
     if right { start = a.Right }
     return samples[start..start + a.Frames]

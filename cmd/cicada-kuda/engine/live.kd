@@ -1,0 +1,53 @@
+// Real-time access to the native score engine. The caller owns the score
+// session, including all mapped packs. Do not interleave offline rendering.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    kudac
+)
+
+var live_cursor: usize
+var live_length: usize
+var live_options: Options
+
+// The caller keeps data alive for the entire performance. OpenConcert
+// handles this lifetime for callers using a file.
+func CompileLive(data: []u8) -> bool {
+    live_length = 0
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, data)
+    return root != 0 && schedule.Compile(data, tables, root, 48000)
+}
+
+// Bind each sampler bank after compilation, before starting the voices.
+func StartLive() -> bool {
+    live_length = 0
+    live_options = Defaults()
+    live_options.Tail = 0
+    live_options.Dither = false
+    if Layout(&live_options) == 0 { return false }
+    live_cursor = 0
+    live_length = schedule.Frames()
+    begin(&live_options)
+    return true
+}
+
+// Render a short planar block. Preserve limiter latency as initial silence
+// and keep all instrument, envelope and effect state across calls.
+func LiveBlock(left: []mut f32, right: []mut f32) -> bool {
+    if left.len == 0 || left.len != right.len || left.len > BlockSize || live_cursor >= live_length { return false }
+    var n = left.len
+    if n > live_length - live_cursor { n = live_length - live_cursor }
+    if !mix_page(&live_options, live_cursor, n, false) {
+        live_length = 0
+        return false
+    }
+    for i in 0..n {
+        left[i] = mix_l[i]
+        right[i] = mix_r[i]
+    }
+    for i in n..left.len { left[i] = 0.0; right[i] = 0.0 }
+    live_cursor += n
+    return true
+}

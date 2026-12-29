@@ -1,0 +1,57 @@
+// Prepare a bank or audition an instrumental score without Studio.
+// From a score root, run with one or more .cicada files. The smoke run
+// renders three seconds per file into memory, never to the audio device.
+pkg performance
+
+import (
+    cicada.schedule
+    cicada.sampler
+    cicada.engine
+)
+
+func inspect(name: str, full: bool) -> bool uses /clock:ro, /fs:ro, /io/stdout:wo {
+    let before = clock.mono_ns()
+    if !engine.OpenConcert(name, "", 0) {
+        println("{} failed to open: {}", name, schedule.Error())
+        return false
+    }
+    let started = clock.mono_ns()
+    println("{} {} tracks {} frames load {} ms", name, schedule.Tracks(), schedule.Frames(), (started - before) / 1000000)
+    var l: [480]f32
+    var r: [480]f32
+    var peak: f32 = 0.0
+    var right_peak: f32 = 0.0
+    var count = (schedule.Frames() + 479) / 480
+    if !full && count > 300 { count = 300 }
+    for i in 0..count {
+        if !engine.LiveBlock(l[..], r[..]) { println("{} stopped at block {}", name, i); return false }
+        for j in 0..l.len {
+            if !(l[j] >= -1.0 && l[j] <= 1.0 && r[j] >= -1.0 && r[j] <= 1.0) {
+                println("{} invalid audio at block {} frame {}", name, i, j)
+                return false
+            }
+            if l[j] > peak { peak = l[j] }
+            if -l[j] > peak { peak = -l[j] }
+            if r[j] > right_peak { right_peak = r[j] }
+            if -r[j] > right_peak { right_peak = -r[j] }
+        }
+    }
+    println("{} peaks {} {} work {} us/block", name, (peak * 32768.0) as i32, (right_peak * 32768.0) as i32,
+        (clock.mono_ns() - started) / ((count as u64) * 1000))
+    return true
+}
+
+func main() uses /clock:ro, /fs:rw, /io/stdout:wo {
+    if os.argc() == 5 && os.argv(1) == "cache" {
+        assert(sampler.CacheBank(os.argv(2), os.argv(3), os.argv(4)))
+        return
+    }
+    var first = 1usize
+    if os.argc() > 1 && os.argv(1) == "--full" { first = 2 }
+    var passed = 0usize
+    for i in first..os.argc() {
+        if inspect(os.argv(i), first == 2) { passed += 1 }
+    }
+    engine.CloseConcert()
+    assert(passed > 0 && passed + first == os.argc())
+}

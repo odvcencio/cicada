@@ -85,7 +85,7 @@ func read_asset(dir: str, src: []u8, first: usize) ! uses /fs:ro {
     asset_count += 1
 }
 
-func decode_bank(src: []u8, dir: str) -> !bank uses /fs:ro {
+func decode_bank(src: []u8, dir: str, cache: []u8) -> !bank uses /fs:ro {
     if json.SkipWs(src, json.SkipValue(src, 0)) != src.len || string_field(src, "format") != "cicada.instrument-pack/1" { fail 1 }
     var result: bank
     result.Options = options(field(src, "config"))?
@@ -93,10 +93,16 @@ func decode_bank(src: []u8, dir: str) -> !bank uses /fs:ro {
     let first = asset_count
     let files = field(src, "assets")
     var items = list_begin(files)?
+    var offset = 0usize
     while !items.Done {
         let entry = list_next(files, &mut items)?
-        read_asset(dir, entry, first)?
+        if cache.len != 0 {
+            offset += cache_asset(entry, first, cache[offset..])?
+        } else {
+            read_asset(dir, entry, first)?
+        }
     }
+    if offset != cache.len { fail 1 }
     let mapping = field(src, "zones")
     var rows = list_begin(mapping)?
     while !rows.Done {
@@ -127,7 +133,7 @@ func Load(path: str, expected: str) -> !usize uses /fs:ro {
     let prior_assets = asset_count
     let prior_zones = zone_count
     let prior_samples = used
-    let result = decode_bank(src, str.slice(path, 0, end)) ?? bank.{}
+    let result = decode_bank(src, str.slice(path, 0, end), b"") ?? bank.{}
     if result.Stop == 0 {
         asset_count = prior_assets
         zone_count = prior_zones
