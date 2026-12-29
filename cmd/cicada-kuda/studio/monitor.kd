@@ -45,7 +45,7 @@ func monitor_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: u
     w.Write(b"<span>RMS</span><meter aria-label='Left RMS' min='0' max='1' value='0'></meter><meter aria-label='Right RMS' min='0' max='1' value='0'></meter></div></fieldset>")
     w.Write(b"<div class='listen-delay'><span>Audio buffer <span data-base-latency></span></span><span>Output <span data-output-latency></span></span><span>Underruns <span data-underruns></span></span></div></section><script defer src='/monitor.js'></script>")
     if frames > 0 {
-        cue_panel(w, start, end)
+        cue_panel(w, frames, start, end)
     }
     recorder_panel(w, frames, start, end)
 }

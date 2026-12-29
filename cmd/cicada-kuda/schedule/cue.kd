@@ -1,0 +1,52 @@
+// A cue curve is carried by a single playback request. The session restores
+// the original mix after the stream, including on a failed socket write.
+pkg cicada.schedule
+
+import std.keyframes
+
+struct CueLanes {
+    Points: [256]keyframes.Point,
+    Start: [32]u16,
+    Count: [32]u16,
+    Used: usize,
+    Last: usize,
+}
+
+// The wire order groups points by track, then by absolute project frame.
+// Packing only nonempty lanes bounds a request independently of track count.
+func AddCuePoint(lanes: &mut CueLanes, track: usize, frame: usize, percent: usize) -> bool {
+    if track >= Tracks() || track >= lanes.Count.len || percent > 100 || frame > 4294967295usize {
+        return false
+    }
+    let pos = lanes.Used
+    if pos >= lanes.Points.len || track < lanes.Last || lanes.Count[track] >= 128 {
+        return false
+    }
+    if lanes.Count[track] == 0 {
+        lanes.Start[track] = pos as u16
+    } else if pos == 0 || frame <= lanes.Points[pos - 1].Frame as usize {
+        return false
+    }
+    lanes.Points[pos] = keyframes.Point.{ Frame: frame as u32, Value: percent as u32 }
+    lanes.Count[track] += 1
+    lanes.Used += 1
+    lanes.Last = track
+    return true
+}
+
+func InCue() -> bool {
+    return session_mix.Cue
+}
+
+func CuePoints(track: usize) -> []keyframes.Point {
+    let lanes = &session_mix.Lanes
+    if !session_mix.Cue || track >= lanes.Count.len {
+        return lanes.Points[..0]
+    }
+    let first = lanes.Start[track] as usize
+    let end = first + (lanes.Count[track] as usize)
+    if end > lanes.Points.len {
+        return lanes.Points[..0]
+    }
+    return lanes.Points[first..end]
+}

@@ -30,7 +30,8 @@ func cue_request(query: []u8, frames: usize, window: &mut Selection, mix: &mut s
         return false
     }
     let count = text.ParseUintList(query[pos + 7..end], 44, mix.Levels[..]) ?? 0
-    let muted = frame_number(query[end + 7..])
+    let split = web.Find(query, end + 7, 38)
+    let muted = frame_number(query[end + 7..split])
     if muted.is_none() || count != tracks || (muted.val as u64) >= (1u64 << (tracks as u32)) {
         return false
     }
@@ -43,6 +44,37 @@ func cue_request(query: []u8, frames: usize, window: &mut Selection, mix: &mut s
             mix.Mutes |= 1u32 << (track as u32)
         }
     }
+    if split < query.len {
+        let rest = query[split + 1..]
+        if !rest.as_str().starts_with("lanes=") || !cue_lanes(rest[6..], frames, &mut mix.Lanes) {
+            return false
+        }
+    }
     mix.Cue = true
+    return true
+}
+
+// In the longest valid URL every point takes 18 bytes including the
+// separator (31:4294967295:100,). The entire request header allows 16 KiB.
+func cue_lanes(data: []u8, frames: usize, lanes: &mut schedule.CueLanes) -> bool {
+    if data.len == 0 || data.len > 4607 {
+        return false
+    }
+    var pos = 0usize
+    while pos < data.len {
+        let stop = web.Find(data, pos, 44)
+        if stop + 1 == data.len {
+            return false
+        }
+        var point: [3]u64
+        let n = text.ParseUintList(data[pos..stop], 58, point[..]) ?? 0
+        if n != 3 || point[0] >= 32 || point[1] > frames as u64 || point[2] > 100 {
+            return false
+        }
+        if !schedule.AddCuePoint(lanes, point[0] as usize, point[1] as usize, point[2] as usize) {
+            return false
+        }
+        pos = stop + 1
+    }
     return true
 }

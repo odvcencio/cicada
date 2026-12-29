@@ -478,6 +478,9 @@ test-kuda-studio: build-kuda
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --mix-lanes; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --cue-lanes; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --split; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
@@ -565,6 +568,7 @@ endif
 	"$(KUDA)" run cmd/cicada-kuda/tests/takeaudio
 	"$(KUDA)" run cmd/cicada-kuda/tests/gain
 	"$(KUDA)" run cmd/cicada-kuda/tests/mix_lanes
+	"$(KUDA)" run cmd/cicada-kuda/tests/cue
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/symbols

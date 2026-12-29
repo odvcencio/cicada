@@ -171,9 +171,12 @@ func align_output(s: &mut Alignment, left: []mut f32, right: []mut f32) {
 
 func mix_routed(track: usize, at: usize, left: []mut f32, right: []mut f32, gl: f32, gr: f32) {
     // Apply the cue before routing so sends and groups follow the phones.
-    let cue = schedule.CueLevel(track)
-    if cue != 1.0 {
-        mixingdsp.TrimInput(left, right, cue)
+    if schedule.InCue() {
+        let cue = schedule.CueLevel(track)
+        if cue != 1.0 {
+            mixingdsp.TrimInput(left, right, cue)
+        }
+        apply_points(schedule.CuePoints(track), at, aligned[track].Latency, left, right)
     }
     let end = at + left.len
     let route = schedule.Route(track)

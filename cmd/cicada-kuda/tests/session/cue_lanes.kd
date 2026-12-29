@@ -1,0 +1,122 @@
+// Two request-scoped headphone mixes share one synthetic recording.
+// Neither the score, the master renderer nor the other cue owns a draft.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+)
+
+func cue_refusals() -> bool uses /net:rw {
+    let bad: [15]str = ["", "2", "2:0", "2:0:", "2:0:1,", "2:0:0:0", "2:0:101", "2:0:-1", "3:0:50", "2:999999:50", "2:0:50,2:0:60", "2:1:50,2:0:50", "2:0:50,1:1:50", "2:0:50&lanes=2:1:100", "2:18446744073709551616:50"]
+    for points in bad {
+        var path: [256]u8
+        var url = text.NewStringBuilder(path)
+        if !url.Append("/cue.wav?r=3&start=0&end=4&levels=0,0,100&mutes=0&lanes=") || !url.Append(points) || !send(url.Bytes(), b"", 400) {
+            return false
+        }
+    }
+    return send(b"/cue.wav?r=2&start=0&end=4&levels=0,0,100&mutes=0&lanes=2:0:100", b"", 409) && send(b"/export.wav?r=3&start=0&end=4&lanes=2:0:100", b"", 400)
+}
+
+// A bounded GET must fit even with 256 points. Leading zeroes exercise
+// all ten frame digits while staying within the short fixture's duration.
+func cue_limits() -> bool uses /net:rw {
+    var path: [5120]u8
+    var url = text.NewStringBuilder(path)
+    if !url.Append("/cue.wav?r=3&start=0&end=4&levels=100,100,100&mutes=0&lanes=") {
+        return false
+    }
+    for track in 0..2 {
+        for i in 0..128 {
+            if (i != 0 || track != 0) && !url.Append(",") {
+                return false
+            }
+            if !url.AppendU64(track as u64) || !url.Append(":0000000") || !url.AppendU64(100 + i as u64) || !url.Append(":100") {
+                return false
+            }
+        }
+        if track == 0 {
+            let stop = url.Bytes().len
+            let n = text.Put(path, stop, b",0:999:100")
+            if n > path.len || !send(path[..n], b"", 400) {
+                return false
+            }
+        }
+    }
+    return url.Bytes().len > 4352 && send(url.Bytes(), b"", 200) && body().len == 68 && url.Append(",2:0:10") && send(url.Bytes(), b"", 400)
+}
+
+// At centre pan, 4096 mono PCM16 with music headroom is 524910.083
+// PCM24 steps. Allow rounding and TPDF dither in the final conversion.
+func cue_signal(data: []u8, base: i32, slope: i32) -> bool {
+    if data.len != 6144 {
+        return false
+    }
+    for i in 0..1024 {
+        let want = base + (slope * (i as i32)) / 1024
+        for channel in 0..2 {
+            let v = pcm24(data, i * 6 + channel * 3) ?? - 1000
+            if v < want - 3 || v > want + 3 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func cue_lanes_session(initial: []u8) -> i32 uses /net:rw {
+    var recording: [8236]u8
+    if !limit_score(initial) || !wav.Header(recording[..], 1, 48000) {
+        return 241
+    }
+    for i in 0..4096 {
+        if !wav.Sample(recording[44..], i, 4096) {
+            return 241
+        }
+    }
+    let silent = b"action=apply&revision=1&source=tempo+120+track+a+audio+%7B%7D+track+b+audio+%7B%7D+scene+rest+%7B+a+%3D+off+b+%3D+off+%7D+song+%7B+rest+%7D"
+    if !state(silent, 200, b"2", b"true", b"false") || !exchange(b"/api/v1/takes?r=2&at=0", recording[..], b"audio/wav", 200, false) {
+        return 242
+    }
+    var source: [4096]u8
+    if !send(b"/score.cicada", b"", 200) {
+        return 243
+    }
+    let n = text.Put(source, 0, body())
+    if n > source.len || !cue_refusals() || !cue_limits() {
+        return 244
+    }
+    let master = b"/export.wav?r=3&start=1024&end=2048"
+    var main_pcm: [6188]u8
+    if !send(master, b"", 200) || text.Put(main_pcm, 0, body()) != main_pcm.len || !cue_signal(main_pcm[44..], 524910, 0) {
+        return 245
+    }
+    let a = b"/cue.wav?r=3&start=1024&end=2048&levels=0,0,50&mutes=0&lanes=2:1024:0,2:2048:100"
+    let b = b"/cue.wav?r=3&start=1024&end=2048&levels=100,100,100&mutes=3&lanes=2:1024:100,2:2048:0"
+    var first: [6188]u8
+    if !send(a, b"", 200) || text.Put(first, 0, body()) != first.len || !cue_signal(first[44..], 0, 262455) {
+        return 246
+    }
+    if !send(b, b"", 200) || body().len != 6188 || !cue_signal(body()[44..], 524910, -524910) || !send(a, b"", 200) || !text.Equal(first[..], body()) {
+        return 247
+    }
+    // Replacing the start with a pre-roll must not move any point.
+    if !send(b"/cue.wav?r=3&start=512&end=2048&levels=0,0,50&mutes=0&lanes=2:1024:0,2:2048:100", b"", 200) || body().len != 9260 || !text.Equal(body()[3116..], first[44..]) {
+        return 248
+    }
+    if !send(b"/cue.wav?r=3&start=1024&end=2048&levels=100,100,100&mutes=4&lanes=2:0:100", b"", 200) || body().len != 6188 || !cue_signal(body()[44..], 0, 0) {
+        return 249
+    }
+    if !send(master, b"", 200) || !text.Equal(body(), main_pcm[..]) || !limit_score(source[..n]) {
+        return 250
+    }
+    // A main mix mute must not silence an independently queued take.
+    if !state(b"revision=3&action=mute&track=2", 200, b"4", b"true", b"false") || !send(b"/cue.wav?r=4&start=1024&end=2048&levels=0,0,50&mutes=0&lanes=2:1024:0,2:2048:100", b"", 200) || !text.Equal(body(), first[..]) {
+        return 251
+    }
+    if !send(b"/export.wav?r=4&start=1024&end=2048", b"", 200) || body().len != 6188 || !cue_signal(body()[44..], 0, 0) {
+        return 252
+    }
+    return 0
+}

@@ -1,0 +1,147 @@
+// One synthetic recording feeds two hard-panned tracks. The left track
+// has authored automation. Both cue sends have their own static levels.
+pkg cuetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+var score: [1024]u8
+
+var input: [384044]u8
+
+var output: [1600000]u8
+
+func prepare(rate: u32) -> bool {
+    let count = 2 * (rate as usize)
+    let bytes = input[..44 + count * 2]
+    if !wav.Header(bytes, 1, rate) {
+        return false
+    }
+    for i in 0..count {
+        if !wav.Sample(bytes[44..], i, 4096) {
+            return false
+        }
+    }
+    let hash = takes.Store(bytes)
+    var s = text.NewStringBuilder(score)
+    if hash.len != 64 || !s.Append("tempo 120\ntrack a audio { at = 0frames out = sfx level = 0dB pan = -1 gain_lane = \"0:50\" take = \"") || !s.Append(hash) || !s.Append("\" }\ntrack b audio { at = 0frames out = sfx level = 0dB pan = 1 take = \"") || !s.Append(hash) || !s.Append("\" }\nscene rest { a = off b = off }\nsong { rest }\n") {
+        return false
+    }
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, s.Bytes())
+    return root != 0 && schedule.Compile(s.Bytes(), tables, root, rate) && engine.BindTakes()
+}
+
+func sample(frame: usize, channel: usize) -> f32 {
+    let pos = 44 + 8 * frame + channel * 4
+    var word = 0u32
+    for i in 0..4 {
+        word |= (output[pos + i] as u32) << (8 * (i as u32))
+    }
+    return math.f32_from_bits(word)
+}
+
+func render(rate: u32, mix: &schedule.Mix) -> bool {
+    schedule.SetMix(*mix)
+    engine.ResetRange()
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    return engine.Render(output[..], &opts) == 68 + 16 * (rate as usize)
+}
+
+func slopes(rate: u32) -> bool uses /io/stderr:wo {
+    if !prepare(rate) {
+        eprintln("cue: prepare {}", schedule.Error())
+        return false
+    }
+    var mix = schedule.Mix.{ Cue: true }
+    mix.Levels[0] = 50
+    mix.Levels[1] = 25
+    if !schedule.AddCuePoint(&mut mix.Lanes, 0, 160, 0) || !schedule.AddCuePoint(&mut mix.Lanes, 0, 320, 100) || !schedule.AddCuePoint(&mut mix.Lanes, 1, 65535, 100) || !schedule.AddCuePoint(&mut mix.Lanes, 1, 65537, 0) || !render(rate, &mix) {
+        eprintln("cue: render failed")
+        return false
+    }
+    let right_to_left: f32 = 6.123233995736766e-17
+    for i in 0..(rate as usize) * 2 {
+        let time = i * 48000
+        let hz = rate as usize
+        var left = 0.0
+        var right = 0.03125
+        if time >= 320 * hz {
+            left = 0.03125
+        } else if time > 160 * hz {
+            left = ((time - 160 * hz) as f64) / ((5120 * hz) as f64)
+        }
+        if time >= 65537 * hz {
+            right = 0.0
+        } else if time > 65535 * hz {
+            right = ((65537 * hz - time) as f64) / ((64 * hz) as f64)
+        }
+        // Equal-power pan uses the nearest binary64 value of pi/2.
+        // Its cosine rounds to 0x248d3132 in binary32, not exactly zero.
+        let want = (left as f32) + (right as f32) * right_to_left
+        if sample(i, 0) != want || sample(i, 1) != right as f32 {
+            eprintln("cue: frame {} left {} want {} right {} want {}", i, math.f32_bits(sample(i, 0)), math.f32_bits(want), math.f32_bits(sample(i, 1)), math.f32_bits(right as f32))
+            return false
+        }
+    }
+    // Unaligned byte seeks, backwards seeks and pre-roll windows must
+    // agree with the continuous render at the same absolute frames.
+    var window: [4094]u8
+    let starts: [3]usize = [65280, 65536 * (rate as usize) / 48000 - 256, 127]
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    for first in starts {
+        let start = 45 + first * 8
+        if engine.ReadWindow(&opts, first, first + 512, 45, window[..]) != window.len || !text.Equal(window[..], output[start..start + window.len]) {
+            eprintln("cue: window {}", first)
+            return false
+        }
+    }
+    mix.Mutes = 1
+    if !render(rate, &mix) || sample(4096, 0) != right_to_left * 0.03125 || sample(4096, 1) != 0.03125 {
+        eprintln("cue: mute check failed")
+        return false
+    }
+    mix.Cue = false
+    mix.Mutes = 0
+    return render(rate, &mix) && sample(0, 0) == 0.0625 && sample(0, 1) == 0.125 && sample(81920, 1) == 0.125
+}
+
+func limits() -> bool {
+    var lanes: schedule.CueLanes
+    if schedule.AddCuePoint(&mut lanes, 2, 0, 100) || schedule.AddCuePoint(&mut lanes, 0, 4294967296usize, 100) || schedule.AddCuePoint(&mut lanes, 0, 0, 101) {
+        return false
+    }
+    for track in 0..2 {
+        for frame in 0..128 {
+            if !schedule.AddCuePoint(&mut lanes, track, frame, 100) {
+                return false
+            }
+        }
+        if schedule.AddCuePoint(&mut lanes, track, 128, 50) {
+            return false
+        }
+    }
+    return lanes.Used == 256
+}
+
+func main() -> i32 uses /io/stderr:wo {
+    if !slopes(48000) {
+        return 1
+    }
+    if !slopes(44100) {
+        return 2
+    }
+    if !slopes(96000) {
+        return 3
+    }
+    if !limits() {
+        return 4
+    }
+    return 0
+}

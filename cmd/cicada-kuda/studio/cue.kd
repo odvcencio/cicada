@@ -1,6 +1,6 @@
 // The headphone mix is local to the loaded player. Its URL carries the
 // same revision and playback range as the main mix, plus one level per
-// track and a separate mute mask. It never submits an editor action.
+// track, a separate mute mask and optional gain curves. It never submits an editor action.
 pkg cicada.studio
 
 import (
@@ -8,7 +8,34 @@ import (
     std.http
 )
 
-func cue_panel(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw {
+// One editor follows the selected bank. Drafts never enter the score form.
+func cue_editor(w: &mut http.ChunkWriter, frames: usize, start: usize) uses /net:rw {
+    w.Write(b"<details class='cue-editor' data-cue-editor hidden><summary>Automate cue sends</summary>")
+    w.Write(b"<p>Set a share of the track's cue level. 100% keeps that level. Points use project frames (48,000 per second) and change linearly. Apply the cue to hear your edits.</p>")
+    w.Write(b"<div class='cue-actions'><label>Track<select data-cue-track>")
+    for track in 0..schedule.Tracks() {
+        w.Write(b"<option value='")
+        w.WriteU64(track as u64)
+        if schedule.ScoreMuted(track) {
+            w.Write(b"' disabled>")
+        } else {
+            w.Write(b"'>")
+        }
+        w.WriteEsc(schedule.Name(track).bytes())
+        w.Write(b"</option>")
+    }
+    w.Write(b"</select></label><label>Draft points<select data-cue-points></select></label></div>")
+    w.Write(b"<svg viewBox='0 -3 1000 106' aria-hidden='true' preserveAspectRatio='none'><path d='M0 50H1000'/><polyline data-cue-line points='0,0 1000,0'/></svg>")
+    w.Write(b"<div class='cue-actions'><label>Project frame<input data-cue-frame type='number' min='0' step='1' max='")
+    w.WriteU64(frames as u64)
+    w.Write(b"' value='")
+    w.WriteU64(start as u64)
+    w.Write(b"'></label><label>Send (%)<input data-cue-gain type='number' min='0' max='100' step='1' value='100'></label>")
+    w.Write(b"<button type='button' data-cue-set>Set point</button><button type='button' data-cue-remove>Remove point</button><button type='button' data-cue-clear>Clear lane</button></div>")
+    w.Write(b"<p role='status' data-cue-note></p></details>")
+}
+
+func cue_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: usize) uses /net:rw {
     let window = Selection.{ Start: start, Stop: end }
     w.Write(b"<details hidden id='cue-mix' class='cue' data-cue-src='/cue.wav?r=")
     selection_link(w, &window)
@@ -37,6 +64,7 @@ func cue_panel(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw 
         }
         w.Write(b"</label></div>")
     }
+    cue_editor(w, frames, start)
     w.Write(b"<div class='cue-actions'><strong>Output</strong><button type='button' hidden data-cue-output>Choose output</button><select aria-label='Headphone output' hidden data-cue-list><option value=''>Choose headphones</option></select><button type='button' hidden data-cue-default>Use system output</button>")
     w.Write(b"<span role='status' data-cue-device>Enable the monitor to choose headphones where supported.</span></div>")
     w.Write(b"<div class='cue-actions'><button type='button' data-cue-apply>Use cue A</button><button type='button' hidden data-cue-both>Use both cues</button><button type='button' data-cue-main>Use main mix</button></div></fieldset>")
@@ -44,6 +72,7 @@ func cue_panel(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw 
 }
 
 func cue_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".cue-editor{margin-top:10px;border-top:1px solid var(--line);padding:12px 0}.cue-editor .cue-actions{align-items:end}.cue-editor label{display:grid;gap:6px;font-size:14px;color:var(--dim);min-width:0}.cue-editor input{width:10em;max-width:100%;height:42px;padding:8px;background:var(--bg);color:var(--ink);border:1px solid #526759;border-radius:8px;font-size:16px}.cue-editor select{min-width:0;font-size:16px}.cue-editor svg{height:76px;width:100%;margin:14px 0 0;fill:none;stroke:var(--dim);background:var(--bg)}.cue-editor path{stroke-dasharray:7 7}.cue-editor polyline{stroke:var(--mint);stroke-width:2;vector-effect:non-scaling-stroke}.cue-editor button:disabled{opacity:.55}.cue-editor [data-cue-note]{overflow-wrap:anywhere}@media(max-width:600px){.cue-editor label,.cue-editor input,.cue-editor .cue-actions button{width:100%;flex-basis:100%}}\n")
     w.Write(b".cue{margin-top:14px;border-top:1px solid var(--line);padding:14px 0 0;accent-color:var(--mint)}.cue summary{color:var(--mint);font-size:15px;font-weight:650;cursor:pointer}.cue summary span{display:inline-block;color:var(--amber);font:13px var(--mono);margin-left:8px}.cue p{color:var(--dim);font-size:14px;margin:12px 0 0}.cue fieldset{margin:14px 0 0;min-width:0;padding:0;border:none}.cue fieldset:disabled{opacity:.75}\n")
     w.Write(b".cue-track{display:grid;grid-template-columns:minmax(110px,1fr) minmax(130px,3fr) 120px;align-items:center;gap:8px 18px;border-top:1px solid var(--line);padding:7px 0;font-size:15px}.cue-track strong,.cue-actions span{overflow-wrap:anywhere}.cue-track label{display:flex;align-items:center;gap:8px;min-width:0;margin:0;font-size:14px}.cue-track input[type=range]{min-width:0;width:100%;margin:0}.cue-track input[type=checkbox]{margin:0;width:18px;height:18px}.cue-track output{min-width:45px;text-align:right;color:var(--ink);font:13px var(--mono)}\n")
     w.Write(b".cue-actions{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}.cue-actions button,.cue-actions select{max-width:100%;width:auto;min-height:42px;background:var(--bg);color:var(--mint);border:1px solid #526759;border-radius:8px;font-size:14px;padding:8px 12px}.cue-bank{margin:0 0 12px}.cue-bank button[aria-pressed=true]{color:var(--bg);background:var(--mint)}.cue-actions span{font-size:14px;color:var(--dim)}.cue [data-cue-apply]{background:var(--mint);color:var(--bg)}@media(max-width:600px){.cue-track{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}.cue-track strong,.cue-actions strong{grid-column:1/-1;flex-basis:100%}.cue-actions button{flex:1 1 auto}}\n")

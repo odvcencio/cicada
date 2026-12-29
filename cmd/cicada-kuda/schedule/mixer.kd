@@ -7,6 +7,7 @@ struct Mix {
     Solos: u32,
     Cue: bool,
     Levels: [32]u64,
+    Lanes: CueLanes,
 }
 
 var session_mix: Mix
