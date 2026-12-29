@@ -266,7 +266,9 @@ func main() {
                 ui.button.textContent = "Place " + ui.channels + " punch tracks"
             }
             var label = "Punch"
-            if data.punchPartial == "true" {
+            if ui.passes == 1 {
+                label = "One complete pass"
+            } else if data.punchPartial == "true" {
                 label = "Partial punch"
             }
             ui.note.textContent = label + " from frame " + ui.at + " to " + (ui.at + ui.length) + " (exclusive)."

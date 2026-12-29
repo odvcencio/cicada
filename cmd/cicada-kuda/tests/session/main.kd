@@ -210,6 +210,9 @@ func monitor() -> bool uses /net:rw {
         !binding(b"/placement.js", "application/octet-stream", "&channels=", "data-fade") {
         return false
     }
+    if !binding(b"/placement.js", "One complete pass", "Partial punch", " starts active on each track.") {
+        return false
+    }
     if !binding(b"/placement.js", "Place punch", "punchTrim", "punchLength") {
         return false
     }
