@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 39bd5fa8d573952917ada5e1232c38d3c5bb1a75
+KUDA_COMPILER_REV := 5de12528b42fd0ac80fb75b79c80e5865676c3f4
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0

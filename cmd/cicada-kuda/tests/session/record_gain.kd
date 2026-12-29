@@ -35,7 +35,7 @@ func record_gain_session(initial: []u8) -> i32 uses /net:rw {
         }
     }
     var rev = 1u64
-    let invalid: [6]str = ["0:1+0:2", "2:20+1:30", "7:201", "912001:2", "0:100+", "1:1.2"]
+    let invalid: [12]str = ["0:1+0:2", "2:20+1:30", "7:201", "912001:2", "0:100+", "1:1.2", "%7C1:1", "1:1%7C", "1:1%7C%7C2:3", "4:4%7C4:5", "5:5%7C1:1", "2:1+6:1%7C4:3+10:5"]
     for value in invalid {
         var buf: [128]u8
         var msg = text.NewStringBuilder(buf)
@@ -73,6 +73,21 @@ func record_gain_session(initial: []u8) -> i32 uses /net:rw {
     }
     if !send(b"/score.cicada", b"", 200) || !body().as_str().contains(expected) {
         return 33
+    }
+    // Return to the original ramp. Two touches leave the middle audible
+    // and use one history entry. One frame between touches needs one guard.
+    if !state(b"action=undo&revision=8", 200, b"9", b"true", b"true") {
+        return 34
+    }
+    let touches = b"action=record_gain&track=1&revision=9&points=10:0+20:20%7C40:90+60:90%7C62:0"
+    if !state(touches, 200, b"10", b"true", b"false") || !send(b"/score.cicada", b"", 200) {
+        return 35
+    }
+    if !body().as_str().contains("0:50 9:59 10:0 20:20 21:71 39:89 40:90 60:90 61:111 62:0 63:113 100:150") {
+        return 36
+    }
+    if !state(b"action=undo&revision=10", 200, b"11", b"true", b"true") || !limit_score(before[..n]) {
+        return 37
     }
     return 0
 }

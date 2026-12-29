@@ -1,5 +1,5 @@
-// Capture the whole gesture as one revision. Parsing, reduction and
-// formatting use scratch space. Only the caller patches the source.
+// Capture all touched intervals in one revision. Simplify them separately
+// so a gap never turns into an interpolated gesture.
 pkg cicada
 
 import (
@@ -11,10 +11,19 @@ import (
 
 func recorded_gain(points: []keyframes.Point, draft: []u8, frames: usize, mut value: []mut u8) -> usize {
     var input: [2048]keyframes.Point
+    var pass: [schedule.MaxGainPoints]keyframes.Point
+    var starts: [schedule.MaxGainPoints]usize
+    var lane: [schedule.MaxGainPoints]keyframes.Point
+    var runs = 0usize
+    var kept = 0usize
     var count = 0usize
+    var start = 0usize
     var at = 0usize
     while at < draft.len {
-        let stop = web.Find(draft, at, 32)
+        var stop = at
+        while stop < draft.len && draft[stop] != 32 && draft[stop] != 124 {
+            stop += 1
+        }
         if count == input.len || stop == at || stop + 1 == draft.len {
             return 0
         }
@@ -30,15 +39,22 @@ func recorded_gain(points: []keyframes.Point, draft: []u8, frames: usize, mut va
         }
         input[count] = keyframes.Point.{ Frame: frame as u32, Value: gain as u32 }
         count += 1
+        if stop == draft.len || draft[stop] == 124 {
+            if runs == starts.len {
+                return 0
+            }
+            let n = keyframes.Simplify(input[start..count], 1, pass[kept..]) ?? 0
+            if n == 0 {
+                return 0
+            }
+            starts[runs] = kept
+            runs += 1
+            kept += n
+            start = count
+        }
         at = stop + 1
     }
-    var pass: [schedule.MaxGainPoints]keyframes.Point
-    var lane: [schedule.MaxGainPoints]keyframes.Point
-    let kept = keyframes.Simplify(input[..count], 1, pass) ?? 0
-    if kept == 0 {
-        return 0
-    }
-    let size = keyframes.Overlay(points, pass[..kept], 100, frames as u32, lane) ?? 0
+    let size = keyframes.OverlayMany(points, pass[..kept], starts[..runs], 100, frames as u32, lane) ?? 0
     if size == 0 {
         return 0
     }
