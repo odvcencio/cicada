@@ -142,7 +142,10 @@ func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32
             end = z.LoopEnd
         }
         var n = available
-        if s.Step == 1.0 {
+        let a = &assets[z.Asset]
+        if a.Live.len != 0 {
+            n = live_span(s, z, a, end, total, left[pos..pos + n], right[pos..pos + n])
+        } else if s.Step == 1.0 {
             let start = s.Phase as usize
             var boundary = end
             if z.Loop && start < end - z.Crossfade {

@@ -5,7 +5,8 @@ pkg cicada.sampler
 import lib.math
 
 struct slot {
-    Attack: [2]stream,
+    Phrase: phrase,
+    Attack: [3]stream,
     Release: [2]stream,
     Cycle: u64,
     Delay: usize,
@@ -18,6 +19,7 @@ struct slot {
     JoinAttack: usize,
     ReleaseFrames: usize,
     Pressure: f64,
+    Middle: f64,
     Target: f64,
     Alpha: f64,
     Level: f64,
@@ -48,6 +50,7 @@ struct shape {
 }
 
 struct player {
+    Phrasing: Phrasing,
     Slots: [64]slot,
     Cycles: [256]u64,
     Serial: u64,
@@ -101,6 +104,7 @@ func configure_player(p: &mut player, index: usize, rate: u32, count: usize) -> 
 func configure_bank(p: &mut player, index: usize, rate: u32, config: Config) -> bool {
     p.Rate = 0
     p.Section.Count = 0
+    p.Phrasing = Phrasing.{}
     if index >= bank_count || (rate != 44100 && rate != 48000 && rate != 96000) {
         return false
     }
@@ -131,7 +135,7 @@ func configure_bank(p: &mut player, index: usize, rate: u32, config: Config) -> 
         if lo < 0.125 || hi > 8.0 {
             return false
         }
-        if lo != 1.0 || hi != 1.0 {
+        if assets[z.Asset].Live.len == 0 && (lo != 1.0 || hi != 1.0) {
             for band in select_band(lo)..select_band(hi) + 1 {
                 bands[band] = true
             }
@@ -431,6 +435,7 @@ func strike_seat(
     fresh.Attack[0] = attack.Low
     fresh.Attack[1] = attack.High
     if expressive && !prepare_pressure(p, &mut fresh) { return false }
+    begin_phrase(p, &mut fresh)
     if articulation == Legato {
         join_voice(p, index, &mut fresh, prior)
         if fresh.JoinAttack != 0 && gate != 0 { sustain_phase(&mut fresh, p.Random, velocity) }

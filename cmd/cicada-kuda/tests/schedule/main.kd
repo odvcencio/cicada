@@ -584,6 +584,13 @@ func sampled_keys(tables: []u8) -> i32 uses /fs:ro {
             }
         }
     }
+    let cut = schedule.At(0, 1).Frame - 1
+    let length = schedule.Frames()
+    if schedule.ResumeNotes(length) || !schedule.ResumeNotes(cut) { return 254 }
+    if schedule.Frames() != length - cut || !schedule.At(0, 0).On || schedule.At(0, 0).Frame != 0 || schedule.At(0, 1).Frame != 1 { return 255 }
+    // Resuming exactly on a note-off must not replay the finished gate at frame 0.
+    if !schedule.ResumeNotes(1) { return 256 }
+    if schedule.Count(0) != 0 && schedule.At(0, 0).Frame == 0 && schedule.At(0, 0).On { return 257 }
     let pack = schedule.Sampler(0)
     if pack.Path != "packs/fm_ep/manifest.json" || schedule.Sampler(4).Path.len != 0 { return 226 }
     if pack.Hash != "171011860bb4547f08a558c32717e074777e4a4e6c62162904225001948184af" { return 227 }
@@ -598,9 +605,12 @@ func sampled_keys(tables: []u8) -> i32 uses /fs:ro {
     let root = b"cicada 2 sampler a { root = cb0 }"
     if !rejects(root, tables, "sampler root must be an absolute pitch from c0 to b6") { return 233 }
     if schedule.Sampler(0).Voices != 0 { return 234 }
-    let section = b"cicada 2 sampler bow { pack = \"strings.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = g4 voices = 32 players = 16 attack = 19ms release = 0.146s } track desk bow {} scene a {} song { a }"
+    if !rejects(b"cicada 2 sampler a { breath = 1.1 }", tables, "expression value out of range") { return 252 }
+    if !rejects(b"cicada 2 sampler a { independence = 0 independence = 1 }", tables, "duplicate sampler expression control") { return 253 }
+    let section = b"cicada 2 sampler bow { pack = \"strings.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = g4 voices = 32 players = 16 pressure_depth = 0.25 breath = 0.75 independence = 0.5 attack = 19ms release = 0.146s } track desk bow {} scene a {} song { a }"
     if !four_four(section, tables, false) { return 250 }
     let spec = schedule.Sampler(0)
+    if spec.PressureDepth != 0.25 || spec.Breath != 0.75 || spec.Independence != 0.5 { return 252 }
     if spec.Players != 16 || spec.Attack != 19.0 || spec.Release != 146.0 { return 251 }
     let too_many = b"cicada 2 sampler bow { pack = \"strings.json\" sha256 = \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" root = g4 voices = 7 players = 8 }"
     if !rejects(too_many, tables, "sampler requires at least one voice per player") { return 252 }

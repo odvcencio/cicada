@@ -78,6 +78,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             if !sampler.BeginSection(track, sampler.BankFor(track), rate, pack.Voices, pack.Players, pack.Attack, pack.Release, seed) {
                 return false
             }
+            if !sampler.SetPhrasing(track, pack.PressureDepth, pack.Breath, pack.Independence) { return false }
         }
     } else if schedule.StudioVoice(kind) {
         if base == 0 && !schedule.BeginStudio(track, rate) { return false }
@@ -231,7 +232,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 if event.On {
                     if !sampler.Perform(track, event.Note, event.Velocity, event.Articulation, event.HasExpression) { return false }
                 } else if event.Expression {
-                    if !sampler.Pressure(track, event.Note, event.Pressure) { return false }
+                    if !sampler.Gesture(track, event.Note, event.Pressure, event.Bend, event.Timbre, event.Vibrato, event.Rate) { return false }
                 } else {
                     sampler.NoteOff(track, event.Note)
                 }
@@ -398,6 +399,26 @@ func process_page(opts: &Options, base: usize, count: usize, last: bool) -> usiz
         return 0
     }
     return n
+}
+
+func drain_limiter(count: usize) -> bool {
+    if count > mix_l.len { return false }
+    for i in 0..count {
+        mix_l[i] = 0.0
+        mix_r[i] = 0.0
+    }
+    let size = delay + 1
+    var readings: [1]f64
+    return mixingdsp.Limit(
+        mix_l[..count],
+        mix_r[..count],
+        ring_l[..size],
+        ring_r[..size],
+        times[..size],
+        peaks[..size],
+        &mut limiter,
+        readings[..0],
+    ) == count
 }
 
 // Skip the leading latency once and drain it on the last page.

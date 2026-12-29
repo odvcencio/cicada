@@ -1,0 +1,59 @@
+pkg samplertest
+
+import cicada.sampler
+
+// The middle take has opposite polarity. A two-layer blend cannot pass
+// this test. A later gesture must bring up the loudest take smoothly.
+func phrasing() -> bool {
+    sampler.ResetBanks()
+    var c = config()
+    var pcm: [3072]f32
+    var z: [3]sampler.Zone
+    for i in 0..3 {
+        z[i] = region(i * 1024, (i + 1) * 1024)
+        z[i].Layer = (32 + i * 32) as u8
+        z[i].Loop = true
+        z[i].LoopStart = z[i].Start
+        z[i].LoopEnd = z[i].End
+    }
+    for i in 0..1024 {
+        pcm[i] = 0.25
+        pcm[1024 + i] = -1.0
+        pcm[2048 + i] = 1.0
+    }
+    let id = sampler.AddPCM(&c, z[..], pcm[..], pcm[..0])
+    if !sampler.Begin(0, id, 48000, 0) || !sampler.Perform(0, 60, 64, 0, true) { return false }
+    var l: [512]f32
+    var r: [512]f32
+    if !sampler.Block(0, l[..], r[..]) || l[511] != -1.0 { return false }
+    if sampler.Gesture(0, 60, 1.0, 0.0, 1.1, 0.0, 0.0) { return false }
+    if !sampler.Gesture(0, 60, 1.0, 0.0, 0.5, 0.0, 0.0) { return false }
+    for i in 0..3 {
+        if !sampler.Block(0, l[..], r[..]) { return false }
+    }
+    if l[415] < 0.263 || l[415] > 0.265 { return false }
+    // Splitting the same held note at an arbitrary host boundary must
+    // leave the evolving tone and the vibrato clock unchanged.
+    var reference: [512]f32
+    for pass in 0..2 {
+        if !sampler.Begin(0, id, 48000, 0) || sampler.SetPhrasing(0, 0.1, -0.2, 0.3) { return false }
+        if !sampler.SetPhrasing(0, 0.7, 0.2, 0.3) || !sampler.Perform(0, 60, 64, 0, true) { return false }
+        if !sampler.Gesture(0, 60, 0.8, 35.0, 0.2, 5.0, 4.0) { return false }
+        if pass == 0 {
+            if !sampler.Block(0, reference[..], r[..]) { return false }
+        } else {
+            if !sampler.Block(0, l[..83], r[..83]) || !sampler.Block(0, l[83..], r[83..]) { return false }
+        }
+    }
+    for i in 0..512 { if reference[i] != l[i] { return false } }
+    // Single-player gestures target the newest still-held gate on the same note.
+    // Voice 0 starts at +1.0 (velocity 127); voice 1 starts at -1.0 (velocity 64).
+    // Raising pressure to 1.0 must lift voice 1 (sum > 0.2) rather than no-oping on voice 0.
+    if !sampler.Begin(0, id, 48000, 0) || !sampler.Perform(0, 60, 127, 0, true) { return false }
+    if !sampler.Perform(0, 60, 64, 0, true) { return false }
+    if !sampler.Gesture(0, 60, 1.0, 4800.0, 0.5, 0.0, 0.0) { return false }
+    for i in 0..3 {
+        if !sampler.Block(0, l[..], r[..]) { return false }
+    }
+    return l[511] > 0.2
+}

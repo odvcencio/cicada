@@ -63,6 +63,7 @@ func monitor_gain(points: []keyframes.Point, clock: usize, latency: usize, curso
 }
 
 func monitor_begin(block: &MonitorBlock, opts: &Options) -> bool {
+    reset_live()
     monitor = MonitorCursor.{  }
     monitor.stream = block.Stream
     monitor.lane = block.Lane

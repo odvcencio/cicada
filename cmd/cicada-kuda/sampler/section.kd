@@ -77,7 +77,7 @@ func sustain_phase(v: &mut slot, seed: u64, velocity: u8) {
     let b = ((velocity as u64) + 1) * 0xbf58476d1ce4e5b9u64
     let c = 0x94d049bb133111ebu64 * 3u64
     let phase = 0.5 + 0.5 * unit_draw(seed ^ a ^ b ^ c)
-    for i in 0..2 {
+    for i in 0..v.Attack.len {
         let reader = &mut v.Attack[i]
         if !reader.Active { continue }
         let z = &zones[reader.Region]

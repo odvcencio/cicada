@@ -1,0 +1,80 @@
+pkg cicada.schedule
+
+// Rebase a freshly compiled instrumental schedule at a live transport
+// bookmark. Start held notes with their last gesture. Offline excerpts
+// continue to reconstruct the complete lead-in, including effect tails.
+func ResumeNotes(frame: usize) -> bool {
+    if !ready || frame >= total_frames { return false }
+    if frame == 0 { return true }
+    if HasModulation() || MasterControlCount() != 0 { return false }
+    for k in 0..track_count {
+        if ControlCount(k) != 0 || SendControlCount(k) != 0 || GainCount(k) != 0 || Kind(k) == AudioTrack { return false }
+        for i in 0..Count(k) {
+            let e = At(k, i)
+            if e.Group != 0 || e.GroupExpression || e.Note > 127 { return false }
+        }
+    }
+    for k in 0..track_count {
+        let base = k * EVENTS_PER_TRACK
+        var active: [128]usize
+        var controls: [128]usize
+        var depth: [128]u32
+        var next = 0usize
+        while next < Count(k) {
+            let e = At(k, next)
+            if e.Frame >= frame { break }
+            let key = e.Note as usize
+            if e.On {
+                depth[key] += 1
+                active[key] = next + 1
+                controls[key] = 0
+            } else if e.Expression {
+                controls[key] = next + 1
+            } else {
+                if depth[key] > 0 { depth[key] -= 1 }
+                if depth[key] == 0 {
+                    active[key] = 0
+                    controls[key] = 0
+                }
+            }
+            next += 1
+        }
+        // Cancel gates whose first event on the bookmark is a note-off instead
+        // of replaying note-on and note-off together at frame 0.
+        var cancelled: [128]usize
+        var seen_boundary: [128]bool
+        var skip_end = next
+        while skip_end < Count(k) && At(k, skip_end).Frame == frame {
+            let e = At(k, skip_end)
+            let key = e.Note as usize
+            if !seen_boundary[key] {
+                seen_boundary[key] = true
+                if !e.On && !e.Expression && active[key] != 0 && depth[key] == 1 {
+                    active[key] = 0
+                    controls[key] = 0
+                    depth[key] = 0
+                    cancelled[key] = skip_end + 1
+                }
+            }
+            skip_end += 1
+        }
+        var written = 0usize
+        for i in 0..Count(k) {
+            var e = At(k, i)
+            if i < next {
+                let key = e.Note as usize
+                if active[key] == 0 || (i + 1 != active[key] && i + 1 != controls[key]) { continue }
+                e.Frame = 0
+            } else {
+                let key = e.Note as usize
+                if cancelled[key] == i + 1 { continue }
+                e.Frame -= frame
+            }
+            events[base + written] = e
+            written += 1
+        }
+        tracks[k].Count = written
+    }
+    total_frames -= frame
+    return true
+}

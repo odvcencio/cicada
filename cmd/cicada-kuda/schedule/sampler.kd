@@ -12,6 +12,9 @@ struct SamplerSpec {
     Attack: f64,
     Release: f64,
     Root: u8,
+    PressureDepth: f32,
+    Breath: f32,
+    Independence: f32,
 }
 
 struct PackBinding {
@@ -23,6 +26,9 @@ struct PackBinding {
     Attack: f64,
     Release: f64,
     Root: usize,
+    PressureDepth: f32,
+    Breath: f32,
+    Independence: f32,
 }
 
 var packs: [32]PackBinding
@@ -40,6 +46,9 @@ func Sampler(track: usize) -> SamplerSpec {
         Attack: pack.Attack,
         Release: pack.Release,
         Root: pack.Root as u8,
+        PressureDepth: pack.PressureDepth,
+        Breath: pack.Breath,
+        Independence: pack.Independence,
     }
 }
 
@@ -91,6 +100,7 @@ func add_sampler(node: usize) -> bool {
     var p = PackBinding.{ Name: id, Attack: -1.0, Release: -1.0 }
     var i = tree[id].After
     var mode = false
+    var controls = 0
     while i < tree[node].After {
         let field = source_text(child(i, 0))
         let token = child(i, 1)
@@ -125,6 +135,15 @@ func add_sampler(node: usize) -> bool {
         } else if field == "release" && p.Release < 0.0 {
             p.Release = live_time(value)
             if !(p.Release >= 1.0 && p.Release <= 10000.0) { return reject("sampler release must be 1ms to 10s") }
+        } else if field == "pressure_depth" || field == "breath" || field == "independence" {
+            var v: f32 = 0.0
+            if !expression_number(value, field, &mut v) { return false }
+            var bit = 1
+            if field == "pressure_depth" { p.PressureDepth = v }
+            if field == "breath" { p.Breath = v; bit = 2 }
+            if field == "independence" { p.Independence = v; bit = 4 }
+            if (controls & bit) != 0 { return reject("duplicate sampler expression control") }
+            controls |= bit
         } else if field == "root" && p.Root == 0 {
             let midi = pitch(value, 0)
             if value.len < 2 || value[0] < 97 || value[0] > 103 ||

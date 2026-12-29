@@ -29,6 +29,7 @@ var reader: RangeCursor
 // Call after replacing the score or its sample banks, even if the new
 // score has the same duration. Invalidate spans without copying audio.
 func ResetRange() {
+    reset_live()
     clear_seek_cache()
     prepared_score = false
     monitor = MonitorCursor.{  }
