@@ -443,21 +443,34 @@ test-kuda-compat: build-kuda
 test-kuda-studio: build-kuda
 	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
 	$(studio_functions); \
-	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada"; rmdir "$$tmp"' EXIT; \
+	take="$$tmp/cicada-take-932b9068900234e559b366eaf9c2cc1cdfc437665b5d4ca526a78d14415e72f3.wav"; \
+	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada" "$$take" "$$tmp/session" "$$tmp/session.kdreceipt.json"; rmdir "$$tmp"' EXIT; \
+	"$(KUDA)" build --target=$(KUDA_TARGET) -o "$$tmp/session" cmd/cicada-kuda/tests/session; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/streaming -- "$(STUDIO_TEST_PORT)"; \
-	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)"; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
-	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)" --takes; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --takes; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer -- "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
 	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \
 	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
-	"$(KUDA)" run cmd/cicada-kuda/tests/session -- "$(STUDIO_TEST_PORT)" "$$tmp/main.cicada"; \
-	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" "$$tmp/main.cicada"; \
+	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"; \
+	printf 'occupied\n' > "$$take"; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --conflict-takes "$$tmp/main.cicada"; \
+	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"; \
+	printf 'occupied\n' | cmp - "$$take"; rm "$$take"; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --save-takes "$$tmp/main.cicada"; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada"; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --reopen-takes "$$tmp/main.cicada"; \
+	stop_studio
 
 SCORE ?= examples/first-song/main.cicada
 bench-kuda-playback: kuda-dsp

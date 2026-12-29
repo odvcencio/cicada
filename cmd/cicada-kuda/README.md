@@ -446,8 +446,9 @@ to exercise a fresh listener, including rejected edits and sample-exact undo.
 It checks that a recorder worklet can load during a stream and that the
 full WAV stays byte-identical. It also checks the monitor, timeline and
 mixer in live sessions. A synthetic take tests placement, exact download,
-the first mixed frame, undo, redo and rejected requests. These checks
-never open the microphone.
+the first mixed frame, undo, redo and rejected requests. Separate sessions
+check that a conflicting WAV survives a failed save and that a saved
+take reopens in place. These tests never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each

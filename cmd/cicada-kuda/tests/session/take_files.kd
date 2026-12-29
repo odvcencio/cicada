@@ -1,0 +1,99 @@
+// PORT --save-takes DIR/main.cicada, then --reopen-takes after a restart.
+// Only the listening Studio can save. The client has read-only file access.
+pkg sessiontest
+
+import (
+    fileedit
+    std.path
+    std.text
+)
+
+func saved_pair(score: str, recording: str, data: []u8) -> bool uses /net:rw, /fs:ro {
+    return placed_score() && fileedit.Matches(score, body()) && fileedit.Matches(recording, data)
+}
+
+// The first three tracks belong to First Song. Solo the fourth track to
+// check its audible range after restart, independent of the timeline JSON.
+func reopened_audio() -> bool uses /net:rw {
+    if !state(b"revision=1&action=solo&track=3", 200, b"2", b"false", b"false") {
+        return false
+    }
+    if !send(b"/export.wav?r=2&start=95999&end=96001", b"", 200) || body().len != 56 {
+        return false
+    }
+    // Two stereo PCM24 frames. Dither can move silence by one least bit.
+    let start = body()
+    if (start[46] != 0 && start[46] != 255) || start[52] < 128 || start[52] == 255 {
+        return false
+    }
+    if !send(b"/export.wav?r=2&start=105599&end=105601", b"", 200) || body().len != 56 {
+        return false
+    }
+    let stop = body()
+    return stop[46] > 0 && stop[46] < 128 && (stop[52] == 0 || stop[52] == 255)
+}
+
+func take_files(initial: []u8, mode: str, copy: str) -> i32 uses /net:rw, /fs:ro {
+    var native: [4096]u8
+    let score = path.ToSlash(copy, native[..])
+    if !score.ends_with("/main.cicada") || score.ends_with("examples/first-song/main.cicada") || score.contains("/../") {
+        return 75
+    }
+    var name: [96]u8
+    var n = text.Put(name[..], 0, b"cicada-take-")
+    n = text.Put(name[..], n, take_digest.bytes())
+    n = text.Put(name[..], n, b".wav")
+    var full: [4096]u8
+    let file = path.JoinInto(path.Dirname(score.bytes()), name[..n], full[..])
+    if file.is_none() {
+        return 75
+    }
+    let recording = file.val.as_str()
+    var data: [17684]u8
+    if !take_fixture(data[..]) || !field(b"unsaved", b"false") {
+        return 76
+    }
+    if mode == "--reopen-takes" {
+        if !saved_pair(score, recording, data[..]) || !original_take(1, data[..]) {
+            return 77
+        }
+        if !take_timeline(b"/api/v1/timeline?r=1", "1", true) || !reopened_audio() {
+            return 78
+        }
+        return 0
+    }
+    // A disposable, unmodified First Song copy and a fresh writable session
+    // must agree before submitting any edit. Never pass a path over HTTP.
+    if !field(b"writable", b"true") || !fileedit.Matches(score, initial) || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 79
+    }
+    let conflict = mode == "--conflict-takes"
+    let sentinel = b"occupied\n"
+    if (conflict && !fileedit.Matches(recording, sentinel)) || (!conflict && fs.exists(recording)) {
+        return 80
+    }
+    if !exchange(b"/api/v1/takes?r=1&at=96000", data[..], b"audio/wav", 200, false) || !field(b"revision", b"2") || !field(b"unsaved", b"true") {
+        return 81
+    }
+    if !state(b"revision=1&action=save", 409, b"2", b"true", b"false") || !fileedit.Matches(score, initial) || fs.exists(recording) != conflict {
+        return 82
+    }
+    let save = b"revision=2&action=save"
+    if conflict {
+        if !state(save, 500, b"2", b"true", b"false") || !field(b"unsaved", b"true") {
+            return 83
+        }
+        if !fileedit.Matches(score, initial) || !fileedit.Matches(recording, sentinel) || !original_take(2, data[..]) {
+            return 84
+        }
+        return 0
+    }
+    if !state(save, 200, b"2", b"true", b"false") || !field(b"unsaved", b"false") || !saved_pair(score, recording, data[..]) {
+        return 85
+    }
+    // Saving again must accept an already published identical WAV.
+    if !state(save, 200, b"2", b"true", b"false") || !saved_pair(score, recording, data[..]) {
+        return 86
+    }
+    return 0
+}
