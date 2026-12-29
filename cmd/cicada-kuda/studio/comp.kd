@@ -1,0 +1,76 @@
+// Work from the current playback range. A muted source is still a valid
+// alternate. The score owns these choices, separately from the session mixer.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    std.http
+)
+
+func comp_form(w: &mut http.ChunkWriter, track: usize, field: []u8) uses /net:rw {
+    w.Write(b"<form method='post' action='/edit#takes' ")
+    w.Write(field)
+    w.Write(b"='")
+    w.WriteU64(track as u64)
+    w.Write(b"'>")
+    revision_field(w)
+    hidden_number(w, b"track", track)
+}
+
+func covers(track: usize, window: &Selection) -> bool {
+    return window.Stop > window.Start && schedule.TakeHash(track) != "" && schedule.PunchTarget(track) == "" && engine.TakeStart(track, 48000) <= window.Start && engine.TakeStop(track, 48000) >= window.Stop
+}
+
+func comp_controls(w: &mut http.ChunkWriter, track: usize, window: &Selection) uses /net:rw {
+    let p = schedule.TakeSettings(track)
+    if p.Inherited {
+        return
+    }
+    w.Write(b"<div class='comp'>")
+    if p.OverEnd != 0 {
+        comp_form(w, track, b"data-fade-track")
+        number_field(w, b"Crossfade (frames per edge)", b"fade", p.Crossfade, 4294967295)
+        w.Write(b"<button name='action' value='fade'>Apply fade</button></form>")
+    } else {
+        if !schedule.ScoreMuted(track) || p.MuteEnd != 0 {
+            comp_form(w, track, b"data-alternate")
+            if schedule.ScoreMuted(track) {
+                w.Write(b"<span>Alternate</span><button name='action' value='return_take'>Return to mix</button>")
+            } else {
+                w.Write(b"<button name='action' value='park'>Set aside as alternate</button>")
+            }
+            w.Write(b"</form>")
+        }
+        if covers(track, window) {
+            var opened = false
+            for target in 0..schedule.Tracks() {
+                if track == target || schedule.ScoreMuted(target) || !covers(target, window) {
+                    continue
+                }
+                if !opened {
+                    comp_form(w, track, b"data-comp")
+                    hidden_number(w, b"start", window.Start)
+                    hidden_number(w, b"end", window.Stop)
+                    w.Write(b"<input type='hidden' name='action' value='comp'><label>Comp over<select name='over'>")
+                    opened = true
+                }
+                w.Write(b"<option value='")
+                w.WriteU64(target as u64)
+                w.Write(b"'>")
+                w.WriteEsc(schedule.Name(target).bytes())
+                w.Write(b"</option>")
+            }
+            if opened {
+                w.Write(b"</select></label>")
+                number_field(w, b"Crossfade (frames per edge)", b"fade", 240, 4294967295)
+                w.Write(b"<button>Use selection</button></form>")
+            }
+        }
+    }
+    w.Write(b"</div>")
+}
+
+func comp_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".placed .comp{display:flex;flex-wrap:wrap;align-items:end;gap:12px 24px;margin:0 20px 14px}.placed .comp form{align-items:end;flex-wrap:wrap;max-width:100%;min-width:0}.comp label{min-width:0;max-width:100%;font-size:13px;color:var(--dim)}.comp span{color:var(--amber);font-size:13px;align-self:center}.comp select,.comp input{margin-top:4px;display:block;height:42px;min-width:0;max-width:100%;width:190px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;font-size:15px;padding:8px}.comp [data-comp] button{background:var(--mint);color:var(--bg)}@media(max-width:600px){.placed .comp{margin-inline:14px}.comp label,.comp input,.comp select,.comp button,.comp form{width:100%}}\n")
+}

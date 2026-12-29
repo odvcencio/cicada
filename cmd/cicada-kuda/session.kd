@@ -61,6 +61,9 @@ func prepare_edit(action: &studio.Action, draft: []u8, session: &mut Session) ->
     if action.Op == studio.TrimTake {
         return prepare_trim(action, &session.File)
     }
+    if studio.IsTakeEdit(action.Op) {
+        return prepare_comp(action, &session.File)
+    }
     if action.Op == studio.AddTake {
         if editor.Append(action.Revision, draft) {
             return ""
@@ -110,7 +113,7 @@ struct Session {
 
 func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
     var status = 200usize
-    let has_draft = action.Op == 1 || action.Op == 5 || action.Op == studio.AddTake || action.Op == studio.TrimTake
+    let has_draft = action.Op == 1 || action.Op == 5 || action.Op == studio.AddTake || studio.IsTakeEdit(action.Op)
     var reason = prepare_edit(action, draft, session)
     var saved: [512]u8
     if reason != "" {
@@ -156,7 +159,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
     if status == 200 {
         return studio.Redirect(fd)
     }
-    if !has_draft || action.Op == studio.TrimTake {
+    if !has_draft || studio.IsTakeEdit(action.Op) {
         return studio.EditorPage(fd, basename(session.Path), editor.Source(), status, reason, session.Writable)
     }
     return studio.EditorPage(fd, basename(session.Path), draft, status, reason, session.Writable)

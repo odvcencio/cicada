@@ -9,7 +9,15 @@ import (
     x.web
 )
 
+// A group carries synchronized mono WAVs, bounded by the recorder's
+// aggregate budget of 16 million samples plus one header per input.
+const MaxGroupBytes: usize = 32000352
+
 struct Placement {
+    Comp: bool,
+    Offset: usize,
+    Channels: usize,
+    Fade: usize,
     Status: usize,
     Cut: Cut,
     Length: usize,
@@ -31,6 +39,7 @@ func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> 
     }
     var pos = head.headers
     var media = false
+    var group = false
     while pos < head.body {
         let h = web.Next(req, pos)
         if h.next == 0 {
@@ -44,7 +53,8 @@ func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> 
             if media {
                 return bad
             }
-            if !text.EqIgnoreCaseASCII(req[h.value..h.stop], b"audio/wav") {
+            group = text.EqIgnoreCaseASCII(req[h.value..h.stop], b"application/octet-stream")
+            if !group && !text.EqIgnoreCaseASCII(req[h.value..h.stop], b"audio/wav") {
                 return Placement.{ Status: 415 }
             }
             media = true
@@ -54,7 +64,7 @@ func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> 
     if !media {
         return Placement.{ Status: 415 }
     }
-    if head.length > takes.MaxBytes {
+    if head.length > MaxGroupBytes || (!group && head.length > takes.MaxBytes) {
         return Placement.{ Status: 413 }
     }
     if head.length < 46 || head.length % 2 != 0 {
@@ -73,7 +83,23 @@ func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> 
     if revision != 200 {
         return Placement.{ Status: revision }
     }
-    return placement_fields(path[split + 1..], frames)
+    let place = placement_fields(path[split + 1..], frames)
+    if place.Status != 200 {
+        return place
+    }
+    if group != (place.Channels > 1) {
+        return Placement.{ Status: 415 }
+    }
+    if head.length > 16000000 * 2 + 44 * place.Channels {
+        return Placement.{ Status: 413 }
+    }
+    if head.length < 46 * place.Channels || head.length % (2 * place.Channels) != 0 {
+        return bad
+    }
+    if place.Channels > 32 - schedule.Tracks() {
+        return Placement.{ Status: 422 }
+    }
+    return place
 }
 
 // Expose original audio only while it is referenced by the active score.

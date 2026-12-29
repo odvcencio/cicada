@@ -17,14 +17,17 @@ func take_shape(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net
     }
     let width = stop - start
     let hash = schedule.TakeHash(track)
-    let first = engine.TakeIn(track)
+    var first = engine.TakeIn(track)
     var last = engine.TakeOut(track)
     let cap = schedule.PunchLength(track)
     if cap > 0 {
-        let count = (((cap as u64) * (takes.Rate(hash) as u64) + 47999) / 48000) as usize
+        let offset = schedule.TakeSettings(track).CompOffset as u64
+        let rate = takes.Rate(hash) as u64
+        let count = (((offset + (cap as u64)) * rate + 47999) / 48000) as usize
         if count < last - first {
             last = first + count
         }
+        first += (offset * rate / 48000) as usize
     }
     let peaks = takes.WindowPeaks(track, hash, first, last)
     if peaks.len == 0 {
@@ -83,6 +86,7 @@ func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: 
             } else {
                 w.Write(b"<p>Download the score and each original WAV into one folder to reopen this mix.</p>")
             }
+            w.Write(b"<p>For a comp, set a range covered by both recordings. Use selection copies that passage into the mix and mutes the full alternate. Each choice takes one Undo.</p>")
             any = true
         }
         let start = engine.TakeStart(track, 48000)
@@ -96,7 +100,11 @@ func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: 
         w.Write(b" frames</span>")
         let target = schedule.PunchTarget(track)
         if target != "" {
-            w.Write(b"<span class='replaces'>Punch over ")
+            if schedule.TakeSettings(track).CompEnd != 0 {
+                w.Write(b"<span class='replaces'>Comp over ")
+            } else {
+                w.Write(b"<span class='replaces'>Punch over ")
+            }
             w.WriteEsc(target.bytes())
             w.Write(b"</span>")
         }
@@ -111,7 +119,10 @@ func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: 
         w.Write(b".wav?r=")
         w.WriteU64(editor.Revision())
         w.Write(b"' download>Original WAV</a></div>")
-        trim_controls(w, track, frames, window)
+        if schedule.TakeSettings(track).CompEnd == 0 {
+            trim_controls(w, track, frames, window)
+        }
+        comp_controls(w, track, window)
     }
     if any {
         w.Write(b"</section>")
@@ -144,12 +155,20 @@ func take_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
     if schedule.PunchTarget(track) != "" {
         w.Write(b",\"punch_over\":")
         timeline_string(w, schedule.PunchTarget(track))
+        let p = schedule.TakeSettings(track)
+        w.Write(b",\"crossfade\":")
+        w.WriteU64(p.Crossfade as u64)
+        if p.CompEnd != 0 {
+            w.Write(b",\"comp_offset\":")
+            w.WriteU64(p.CompOffset as u64)
+        }
     }
     w.WriteByte(125)
 }
 
 func take_styles(w: &mut http.ChunkWriter) uses /net:rw {
     trim_styles(w)
+    comp_styles(w)
     w.Write(b".roll .clip-span{fill:#352d20;stroke:#997535;stroke-width:1}.roll .clip-peaks{fill:var(--amber)}.roll .muted .clip-peaks{opacity:.4}.placed{margin-bottom:20px;scroll-margin:14px}.placed form{display:flex;flex-direction:row;border:none;background:transparent;padding:0;gap:8px}.placed button{color:var(--mint);background:var(--bg);border:1px solid #526759;padding:7px 12px;min-height:42px;font-size:14px}.placed p{color:var(--dim);font-size:14px;margin:0 20px 12px}.placed button:disabled{opacity:.5;cursor:default}\n")
     w.Write(b".take-row{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:10px 20px;border-top:1px solid var(--line)}.take-row strong{overflow-wrap:anywhere}.take-row span{font:13px var(--mono);color:var(--dim);margin-right:auto}.take-row a{color:var(--mint);font-size:15px;padding:8px 0}.take-row a:last-child{color:var(--amber)}@media(max-width:600px){.take-row{padding-inline:14px}.placed .bar{flex-wrap:wrap;gap:8px}.placed p{margin-inline:14px}}\n")
 }

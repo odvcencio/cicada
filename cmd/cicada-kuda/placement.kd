@@ -9,7 +9,8 @@ import (
     x.web
 )
 
-func new_lane(mut out: []mut u8) -> usize {
+func new_lane(mut out: []mut u8, ordinal: usize) -> usize {
+    var free = 0usize
     let prefix = text.Put(out, 0, b"take")
     for number in 1..34 {
         let digits = text.FormatU64(number as u64, out[prefix..]) ?? b""
@@ -22,7 +23,10 @@ func new_lane(mut out: []mut u8) -> usize {
             }
         }
         if !taken {
-            return size
+            if free == ordinal {
+                return size
+            }
+            free += 1
         }
     }
     return 0
@@ -40,8 +44,8 @@ func finish_rejection(fd: i32, head: &web.Message) uses /net:rw, /clock:ro {
         return
     }
     var left = head.length - (head.used - head.body)
-    if left > takes.MaxBytes {
-        left = takes.MaxBytes
+    if left > studio.MaxGroupBytes {
+        left = studio.MaxGroupBytes
     }
     let start = clock.mono_ns() as u64
     while left > 0 && (clock.mono_ns() as u64) - start < 100000000u64 {
@@ -57,6 +61,39 @@ func finish_rejection(fd: i32, head: &web.Message) uses /net:rw, /clock:ro {
     }
 }
 
+func write_lane(mut extra: []mut u8, pos: usize, ordinal: usize, hash: str, place: &studio.Placement) -> usize {
+    var name: [16]u8
+    let len = new_lane(name[..], ordinal)
+    var n = text.Put(extra, pos, b"\ntrack ")
+    n = text.Put(extra, n, name[..len])
+    n = text.Put(extra, n, b" audio {\n  take = \"")
+    n = text.Put(extra, n, hash.bytes())
+    n = text.Put(extra, n, b"\"\n  at = ")
+    n = frame_literal(extra, n, place.Cut.At)
+    if place.Cut.HasFirst {
+        n = trim_literals(extra, n, place.Cut.First, place.Cut.Last)
+    }
+    if place.Length > 0 {
+        n = text.Put(extra, n, b"\n  punch_length = ")
+        n = frame_literal(extra, n, place.Length)
+    }
+    if place.Replace {
+        n = text.Put(extra, n, b"\n  punch_over = \"")
+        n = text.Put(extra, n, schedule.Name(place.Target).bytes())
+        n = text.Put(extra, n, b"\"")
+        if place.Comp {
+            n = text.Put(extra, n, b"\n  comp_offset = ")
+            n = frame_literal(extra, n, place.Offset)
+        }
+        if place.Fade != 0 {
+            n = text.Put(extra, n, b"\n  crossfade = ")
+            n = frame_literal(extra, n, place.Fade)
+        }
+    }
+    n = text.Put(extra, n, b"\n  level = 0dB\n}\n")
+    return n
+}
+
 func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session) uses /net:rw, /fs:ro, /clock:ro {
     let place = studio.TakeRequest(source[..head.body], head, origin, session.File.Frames)
     if place.Status != 200 {
@@ -65,10 +102,10 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
             reason = "the score has changed. Download the take before reloading"
         }
         if place.Status == 422 {
-            reason = "check the take range and choose an overlapping recorded track for punch-in"
+            reason = "check the take range, input count, 32-track limit and replacement target"
         }
         if place.Status == 413 {
-            reason = "recording exceeds 16 million frames"
+            reason = "recording exceeds 16 million samples across all inputs"
         }
         if place.Status == 403 {
             studio.Problem(fd, 403, b"")
@@ -78,57 +115,46 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
         finish_rejection(fd, head)
         return
     }
-    let message = web.ReadFixedBody(fd, source[..head.body + takes.MaxBytes], *head, 2000)
+    let message = web.ReadFixedBody(fd, source[..head.body + studio.MaxGroupBytes], *head, 2000)
     if message.state != 1 {
         studio.ScoreState(fd, &session.File, 400, "incomplete recording")
         return
     }
     let data = source[message.body..message.used]
-    let rate = takes.InputRate(data)
-    if rate == 0 {
-        studio.ScoreState(fd, &session.File, 422, "expected a mono 16-bit recorder WAV up to five minutes")
-        return
+    // All inputs share a clock, header layout, start and frame count.
+    // Validate the entire group before storing any of it.
+    let width = data.len / place.Channels
+    let rate = takes.InputRate(data[..width])
+    for channel in 0..place.Channels {
+        if rate == 0 || (channel > 0 && takes.InputRate(data[channel * width..(channel + 1) * width]) != rate) {
+            studio.ScoreState(fd, &session.File, 422, "expected synchronized mono PCM16 recordings of equal length and rate")
+            return
+        }
     }
     if place.Cut.HasLast {
-        let width = place.Cut.Last - place.Cut.First
-        let available = ((width as u64) * 48000 + (rate as u64) - 1) / (rate as u64)
-        if place.Cut.Last > (data.len - 44) / 2 || available < (place.Length as u64) {
+        let span = place.Cut.Last - place.Cut.First
+        let available = ((span as u64) * 48000 + (rate as u64) - 1) / (rate as u64)
+        if place.Cut.Last > (width - 44) / 2 || available < (place.Length as u64) {
             studio.ScoreState(fd, &session.File, 422, "recording does not cover the requested frames")
             return
         }
     }
     let mark = takes.Mark()
-    let hash = takes.Store(data)
-    if hash == "" {
-        studio.ScoreState(fd, &session.File, 413, "session take storage is full. Download the take before reopening Studio")
-        return
-    }
-    var name: [16]u8
     var extra: [4096]u8
-    let len = new_lane(name[..])
-    var n = text.Put(extra[..], 0, b"\ntrack ")
-    n = text.Put(extra[..], n, name[..len])
-    n = text.Put(extra[..], n, b" audio {\n  take = \"")
-    n = text.Put(extra[..], n, hash.bytes())
-    n = text.Put(extra[..], n, b"\"\n  at = ")
-    n = frame_literal(extra[..], n, place.Cut.At)
-    if place.Cut.HasFirst {
-        n = trim_literals(extra[..], n, place.Cut.First, place.Cut.Last)
-    }
-    if place.Length > 0 {
-        n = text.Put(extra[..], n, b"\n  punch_length = ")
-        n = frame_literal(extra[..], n, place.Length)
-    }
-    if place.Replace {
-        n = text.Put(extra[..], n, b"\n  punch_over = \"")
-        n = text.Put(extra[..], n, schedule.Name(place.Target).bytes())
-        n = text.Put(extra[..], n, b"\"")
-    }
-    n = text.Put(extra[..], n, b"\n  level = 0dB\n}\n")
-    if n > extra.len {
-        takes.Rewind(mark)
-        studio.ScoreState(fd, &session.File, 413, "recording track name too long")
-        return
+    var n = 0usize
+    for channel in 0..place.Channels {
+        let hash = takes.Store(data[channel * width..(channel + 1) * width])
+        if hash == "" {
+            takes.Rewind(mark)
+            studio.ScoreState(fd, &session.File, 413, "session take storage is full. Download each WAV before reopening Studio")
+            return
+        }
+        n = write_lane(extra[..], n, channel, hash, &place)
+        if n > extra.len {
+            takes.Rewind(mark)
+            studio.ScoreState(fd, &session.File, 413, "recording track name too long")
+            return
+        }
     }
     let revision = editor.Revision()
     let action = studio.Action.{ Op: studio.AddTake, JSON: true, Revision: revision }

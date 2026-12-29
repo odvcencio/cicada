@@ -1,0 +1,111 @@
+// Comping stores a new view of the alternate's WAV. The original track
+// remains available for later choices and the whole pick takes one Undo.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    cicada.takes
+    std.text
+)
+
+func set_fade(action: &studio.Action, p: &schedule.TakePlacement) -> str {
+    if p.OverEnd == 0 {
+        return "choose a replacement track to change its crossfade"
+    }
+    let frames = action.Pick.Fade
+    if frames == p.Crossfade {
+        if !editor.Splice(action.Revision, 0, 0, b"") {
+            return editor.Error()
+        }
+        return ""
+    }
+    var value: [64]u8
+    var n = 0usize
+    var start = p.CrossfadeStart
+    var end = p.CrossfadeEnd
+    if end == 0 {
+        start = p.OverEnd
+        end = start
+        n = text.Put(value, 0, b"\n  crossfade = ")
+    }
+    n = frame_literal(value[..], n, frames)
+    if !editor.Splice(action.Revision, start, end, value[..n]) {
+        return editor.Error()
+    }
+    return ""
+}
+
+func prepare_comp(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if action.Revision != editor.Revision() {
+        return "stale revision"
+    }
+    let track = action.Track
+    let hash = schedule.TakeHash(track)
+    if file.Size == 0 || hash == "" {
+        return "choose a recorded track in a playable score"
+    }
+    let src = editor.Source()
+    let p = schedule.TakeSettings(track)
+    if p.Inherited || p.NameStart >= p.NameEnd || p.NameEnd > src.len || p.HashEnd > src.len || src[p.NameStart..p.NameEnd].as_str() != schedule.Name(track) {
+        return "edit this take in its defining score or preset"
+    }
+    if action.Op == studio.FadeTake {
+        return set_fade(action, &p)
+    }
+    var changes: [2]text.Edit
+    var count = 0usize
+    let park = action.Op != studio.ReturnTake
+    if park != schedule.ScoreMuted(track) {
+        if p.MuteEnd != 0 {
+            var word = b"on"
+            if !park {
+                word = b"off"
+            }
+            changes[0] = text.Edit.{ start: p.MuteStart, end: p.MuteEnd, replacement: word }
+        } else {
+            if !park {
+                return "restore the level of the track in the score first"
+            }
+            changes[0] = text.Edit.{ start: p.AtEnd, end: p.AtEnd, replacement: b"\n  mute = on" }
+        }
+        count = 1
+    }
+    var lane: [4096]u8
+    if action.Op == studio.CompTake {
+        let pick = action.Pick
+        if schedule.Tracks() >= 32 {
+            return "a comp section needs a free track"
+        }
+        if pick.Over == track || schedule.TakeHash(pick.Over) == "" || schedule.ScoreMuted(pick.Over) || schedule.PunchTarget(pick.Over) != "" || p.OverEnd != 0 {
+            return "choose a separate alternate and an unmuted base recording"
+        }
+        if pick.Start >= pick.End || pick.Start < p.At || pick.End > engine.TakeStop(track, 48000) || pick.Start < engine.TakeStart(pick.Over, 48000) || pick.End > engine.TakeStop(pick.Over, 48000) {
+            return "both recordings must cover the full comp selection"
+        }
+        // The new lane reads the same trimmed PCM and advances from the
+        // donor's origin. A 44.1 kHz selection can begin between samples.
+        let first = engine.TakeIn(track)
+        var last = engine.TakeOut(track)
+        if p.PunchLength != 0 {
+            let limit = first + (((p.PunchLength as u64) * (takes.Rate(hash) as u64) + 47999) / 48000) as usize
+            if limit < last {
+                last = limit
+            }
+        }
+        let cut = studio.Cut.{ First: first, Last: last, At: pick.Start, HasFirst: true, HasLast: true, HasAt: true }
+        let place = studio.Placement.{ Comp: true, Offset: pick.Start - p.At, Cut: cut, Length: pick.End - pick.Start, Target: pick.Over, Replace: true, Fade: pick.Fade }
+        let n = write_lane(lane[..], 0, 0, hash, &place)
+        if n > lane.len {
+            return "recording track name too long"
+        }
+        changes[count] = text.Edit.{ start: src.len, end: src.len, replacement: lane[..n] }
+        count += 1
+    }
+    if !editor.SpliceMany(action.Revision, changes[..count]) {
+        return editor.Error()
+    }
+    return ""
+}

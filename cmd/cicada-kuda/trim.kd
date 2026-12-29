@@ -45,6 +45,9 @@ func prepare_trim(action: &studio.Action, file: &studio.ScoreFile) -> str {
     }
     let pos = schedule.TakeSettings(track)
     let src = editor.Source()
+    if pos.CompEnd != 0 {
+        return "choose a new comp selection to change this passage"
+    }
     if pos.Inherited || pos.NameEnd > src.len || pos.NameStart >= pos.NameEnd || src[pos.NameStart..pos.NameEnd].as_str() != schedule.Name(track) || pos.HashEnd > src.len {
         return "edit this take in its defining score or preset"
     }

@@ -14,6 +14,7 @@ struct Action {
     Track: usize,
     Window: Selection,
     Cut: Cut,
+    Pick: Pick,
     Op: u32,
     JSON: bool,
 }
@@ -133,6 +134,18 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"trim") {
                     action.Op = TrimTake
                 }
+                if text.Equal(digits[..n], b"comp") {
+                    action.Op = CompTake
+                }
+                if text.Equal(digits[..n], b"fade") {
+                    action.Op = FadeTake
+                }
+                if text.Equal(digits[..n], b"park") {
+                    action.Op = ParkTake
+                }
+                if text.Equal(digits[..n], b"return_take") {
+                    action.Op = ReturnTake
+                }
                 if action.Op == 0 { action.Op = mix_op(digits[..n].as_str()) }
                 if action.Op == 0 {
                     return 400
@@ -152,7 +165,11 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 action.Revision = num.val
             } else {
                 let frame = frame_number(digits[..n])
-                if frame.is_none() || !cut_field(&mut action.Cut, key[..k].as_str(), frame.val) {
+                if frame.is_none() {
+                    return 400
+                }
+                let name = key[..k].as_str()
+                if !cut_field(&mut action.Cut, name, frame.val) && !pick_field(&mut action.Pick, name, frame.val) {
                     return 400
                 }
             }
@@ -163,7 +180,14 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     if trim != action.Cut.HasFirst || trim != action.Cut.HasLast || (action.Cut.HasAt && !trim) {
         return 400
     }
-    let needs_track = trim || (IsMixAction(action.Op) && action.Op != reset_mix)
+    let comp = action.Op == CompTake
+    if comp != action.Pick.HasStart || comp != action.Pick.HasEnd || comp != action.Pick.HasOver {
+        return 400
+    }
+    if !comp && action.Pick.HasFade != (action.Op == FadeTake) {
+        return 400
+    }
+    let needs_track = IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
     if have_track != needs_track || (action.Window.Stop != 0 && !IsMixAction(action.Op)) {
         return 400
     }

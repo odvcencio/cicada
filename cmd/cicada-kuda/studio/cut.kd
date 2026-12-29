@@ -13,6 +13,48 @@ const AddTake: u32 = 11
 
 const TrimTake: u32 = 12
 
+const CompTake: u32 = 13
+
+const FadeTake: u32 = 14
+
+const ParkTake: u32 = 15
+
+const ReturnTake: u32 = 16
+
+func IsTakeEdit(op: u32) -> bool {
+    return op >= TrimTake && op <= ReturnTake
+}
+
+struct Pick {
+    Start: usize,
+    End: usize,
+    Over: usize,
+    Fade: usize,
+    HasStart: bool,
+    HasEnd: bool,
+    HasOver: bool,
+    HasFade: bool,
+}
+
+func pick_field(pick: &mut Pick, key: str, n: usize) -> bool {
+    if key == "start" && !pick.HasStart {
+        pick.Start = n
+        pick.HasStart = true
+    } else if key == "end" && !pick.HasEnd {
+        pick.End = n
+        pick.HasEnd = true
+    } else if key == "over" && !pick.HasOver {
+        pick.Over = n
+        pick.HasOver = true
+    } else if key == "fade" && !pick.HasFade {
+        pick.Fade = n
+        pick.HasFade = true
+    } else {
+        return false
+    }
+    return true
+}
+
 struct Cut {
     First: usize,
     Last: usize,
@@ -53,6 +95,7 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
     let bad = Placement.{ Status: 400 }
     let invalid = Placement.{ Status: 422 }
     var place: Placement
+    var fade = false
     var pos = 0usize
     while pos < query.len {
         let end = web.Find(query, pos, 38)
@@ -70,6 +113,14 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
                 return invalid
             }
             place.Length = n.val
+        } else if key == "channels" && place.Channels == 0 {
+            if n.val != 2 && n.val != 4 && n.val != 8 {
+                return invalid
+            }
+            place.Channels = n.val
+        } else if key == "fade" && !fade {
+            fade = true
+            place.Fade = n.val
         } else if key == "over" && !place.Replace {
             place.Replace = true
             place.Target = n.val
@@ -80,6 +131,12 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
     }
     if !place.Cut.HasAt || place.Cut.HasFirst != place.Cut.HasLast || (place.Length > 0 && !place.Cut.HasFirst) || (place.Replace && place.Length == 0) {
         return bad
+    }
+    if (fade && !place.Replace) || (place.Replace && place.Channels > 1) {
+        return bad
+    }
+    if place.Channels == 0 {
+        place.Channels = 1
     }
     let at = place.Cut.At
     if frames == 0 || at > frames || place.Length > frames - at {

@@ -1,0 +1,172 @@
+// PORT --comp exercises the versioned recording API on a fresh First Song.
+// The two synchronized channels are deliberately different. A bad second
+// channel must never leave the first on the timeline.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+func make_pair(mut pair: []mut u8) -> bool {
+    if pair.len != 17728 || !wav.Header(pair[..8864], 1, 44100) || !wav.Header(pair[8864..], 1, 44100) {
+        return false
+    }
+    for i in 0..4410 {
+        let v = 3000 + (i as i32) % 401
+        if !wav.Sample(pair[44..8864], i, (0 - v) as i16) || !wav.Sample(pair[8908..], i, (v * 2) as i16) {
+            return false
+        }
+    }
+    return true
+}
+
+func comp_fields() -> bool uses /net:rw {
+    if !send(b"/api/v1/timeline?r=8", b"", 200) {
+        return false
+    }
+    var data: [16384]u8
+    let n = web.Unchunk(body(), data[..])
+    if n > data.len {
+        return false
+    }
+    let tracks = json_field(data[..n], b"tracks")
+    let name = text.Find(tracks, b"\"name\":\"take3\"") ?? tracks.len
+    if name >= tracks.len {
+        return false
+    }
+    let section = tracks[name..].as_str()
+    return section.contains("\"start\":97001") && section.contains("\"end\":99006") && section.contains("\"comp_offset\":1001") && section.contains("\"crossfade\":8") && section.contains("\"punch_length\":2005") && section.contains("\"punch_over\":\"take1\"")
+}
+
+func comp_audio(base: []u8, donor: []u8) -> bool uses /net:rw {
+    if !send(b"/export.wav?r=10&start=97000&end=99007", b"", 200) || body().len != base.len {
+        return false
+    }
+    let data = body()
+    // One guard, then 2,005 frames with complementary eight-frame
+    // ramps on both sides. Allow two 24-bit steps for dither and rounding.
+    for i in 0..2007 {
+        var weight = 8i32
+        if i < 9 {
+            weight = 0
+            if i > 0 {
+                weight = (i - 1) as i32
+            }
+        } else if i > 1997 {
+            weight = 0
+            if i < 2006 {
+                weight = (2005 - i) as i32
+            }
+        }
+        for ch in 0..2 {
+            let at = 44 + 6 * i + 3 * ch
+            let a = pcm24(base, at)
+            let b = pcm24(donor, at)
+            let mixed = pcm24(data, at)
+            let diff = mixed * 8 - a * (8 - weight) - b * weight
+            if a >= 0 || b <= 0 || diff < -16 || diff > 16 {
+                return false
+            }
+            if (weight == 0 && mixed != a) || (weight == 8 && mixed != b) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func comp_session(initial: []u8) -> i32 uses /net:rw {
+    let group = b"/api/v1/takes?r=1&at=96000&channels=2"
+    let media = b"application/octet-stream"
+    var pair: [17728]u8
+    if !make_pair(pair) {
+        return 114
+    }
+    if !exchange(group, pair, b"audio/wav", 415, true) || !exchange(b"/api/v1/takes?r=1&at=96000&channels=3", pair, media, 422, true) || !exchange(b"/api/v1/takes?r=1&at=96000&channels=2&channels=2", pair, media, 400, true) {
+        return 115
+    }
+    if !exchange(group, pair[..17726], media, 400, true) || !wav.Header(pair[8864..], 1, 48000) || !exchange(group, pair, media, 422, false) {
+        return 116
+    }
+    pair[8864] = 0
+    if !exchange(group, pair, media, 422, false) || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) || !state(b"", 200, b"1", b"false", b"false") {
+        return 117
+    }
+    if !make_pair(pair) || !exchange(group, pair, media, 200, false) || !field(b"revision", b"2") || !exchange(group, pair, media, 409, true) {
+        return 118
+    }
+    if !clip_fields(b"/api/v1/timeline?r=2", "2", 3, "96000", "100800", "0", "4410") || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("track take2 audio") {
+        return 119
+    }
+    var placed: [8192]u8
+    let n = text.Put(placed, 0, body())
+    if n > placed.len || !state(b"action=undo&revision=2", 200, b"3", b"false", b"true") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) || !state(b"action=redo&revision=3", 200, b"4", b"true", b"false") {
+        return 120
+    }
+    var donor: [12086]u8
+    var base: [12086]u8
+    if !state(b"action=solo&track=4&revision=4", 200, b"5", b"true", b"false") || !send(b"/export.wav?r=5&start=97000&end=99007", b"", 200) || text.Put(donor, 0, body()) != donor.len {
+        return 121
+    }
+    if !state(b"action=reset_mix&revision=5", 200, b"6", b"true", b"false") || !state(b"action=solo&track=3&revision=6", 200, b"7", b"true", b"false") || !send(b"/export.wav?r=7&start=97000&end=99007", b"", 200) || text.Put(base, 0, body()) != base.len {
+        return 122
+    }
+    if !send(b"/api/v1/score", b"action=comp&revision=7&track=4&over=3&start=97001", 400) || !send(b"/api/v1/score", b"action=comp&revision=7&track=4&over=3&start=97001&end=99006&fade=2&fade=3", 400) {
+        return 123
+    }
+    if !state(b"action=comp&revision=7&track=4&over=4&start=97001&end=99006", 422, b"7", b"true", b"false") || !state(b"action=comp&revision=7&track=4&over=3&start=97001&end=100801", 422, b"7", b"true", b"false") {
+        return 124
+    }
+    let pick = b"action=comp&revision=7&track=4&over=3&start=97001&end=99006&fade=8"
+    if !state(pick, 200, b"8", b"true", b"false") || !state(pick, 409, b"8", b"true", b"false") || !comp_fields() || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("mute = on") {
+        return 125
+    }
+    if !state(b"action=solo&track=3&revision=8", 200, b"9", b"true", b"false") || !state(b"action=solo&track=5&revision=9", 200, b"10", b"true", b"false") || !comp_audio(base, donor) {
+        return 126
+    }
+    if !state(b"action=undo&revision=10", 200, b"11", b"true", b"true") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), placed[..n]) || !state(b"action=redo&revision=11", 200, b"12", b"true", b"false") {
+        return 127
+    }
+    if !state(b"action=fade&track=3&revision=12&fade=4", 422, b"12", b"true", b"false") || !state(b"action=fade&track=5&revision=12&fade=0", 200, b"13", b"true", b"false") || !state(b"action=fade&track=5&revision=13&fade=0", 200, b"13", b"true", b"false") {
+        return 128
+    }
+    if !state(b"action=return_take&track=4&revision=13", 200, b"14", b"true", b"false") || !state(b"action=park&track=4&revision=14", 200, b"15", b"true", b"false") {
+        return 129
+    }
+    return more_inputs()
+}
+
+func more_inputs() -> i32 uses /net:rw {
+    let media = b"application/octet-stream"
+    var inputs: [1376]u8
+    for i in 0..8 {
+        let channel = inputs[i * 172..(i + 1) * 172]
+        if !wav.Header(channel, 1, 48000) || !wav.Sample(channel[44..], 0, (100 + i) as i16) {
+            return 130
+        }
+    }
+    if !exchange(b"/api/v1/takes?r=15&at=97000&channels=4&in=8&out=60&length=50&over=3", inputs[..688], media, 400, true) {
+        return 131
+    }
+    if !exchange(b"/api/v1/takes?r=15&at=97000&channels=4&in=8&out=60&length=50", inputs[..688], media, 200, false) || !field(b"revision", b"16") {
+        return 132
+    }
+    if !send(b"/score.cicada", b"", 200) || !body().as_str().contains("track take7 audio") || !body().as_str().contains("punch_length = 50frames") {
+        return 133
+    }
+    if !state(b"action=undo&revision=16", 200, b"17", b"true", b"true") || !send(b"/score.cicada", b"", 200) || body().as_str().contains("track take4 audio") {
+        return 134
+    }
+    if !exchange(b"/api/v1/takes?r=17&at=97000&channels=8", inputs, media, 200, false) || !field(b"revision", b"18") || !clip_fields(b"/api/v1/timeline?r=18", "18", 13, "97000", "97064", "0", "64") {
+        return 135
+    }
+    if !exchange(b"/api/v1/takes?r=18&at=97000&in=0&out=64&length=64&fade=3", inputs[..172], b"audio/wav", 400, true) {
+        return 136
+    }
+    if !exchange(b"/api/v1/takes?r=18&at=97000&in=0&out=64&length=64&over=3&fade=3", inputs[..172], b"audio/wav", 200, false) || !field(b"revision", b"19") || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("crossfade = 3frames") {
+        return 137
+    }
+    return 0
+}
