@@ -124,6 +124,10 @@ func MixResponse(fd: i32, action: &Action, file: &ScoreFile) -> bool uses /net:r
     if status != 200 {
         return Problem(fd, status, reason.bytes())
     }
+    return RedirectWindow(fd, action)
+}
+
+func RedirectWindow(fd: i32, action: &Action) -> bool uses /net:rw {
     // Rebuild the location from checked integers. Keep this tab's selection
     // and loop while refreshing all player, export and mix report URLs.
     var head: [768]u8
@@ -140,13 +144,22 @@ func MixResponse(fd: i32, action: &Action, file: &ScoreFile) -> bool uses /net:r
             at = text.Put(head[..], at, b"&loop=1")
         }
     }
-    at = text.Put(head[..], at, b"#mixer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    if IsTakeEdit(action.Op) {
+        at = text.Put(head[..], at, b"#takes")
+    } else {
+        at = text.Put(head[..], at, b"#mixer")
+    }
+    at = text.Put(head[..], at, b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
     return at <= head.len && Send(fd, head[..at])
 }
 
 func mix_form(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
     w.Write(b"<form method='post' action='/edit'>")
     revision_field(w)
+    window_field(w, window)
+}
+
+func window_field(w: &mut http.ChunkWriter, window: &Selection) uses /net:rw {
     if window.Stop != 0 {
         w.Write(b"<input type='hidden' name='window' value='start=")
         w.WriteU64(window.Start as u64)

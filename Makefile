@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := c9c374ecb24f6aa23b0f8fae2e7b3f668622fb43
+KUDA_COMPILER_REV := afa5d183ca475f1a62cf3e5866dc33cca56a6eb6
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -461,6 +461,9 @@ test-kuda-studio: build-kuda
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --limits; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --loop; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer -- "$(STUDIO_TEST_PORT)"; \

@@ -13,7 +13,7 @@ import (
 // Only offer targets whose audio intersects the selected interval.
 func punch_controls(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw {
     if end <= start {
-        w.Write(b"<p>To punch in, set a frame or bar range first.</p>")
+        w.Write(b"<p>Set a frame or bar range to punch in or record a loop.</p>")
         return
     }
     w.Write(b"<div class='punch'><button type='button' data-punch data-punch-start='")
@@ -25,7 +25,8 @@ func punch_controls(w: &mut http.ChunkWriter, start: usize, end: usize) uses /ne
     w.Write(b" &ndash; ")
     w.WriteU64(end as u64)
     w.Write(b"</span><label><input type='checkbox' data-punch-compensate disabled> Use measured delay</label></div>")
-    w.Write(b"<p>Starts playback at the selection and stops recording at its end. Use headphones to keep the backing track out of the microphone.</p>")
+    w.Write(b"<p>Punch in plays the selection once. Use headphones to keep the backing track out of the microphone.</p>")
+    loop_controls(w, start, end)
 }
 
 func punch_targets(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw {
@@ -47,15 +48,16 @@ func punch_targets(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net
         w.Write(b" in range</option>")
     }
     if any {
-        w.Write(b"</select></label><label hidden data-fade-box>Crossfade (frames)<input type='number' data-fade min='0' max='4294967295' step='1' value='240' required></label>")
+        w.Write(b"</select></label>")
     }
 }
 
 func recorder_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: usize) uses /net:rw {
     w.Write(b"<details class='recorder' hidden data-shimu-record data-capture='/capture.js'><summary>Record audio <span role='status'></span></summary>")
     w.Write(b"<div class='take-controls'><label>Audio input<select data-device><option value=''>Default input</option></select></label>")
-    w.Write(b"<label>Tracks<select data-channels><option value='1'>1 · Mono</option><option value='2'>2 · Inputs 1–2</option><option value='4'>4 · Inputs 1–4</option><option value='8'>8 · Inputs 1–8</option></select></label>")
+    track_count(w)
     w.Write(b"<button type='button' data-start>Record</button><button type='button' data-stop disabled>Stop</button><button type='button' data-cancel disabled>Cancel</button></div>")
+    route_controls(w, frames > 0)
     if frames > 0 {
         punch_controls(w, start, end)
     }
@@ -74,6 +76,7 @@ func recorder_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: 
         if end > start {
             punch_targets(w, start, end)
         }
+        w.Write(b"<label hidden data-link-box><input type='checkbox' data-apply-targets checked> Replace selected tracks in range</label><label hidden data-fade-box>Crossfade (frames)<input type='number' data-fade min='0' max='4294967295' step='1' value='240' required></label>")
         w.Write(b"<button type='button' data-cursor>Use playhead</button><button type='button' hidden data-adjust>Subtract delay</button><button type='button' data-submit>Place on timeline</button><span data-result aria-live='polite'></span></div>")
         w.Write(b"<p>Placement sends the original WAV to this local session. A punch keeps the input lead-in in the WAV and plays only the recorded range.</p>")
     }
@@ -82,12 +85,11 @@ func recorder_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: 
     w.Write(b"<details class='wire'><summary>Wired loopback</summary><p>Connect the default output to a line input on the selected interface. Turn off direct monitoring and pause playback.</p>")
     w.Write(b"<div class='calibrate'><label>Return channel<input type='number' data-loop-input min='1' max='8' step='1' value='1' required></label><button type='button' data-calibrate-wired>Measure wired loopback</button></div></details>")
     w.Write(b"<p>Both checks play three quiet pulses and discard the input. For an acoustic check, pause playback and place the microphone near the speaker.</p></details><script defer src='/record.js'></script>")
-    if frames > 0 {
-        w.Write(b"<script defer src='/placement.js'></script>")
-    }
+    w.Write(b"<script defer src='/placement.js'></script>")
 }
 
 func recorder_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    routing_styles(w)
     w.Write(b".recorder .wire{margin-top:12px}.recorder .wire summary{font-size:14px;color:var(--mint)}.recorder .wire input{width:96px;margin-top:4px}.recorder select[data-review-channel]:not([hidden]){display:block;max-width:100%;margin-top:12px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:15px}.recorder .wire .calibrate{align-items:end;margin-top:4px}.recorder .wire label{font-size:14px}\n")
     w.Write(b".punch{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-top:14px}.punch span{color:var(--dim);font:13px var(--mono)}.punch label{display:flex;gap:7px;align-items:center;font-size:14px}.punch input{width:17px;height:17px;accent-color:var(--mint)}.punch button{background:#ffad97;color:#341b14;min-height:42px;width:auto;padding:8px 16px;font-size:15px}.place-take select{display:block;max-width:100%;height:42px;font:15px system-ui;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;margin-top:4px;padding:6px}.place-take [data-punch-mix]{max-width:100%;min-width:0}\n")
     w.Write(b".calibrate,.place-take{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;margin-top:14px}.recorder .calibrate button,.place-take button{width:auto;min-height:42px;padding:8px 14px;background:transparent;color:var(--mint);font-size:14px;border:1px solid #526759}.place-take{align-items:end}.place-take label{min-width:0}.place-take input{max-width:175px;margin-top:4px}.place-take [data-submit]{background:var(--mint);color:var(--bg)}.place-take [data-result]:not(:empty){flex-basis:100%;color:var(--amber)}.calibrate output{overflow-wrap:anywhere}.recorder button:disabled{cursor:default;opacity:.55}\n")

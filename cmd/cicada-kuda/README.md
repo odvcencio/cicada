@@ -5,8 +5,8 @@ the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. The browser can play the mix directly or route it
 through Shimu's WebAssembly monitor. Both editors can record up to eight
-inputs on one interface. In the score editor you can trim a take, punch in
-a replacement or comp a performance from several recordings. Save the
+inputs on one interface. In the score editor you can route each input,
+record a loop into take lanes, trim a take or comp a performance. Save the
 original WAVs alongside the score to keep every edit reversible.
 
 ## Build and run
@@ -125,8 +125,8 @@ export also work with scripts disabled.
 1. Open Studio on the loopback address it prints. Expand **Record audio**
    in the score or clip editor. You need a browser with microphone access,
    Web Audio and AudioWorklet support.
-2. Choose one audio interface and set **Tracks** to mono, 2, 4 or 8.
-   Press **Record** and grant access. Each numbered input becomes a mono
+2. Choose one audio interface and set **Tracks** to 1 through 8.
+   Press **Record** and grant access. Each selected input becomes a mono
    track on the same clock. Studio stops if the browser cannot supply the
    requested channels. The recorder never routes the input to the speakers.
 3. Watch the input peak and elapsed time. **Dropped** counts frames
@@ -139,6 +139,23 @@ export also work with scripts disabled.
 5. Choose each input to review it and use **Download WAV** to keep a
    local copy. **Discard take** releases the whole group. Open a downloaded
    WAV with `./build/cicada-kuda studio /path/to/input-1.wav`.
+
+### Route inputs to tracks
+
+Open **Input routing**. Each row produces one mono WAV. For example,
+choose two tracks and set the sources to input 6 and input 2. The first
+track gets input 6, the second gets input 2. The browser must expose
+at least six discrete inputs on that interface. **Auto mono** uses the
+browser's mono mix. Select a numbered input to isolate that channel.
+
+- **New track** keeps the existing mix. To replace a passage, select an
+  unmuted original recording as the destination. The new recording plays
+  over it where the two overlap. Use each source and destination once.
+- Under **Recorded takes**, expand **Recording input** on an original
+  track and choose **Set input** to save a preference in the score. Choosing that destination
+  in the recorder recalls the preference. This never changes recorded audio.
+- Review the result before placing it. Clear **Replace selected tracks in
+  range** to place the whole group as independent tracks instead.
 
 ### Measure round-trip latency
 
@@ -166,7 +183,7 @@ routing and signal level. Measure again after changing the audio path.
    After a successful measurement you can subtract the displayed delay
    in project frames. Studio never shifts the start automatically.
 3. Choose **Place on timeline** for mono or **Place 2 tracks** for a
-   pair. Studio sends the selected group to the local session in input
+   pair. Studio sends the group to the local session in routing row
    order. All tracks start at the same frame and share one undo step.
    The review selector only changes which input you hear or download.
    Choose **Solo** to hear a track alone or **Trim & move** to move it.
@@ -218,7 +235,8 @@ still includes everything outside the audible range.
    audio captured for delay compensation. Check the displayed punch range.
    For mono, choose **Layer with existing tracks** or replace an
    overlapping take and set the crossfade. **Place punch** sends the WAV
-   to the local session. A multitrack punch layers all inputs together.
+   to the local session. A multitrack punch layers new
+   tracks unless you chose replacement destinations under **Input routing**.
 5. Mute a replacement to hear the earlier performance. The blend happens
    before effects, so a tail can still ring out. **Undo** removes the
    placement in one step.
@@ -226,6 +244,28 @@ still includes everything outside the audible range.
 Studio aligns playback and capture using the browser's clocks. Audition
 the result before saving, especially after changing devices. Use
 **Trim & move** for a final adjustment.
+
+### Record a loop and choose a pass
+
+1. Select a passage with **Set range** or **Set bars**. Wait for the
+   player to load. Under **Record audio**, set the inputs and **Passes**
+   (2–8). If you measured the current route, you can use its delay.
+2. Choose **Record loop**. Shimu loads the backing passage once and repeats
+   it on the capture clock. The progress indicator shows the current pass.
+   **Cancel** discards everything. **Stop** keeps complete passes only.
+3. Review the continuous WAV for each input. Choose **Place 3 passes**
+   for a three-pass take. Each input uses one track and one original WAV.
+   Studio selects the last complete pass. With just one complete pass,
+   the result is a single punch. The WAV can include lead-in and an
+   unfinished pass, even though neither plays in the mix.
+4. In **Take lanes**, choose **Use pass** to switch the whole track.
+   To borrow a phrase, select the range and press **Comp selection** on
+   a different pass. The new section keeps that pass's audio even if you
+   later switch the main pass. **Undo** reverses one choice at a time.
+
+The five-minute and 16-million-sample limits include all passes, tracks
+and lead-in. Choose a shorter range or fewer passes if the group cannot
+fit. For a loop, use the lane controls in place of trimming the full WAV.
 
 ### Comp a performance from several takes
 
@@ -409,8 +449,8 @@ recording returns 422. On the timeline, `take.sha256`, `source_rate` and
 are project frames. Fetch `/api/v1/takes/<sha256>.wav?r=N` for the
 original. Only recordings used by the active score are available.
 
-For 2, 4 or 8 synchronized inputs, concatenate the complete mono WAVs
-in input order. Use the same sample rate, frame count and 44-byte header
+For 2 through 8 synchronized inputs, concatenate the complete mono WAVs
+in routing row order. Use the same sample rate, frame count and 44-byte header
 format for every input. A rejected group leaves the score unchanged.
 
 ```sh
@@ -418,6 +458,17 @@ cat input-1.wav input-2.wav | curl -fsS -H "Origin: $base" \
   -H 'Content-Type: application/octet-stream' --data-binary @- \
   "$base/api/v1/takes?r=1&at=96000&channels=2"
 ```
+
+Use `routes` to name each WAV's physical input (1–8) in order. Without
+`routes`, groups support 2, 4 or 8 inputs in their original order. For
+one discrete input, use `audio/wav` and `routes=6` without `channels`.
+
+With `targets`, each destination is a **one-based** track number, where
+zero creates an independent track. For example, `routes=6,2&targets=4,0`
+replaces the overlapping part of the fourth track with input 6 and
+places input 2 on a new track. Omit `targets` to create only independent
+tracks. Do not combine `targets` and `over`. A malformed list, a repeated
+input or destination, or a non-overlapping target rejects the group.
 
 To trim a take, use its zero-based timeline track and the current revision.
 This example keeps source frames 10 through 8799 on the fourth track.
@@ -447,6 +498,32 @@ and `fade` to layer the punch. A group punch uses `channels`, `in`, `out`
 and `length` for all inputs. Keep `r` and `at` first. A missing endpoint
 or duplicate field returns 400. An invalid target or a punch past the
 score end returns 422.
+
+For a loop, add `passes=2` through `passes=8` to a punch request.
+`length` is one pass in 48 kHz project frames. In each WAV the source
+interval must span exactly `passes × ceil(length × source_rate / 48000)`
+frames. Round each pass separately. At 44.1 kHz, three 4,801-frame passes
+use 13,233 source frames. This example skips seven lead-in frames.
+
+```sh
+cat input-8.wav input-3.wav | curl -fsS -H "Origin: $base" \
+  -H 'Content-Type: application/octet-stream' --data-binary @- \
+  "$base/api/v1/takes?r=1&at=96000&channels=2&routes=8,3&in=7&out=13240&length=4801&passes=3"
+```
+
+In the score, `loop_passes` counts the complete passes, `loop_pass`
+selects one and `trim_in` to `trim_out` spans them all. On the timeline,
+the take's trim points identify the active pass. The `lanes` array lists
+all source intervals with one-based pass numbers. The optional
+`input_channel` is the track's preferred input.
+
+Send these forms to `/api/v1/score` using the current revision. As with
+other score edits, `track` and `over` are **zero-based**.
+
+- `action=lane&revision=2&track=3&pass=2` selects pass 2.
+- `action=route&revision=3&track=3&input=4` saves input 4.
+- `action=comp&revision=4&track=3&over=3&pass=1&start=96100&end=96200&fade=0`
+  replaces just those 100 frames with pass 1, keeping pass 2 elsewhere.
 
 To comp, use `track` for the alternate and `over` for the main recording.
 Both recordings must cover the range from `start` up to but excluding
@@ -580,7 +657,9 @@ the first mixed frame, undo, redo and rejected requests. The trim and
 punch tests check both sides of the cut, the replacement samples, the
 duration cap and restoration on mute. A group test checks 2, 4 and 8
 inputs, rejection of a malformed second WAV, atomic undo, comp selection
-and both edges of a crossfade. Studio also tests rollback at 64 recordings
+and both edges of a crossfade. Loop tests cover routed channels, fractional
+pass lengths, same-track comps, incomplete passes and undo. Studio also
+tests rollback at 64 recordings
 and 32 tracks. Separate sessions check that a conflicting WAV survives
 a failed save and that a saved take reopens in place. These tests never
 open the microphone.

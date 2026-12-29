@@ -1,0 +1,74 @@
+// The order of the rows is also the order of the WAVs in one placement.
+// A linked destination is a new replacement track over the original take.
+pkg cicada.studio
+
+import (
+    cicada.schedule
+    std.http
+)
+
+func track_count(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b"<label>Tracks<select data-channels><option value='1'>1 &middot; Mono</option>")
+    for n in 2..9 {
+        w.Write(b"<option value='")
+        w.WriteU64(n as u64)
+        w.Write(b"'>")
+        w.WriteU64(n as u64)
+        w.Write(b" tracks</option>")
+    }
+    w.Write(b"</select></label>")
+}
+
+func route_controls(w: &mut http.ChunkWriter, score: bool) uses /net:rw {
+    w.Write(b"<details class='routing'><summary>Input routing</summary><p>Choose a different input for each row. All inputs must belong to the same interface.</p>")
+    for number in 1..9 {
+        w.Write(b"<div class='route-row' data-route-row")
+        if number > 1 {
+            w.Write(b" hidden")
+        }
+        w.Write(b"><strong>Track ")
+        w.WriteU64(number as u64)
+        w.Write(b"</strong><label>Source<select data-route>")
+        if number == 1 {
+            w.Write(b"<option value='0' selected>Auto mono</option>")
+            input_options(w, 0)
+        } else {
+            input_options(w, number)
+        }
+        w.Write(b"</select></label>")
+        if score {
+            w.Write(b"<label>Destination<select data-route-target><option value='0'>New track</option>")
+            for track in 0..schedule.Tracks() {
+                if schedule.TakeHash(track) == "" || schedule.ScoreMuted(track) || schedule.PunchTarget(track) != "" {
+                    continue
+                }
+                w.Write(b"<option value='")
+                w.WriteU64((track + 1) as u64)
+                w.Write(b"' data-preset='")
+                w.WriteU64(schedule.TakeSettings(track).InputChannel as u64)
+                w.Write(b"'>Replace ")
+                w.WriteEsc(schedule.Name(track).bytes())
+                w.Write(b" in range</option>")
+            }
+            w.Write(b"</select></label>")
+        }
+        w.Write(b"</div>")
+    }
+    if score {
+        w.Write(b"<p>Choose a destination to recall its preferred input. Replacements play over the existing take only where they overlap.</p>")
+    }
+    w.Write(b"</details>")
+}
+
+func loop_controls(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw {
+    w.Write(b"<div class='loop-capture'><label>Passes<input type='number' min='2' max='8' value='3' step='1' data-loop-passes required></label><button type='button' data-loop-record data-punch-start='")
+    w.WriteU64(start as u64)
+    w.Write(b"' data-punch-end='")
+    w.WriteU64(end as u64)
+    w.Write(b"'>Record loop</button><output data-loop-progress aria-live='polite'></output></div><p>Record 2–8 passes of the selection. The last complete pass plays first. Switch or comp passes after placement.</p>")
+}
+
+func routing_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".recorder .routing{margin:14px 0;border-top:1px solid var(--line);padding-top:10px}.recorder .routing summary{font-size:14px;color:var(--mint)}.route-row{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-top:9px}.route-row strong{font-size:14px;line-height:42px}.route-row label,.loop-capture label{min-width:0;font-size:13px;color:var(--dim)}.route-row label{flex:1 1 145px}.route-row select,.recorder .loop-capture input{display:block;height:42px;margin-top:4px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px;font-size:15px;width:100%}.recorder .loop-capture input{width:78px}.recorder .loop-capture{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.recorder [data-loop-record]{background:#ffad97;color:#341b14;min-height:42px;width:auto;padding:8px 16px;font-size:15px}.loop-capture output{line-height:42px;color:var(--mint)}.recorder [data-apply-targets]{width:17px;height:17px;vertical-align:middle}.place-take [data-link-box]{max-width:100%;padding-bottom:8px}\n")
+    w.Write(b"@media(max-width:600px){.route-row{gap:6px}.route-row strong{flex-basis:100%;line-height:24px}.route-row label{flex-basis:100%}}\n")
+}

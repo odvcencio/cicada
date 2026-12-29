@@ -10,8 +10,9 @@ func busy(ui: browser.Value, pending: bool) {
     ui.cursor.disabled = pending
     ui.frame.disabled = pending
     ui.adjust.disabled = pending
+    ui.link.disabled = pending
+    ui.fade.disabled = pending
     if ui.over {
-        ui.fade.disabled = pending
         ui.over.disabled = pending
     }
 }
@@ -19,7 +20,7 @@ func busy(ui: browser.Value, pending: bool) {
 // The page lists takes that intersect the original selection. An early
 // stop can finish before one or more of those takes start.
 func punch_targets(ui: browser.Value) {
-    if !ui.over || ui.channels > 1 {
+    if !ui.over || ui.channels > 1 || ui.targets {
         return
     }
     let env = browser.Global()
@@ -38,6 +39,88 @@ func punch_targets(ui: browser.Value) {
     ui.mix.hidden = !any
 }
 
+// Show exactly the rows that will become individual tracks. The first
+// row's automatic setting is the browser mix for mono and input 1 otherwise.
+func show_rows(panel: browser.Value) {
+    let env = browser.Global()
+    let count = env.Number(panel.querySelector("[data-channels]").value)
+    let rows = panel.querySelectorAll("[data-route-row]")
+    var i = 0
+    while i < rows.length {
+        rows[i].hidden = i >= count
+        i += 1
+    }
+    let first = panel.querySelector("[data-route]")
+    if first {
+        var label = "Auto mono"
+        if count > 1 {
+            label = "Input 1 (default)"
+        }
+        first.options[0].textContent = label
+    }
+}
+
+func routes(panel: browser.Value) {
+    let env = browser.Global()
+    show_rows(panel)
+    panel.querySelector("[data-channels]").addEventListener("change", | event: browser.Value | {
+        show_rows(panel)
+    })
+    let targets = panel.querySelectorAll("[data-route-target]")
+    var i = 0
+    while i < targets.length {
+        targets[i].onchange = | event: browser.Value | {
+            let target = event.target
+            let preferred = env.Number(target.options[target.selectedIndex].dataset.preset)
+            if preferred > 0 {
+                let route = target.closest("[data-route-row]").querySelector("[data-route]")
+                route.value = preferred
+                route.dispatchEvent(browser.New(env.Event, "change"))
+            }
+        }
+        i += 1
+    }
+    // Reject repeated destinations before requesting access. A disabled
+    // row keeps its preferences for when the user adds it back.
+    panel.addEventListener("click", | event: browser.Value | {
+        if !event.target.matches("[data-start],[data-punch],[data-loop-record]") {
+            return
+        }
+        let seen = browser.Array()
+        let count = env.Number(panel.querySelector("[data-channels]").value)
+        var j = 0
+        while j < targets.length && j < count {
+            let value = targets[j].value
+            if value != "0" && seen.includes(value) {
+                event.stopImmediatePropagation()
+                panel.querySelector(".routing").open = true
+                panel.querySelector("[role=status]").textContent = "Choose a different destination for each track."
+                targets[j].focus()
+                return
+            }
+            seen.push(value)
+            j += 1
+        }
+    }, true)
+}
+
+func destinations(panel: browser.Value, count: f64) -> str {
+    let targets = panel.querySelectorAll("[data-route-target]")
+    let chosen = browser.Array()
+    var any = false
+    var i = 0
+    while i < count && i < targets.length {
+        let number = targets[i].value
+        any = any || number != "0"
+        chosen.push(number)
+        i += 1
+    }
+    if any {
+        return chosen.join(",")
+    }
+    return ""
+}
+
 func place(ui: browser.Value) {
     let env = browser.Global()
     let at = ui.frame.valueAsNumber
@@ -48,18 +131,33 @@ func place(ui: browser.Value) {
     if ui.channels > 1 {
         url = url + "&channels=" + ui.channels
     }
+    if ui.inputs {
+        url = url + "&routes=" + ui.inputs
+    }
+    var replace = false
+    if ui.targets && ui.link.checked {
+        url = url + "&targets=" + ui.targets
+        replace = true
+    }
     if ui.punch {
         if at != ui.at {
             ui.note.textContent = "Keep the punch at its recorded position."
             return
         }
         url = url + "&in=" + ui.first + "&out=" + ui.end + "&length=" + ui.length
-        if ui.channels == 1 && ui.over && ui.over.value != "" {
-            if !ui.fade.reportValidity() || !env.Number.isSafeInteger(ui.fade.valueAsNumber) {
-                return
-            }
-            url = url + "&over=" + ui.over.value + "&fade=" + ui.fade.valueAsNumber
+        if ui.passes > 1 {
+            url = url + "&passes=" + ui.passes
         }
+        if !ui.targets && ui.channels == 1 && ui.over && ui.over.value != "" {
+            url = url + "&over=" + ui.over.value
+            replace = true
+        }
+    }
+    if replace {
+        if !ui.fade.reportValidity() || !env.Number.isSafeInteger(ui.fade.valueAsNumber) {
+            return
+        }
+        url = url + "&fade=" + ui.fade.valueAsNumber
     }
     let request = browser.Object.{ method: "POST", mode: "same-origin", redirect: "error", body: ui.blob }
     busy(ui, true)
@@ -71,7 +169,11 @@ func place(ui: browser.Value) {
     env.fetch(url, request).then(| response: browser.Value | {
         response.json().then(| state: browser.Value | {
             if response.ok && state.schema == "cicada.studio.score.v1" && state.revision == env.Number(ui.box.dataset.revision) + 1 {
-                env.location.assign("/?r=" + state.revision + "#takes")
+                var next = "/?r=" + state.revision
+                if ui.passes > 1 {
+                    next = next + "&start=" + ui.at + "&end=" + (ui.at + ui.length) + "&loop=1"
+                }
+                env.location.assign(next + "#takes")
                 return
             }
             busy(ui, false)
@@ -87,6 +189,7 @@ func main() {
     if !panel || !player {
         return
     }
+    routes(panel)
     let box = panel.querySelector("[data-place]")
     if !box {
         return
@@ -101,6 +204,11 @@ func main() {
     ui.over = box.querySelector("[data-over]")
     ui.fade = box.querySelector("[data-fade]")
     ui.fadeBox = box.querySelector("[data-fade-box]")
+    ui.linkBox = box.querySelector("[data-link-box]")
+    ui.link = box.querySelector("[data-apply-targets]")
+    ui.link.onchange = | change: browser.Value | {
+        ui.fadeBox.hidden = !ui.link.checked
+    }
     if ui.over {
         ui.over.onchange = | change: browser.Value | {
             ui.fadeBox.hidden = ui.over.value == ""
@@ -121,13 +229,18 @@ func main() {
         ui.frame.value = start
         box.hidden = !ui.blob
         let data = panel.dataset
+        ui.inputs = data.routeMap || ""
+        ui.passes = env.Number(data.loopCount || 0)
+        ui.targets = destinations(panel, ui.channels)
+        ui.linkBox.hidden = !ui.targets
+        ui.link.checked = !!ui.targets
+        ui.fadeBox.hidden = !ui.targets
         ui.punch = panel.hasAttribute("data-punch-at")
         ui.frame.readOnly = ui.punch
         ui.cursor.hidden = ui.punch
         ui.adjust.hidden = true
         if ui.mix {
             ui.mix.hidden = true
-            ui.fadeBox.hidden = true
             ui.over.value = ""
         }
         ui.button.textContent = "Place on timeline"
@@ -157,6 +270,10 @@ func main() {
                 label = "Partial punch"
             }
             ui.note.textContent = label + " from frame " + ui.at + " to " + (ui.at + ui.length) + " (exclusive)."
+            if ui.passes > 1 {
+                ui.button.textContent = "Place " + ui.passes + " passes"
+                ui.note.textContent = "Pass " + ui.passes + " starts active on each track. All complete passes stay available."
+            }
         } else if ui.blob {
             let seconds = env.Number(estimate.dataset.roundtripFrames) / env.Number(estimate.dataset.roundtripRate)
             ui.delay = env.Math.round(seconds * 48000)

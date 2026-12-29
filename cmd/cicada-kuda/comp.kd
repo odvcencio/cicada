@@ -52,13 +52,20 @@ func prepare_comp(action: &studio.Action, file: &studio.ScoreFile) -> str {
     if p.Inherited || p.NameStart >= p.NameEnd || p.NameEnd > src.len || p.HashEnd > src.len || src[p.NameStart..p.NameEnd].as_str() != schedule.Name(track) {
         return "edit this take in its defining score or preset"
     }
+    if action.Window.Stop > file.Frames {
+        return "selection is outside this score"
+    }
+    if action.Op == studio.SelectLane || action.Op == studio.SetInput {
+        return edit_lane(action, &p)
+    }
     if action.Op == studio.FadeTake {
         return set_fade(action, &p)
     }
     var changes: [2]text.Edit
     var count = 0usize
+    let same = action.Op == studio.CompTake && action.Pick.Over == track
     let park = action.Op != studio.ReturnTake
-    if park != schedule.ScoreMuted(track) {
+    if !same && park != schedule.ScoreMuted(track) {
         if p.MuteEnd != 0 {
             var word = b"on"
             if !park {
@@ -79,16 +86,30 @@ func prepare_comp(action: &studio.Action, file: &studio.ScoreFile) -> str {
         if schedule.Tracks() >= 32 {
             return "a comp section needs a free track"
         }
-        if pick.Over == track || schedule.TakeHash(pick.Over) == "" || schedule.ScoreMuted(pick.Over) || schedule.PunchTarget(pick.Over) != "" || p.OverEnd != 0 {
-            return "choose a separate alternate and an unmuted base recording"
+        if pick.HasPass && (pick.Pass < 1 || pick.Pass > p.LoopPasses) {
+            return "choose a recorded loop pass"
+        }
+        if same && (!pick.HasPass || pick.Pass == p.LoopPass) {
+            return "choose a different loop pass for this section"
+        }
+        if schedule.TakeHash(pick.Over) == "" || schedule.ScoreMuted(pick.Over) || (!same && (schedule.PunchTarget(pick.Over) != "" || p.OverEnd != 0)) {
+            return "choose an unmuted base recording"
         }
         if pick.Start >= pick.End || pick.Start < p.At || pick.End > engine.TakeStop(track, 48000) || pick.Start < engine.TakeStart(pick.Over, 48000) || pick.End > engine.TakeStop(pick.Over, 48000) {
             return "both recordings must cover the full comp selection"
         }
         // The new lane reads the same trimmed PCM and advances from the
         // donor's origin. A 44.1 kHz selection can begin between samples.
-        let first = engine.TakeIn(track)
+        var first = engine.TakeIn(track)
         var last = engine.TakeOut(track)
+        if pick.HasPass {
+            let lane = engine.LaneBounds(track, pick.Pass)
+            if lane.End <= lane.First {
+                return "loop pass has no audio"
+            }
+            first = lane.First
+            last = lane.End
+        }
         if p.PunchLength != 0 {
             let limit = first + (((p.PunchLength as u64) * (takes.Rate(hash) as u64) + 47999) / 48000) as usize
             if limit < last {
@@ -105,6 +126,38 @@ func prepare_comp(action: &studio.Action, file: &studio.ScoreFile) -> str {
         count += 1
     }
     if !editor.SpliceMany(action.Revision, changes[..count]) {
+        return editor.Error()
+    }
+    return ""
+}
+
+// Both selections change a single numeric token. Inserting a new input
+// assignment leaves the audio, trim, and other settings unchanged.
+func edit_lane(action: &studio.Action, p: &schedule.TakePlacement) -> str {
+    var value: [64]u8
+    var start = p.PassStart
+    var end = p.PassEnd
+    var next = action.Pick.Pass
+    var n = 0usize
+    if action.Op == studio.SetInput {
+        next = action.Pick.Input
+        if next < 1 || next > 8 || p.CompEnd != 0 || p.OverEnd != 0 {
+            return "choose input 1 through 8 on an original recording"
+        }
+        start = p.InputStart
+        end = p.InputEnd
+        if end == 0 {
+            start = p.AtEnd
+            end = start
+            n = integer_setting(value, 0, b"input_channel", next)
+        }
+    } else if next < 1 || next > p.LoopPasses || end == 0 {
+        return "choose a complete loop pass"
+    }
+    if n == 0 {
+        n = (text.FormatU64(next as u64, value[..]) ?? b"").len
+    }
+    if !editor.Splice(action.Revision, start, end, value[..n]) {
         return editor.Error()
     }
     return ""

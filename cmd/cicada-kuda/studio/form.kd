@@ -146,6 +146,12 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"return_take") {
                     action.Op = ReturnTake
                 }
+                if text.Equal(digits[..n], b"lane") {
+                    action.Op = SelectLane
+                }
+                if text.Equal(digits[..n], b"route") {
+                    action.Op = SetInput
+                }
                 if action.Op == 0 { action.Op = mix_op(digits[..n].as_str()) }
                 if action.Op == 0 {
                     return 400
@@ -187,8 +193,12 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     if !comp && action.Pick.HasFade != (action.Op == FadeTake) {
         return 400
     }
+    if (!comp && action.Pick.HasPass != (action.Op == SelectLane)) || action.Pick.HasInput != (action.Op == SetInput) {
+        return 400
+    }
     let needs_track = IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
-    if have_track != needs_track || (action.Window.Stop != 0 && !IsMixAction(action.Op)) {
+    let keep_window = IsMixAction(action.Op) || action.Op == SelectLane || action.Op == SetInput || (comp && action.Pick.HasPass)
+    if have_track != needs_track || (action.Window.Stop != 0 && !keep_window) {
         return 400
     }
     if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1 || action.Op == 5) {

@@ -1,0 +1,148 @@
+// Loop passes share the same WAV. Only the active pass feeds the track.
+// A comp can borrow a phrase from any other pass without switching it.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    std.http
+)
+
+func input_options(w: &mut http.ChunkWriter, chosen: usize) uses /net:rw {
+    for input in 1..9 {
+        w.Write(b"<option value='")
+        w.WriteU64(input as u64)
+        w.Write(b"'")
+        if input == chosen {
+            w.Write(b" selected")
+        }
+        w.Write(b">Input ")
+        w.WriteU64(input as u64)
+        w.Write(b"</option>")
+    }
+}
+
+func lane_peaks(w: &mut http.ChunkWriter, track: usize, bounds: &engine.TakeBounds) uses /net:rw {
+    let peaks = takes.WindowPeaks(track, schedule.TakeHash(track), bounds.First, bounds.End)
+    if peaks.len != 256 {
+        return
+    }
+    w.Write(b"<svg aria-hidden='true' viewBox='0 0 192 32' preserveAspectRatio='none'><path d='")
+    for i in 0..64 {
+        var peak = 0usize
+        for j in 0..4 {
+            let v = peaks[i * 4 + j] as usize
+            if v > peak {
+                peak = v
+            }
+        }
+        let amp = 1 + 14 * peak / 32768
+        w.WriteByte(77)
+        w.WriteU64((1 + i * 3) as u64)
+        w.WriteByte(32)
+        w.WriteU64((16 - amp) as u64)
+        w.WriteByte(86)
+        w.WriteU64((16 + amp) as u64)
+    }
+    w.Write(b"'/></svg>")
+}
+
+func lane_controls(w: &mut http.ChunkWriter, track: usize, window: &Selection) uses /net:rw {
+    let p = schedule.TakeSettings(track)
+    if p.Inherited || p.CompEnd != 0 {
+        return
+    }
+    if p.LoopPasses > 0 {
+        w.Write(b"<div class='lanes' data-lanes='")
+        w.WriteU64(track as u64)
+        w.Write(b"'><h3>Take lanes</h3>")
+        let selectable = !schedule.ScoreMuted(track) && window.Start >= p.At && window.Stop > window.Start && window.Stop <= engine.TakeStop(track, 48000)
+        if !selectable {
+            w.Write(b"<p>Set a range inside the unmuted take to comp part of another pass.</p>")
+        }
+        for pass in 1..p.LoopPasses + 1 {
+            let bounds = engine.LaneBounds(track, pass)
+            if pass == p.LoopPass {
+                w.Write(b"<div class='lane current'>")
+            } else {
+                w.Write(b"<div class='lane'>")
+            }
+            w.Write(b"<strong>Pass ")
+            w.WriteU64(pass as u64)
+            w.Write(b"</strong>")
+            lane_peaks(w, track, &bounds)
+            if pass == p.LoopPass {
+                w.Write(b"<span>Active</span>")
+            } else {
+                comp_form(w, track, b"data-switch")
+                window_field(w, window)
+                hidden_number(w, b"pass", pass)
+                w.Write(b"<button name='action' value='lane'>Use pass ")
+                w.WriteU64(pass as u64)
+                w.Write(b"</button></form>")
+                if selectable {
+                    comp_form(w, track, b"data-pick")
+                    window_field(w, window)
+                    hidden_number(w, b"pass", pass)
+                    hidden_number(w, b"over", track)
+                    hidden_number(w, b"start", window.Start)
+                    hidden_number(w, b"end", window.Stop)
+                    hidden_number(w, b"fade", 240)
+                    w.Write(b"<button name='action' value='comp'>Comp selection</button></form>")
+                }
+            }
+            w.Write(b"</div>")
+        }
+        w.Write(b"</div>")
+    }
+    if p.OverEnd != 0 {
+        return
+    }
+    w.Write(b"<details class='take-input'><summary>Recording input")
+    if p.InputChannel > 0 {
+        w.Write(b" &middot; ")
+        w.WriteU64(p.InputChannel as u64)
+    }
+    w.Write(b"</summary>")
+    comp_form(w, track, b"data-input-track")
+    window_field(w, window)
+    w.Write(b"<label>Preferred input<select name='input'>")
+    input_options(w, p.InputChannel)
+    w.Write(b"</select></label><button name='action' value='route'>Set input</button></form><p>Choosing this destination under Input routing recalls its preferred input. Changing it leaves existing audio untouched.</p></details>")
+}
+
+func lane_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+    let p = schedule.TakeSettings(track)
+    if p.InputChannel != 0 {
+        w.Write(b",\"input_channel\":")
+        w.WriteU64(p.InputChannel as u64)
+    }
+    if p.LoopPasses == 0 {
+        return
+    }
+    w.Write(b",\"loop_passes\":")
+    w.WriteU64(p.LoopPasses as u64)
+    w.Write(b",\"loop_pass\":")
+    w.WriteU64(p.LoopPass as u64)
+    w.Write(b",\"lanes\":[")
+    for pass in 1..p.LoopPasses + 1 {
+        let bnd = engine.LaneBounds(track, pass)
+        if pass > 1 {
+            w.WriteByte(44)
+        }
+        w.Write(b"{\"pass\":")
+        w.WriteU64(pass as u64)
+        w.Write(b",\"trim_in\":")
+        w.WriteU64(bnd.First as u64)
+        w.Write(b",\"trim_out\":")
+        w.WriteU64(bnd.End as u64)
+        w.WriteByte(125)
+    }
+    w.WriteByte(93)
+}
+
+func lane_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".placed .lanes{margin:0 20px 12px}.lanes h3{font-size:14px;margin:0 0 8px}.placed .lanes p,.placed .take-input p{margin:6px 0}.lane{display:grid;grid-template-columns:68px minmax(72px,1fr) 116px 174px;align-items:center;gap:10px;padding:6px 12px;border-left:3px solid var(--line);font-size:14px}.lane+.lane{border-top:1px solid var(--line)}.lane svg{width:100%;height:30px;stroke:var(--dim);stroke-width:1.5px}.lane.current{border-color:var(--mint);background:#19332c;color:var(--mint)}.lane.current svg{stroke:var(--mint)}.lane.current span{text-align:center;font-weight:650}.lane button{width:100%}.placed .take-input{margin:0 20px 12px}.take-input summary{font-size:14px;color:var(--mint)}.take-input form{margin-top:8px;flex-wrap:wrap;align-items:end}.take-input label{color:var(--dim);font-size:14px}.take-input select{display:block;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;height:42px;padding:6px 12px;margin-top:4px}\n")
+    w.Write(b"@media(max-width:690px){.placed .lanes,.placed .take-input{margin-inline:14px}.lane{grid-template-columns:64px minmax(80px,1fr);padding:9px;gap:6px}.lane form{grid-column:1/-1}.lane.current span{grid-column:1/-1;text-align:left}}\n")
+}

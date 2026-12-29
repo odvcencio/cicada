@@ -77,9 +77,20 @@ func write_lane(mut extra: []mut u8, pos: usize, ordinal: usize, hash: str, plac
         n = text.Put(extra, n, b"\n  punch_length = ")
         n = frame_literal(extra, n, place.Length)
     }
-    if place.Replace {
+    if place.Passes != 0 {
+        n = integer_setting(extra, n, b"loop_passes", place.Passes)
+        n = integer_setting(extra, n, b"loop_pass", place.Passes)
+    }
+    if place.Routes[ordinal] != 0 {
+        n = integer_setting(extra, n, b"input_channel", place.Routes[ordinal] as usize)
+    }
+    var target = place.Target
+    if place.Targets[ordinal] != 0 {
+        target = (place.Targets[ordinal] as usize) - 1
+    }
+    if place.Replace || place.Targets[ordinal] != 0 {
         n = text.Put(extra, n, b"\n  punch_over = \"")
-        n = text.Put(extra, n, schedule.Name(place.Target).bytes())
+        n = text.Put(extra, n, schedule.Name(target).bytes())
         n = text.Put(extra, n, b"\"")
         if place.Comp {
             n = text.Put(extra, n, b"\n  comp_offset = ")
@@ -102,7 +113,7 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
             reason = "the score has changed. Download the take before reloading"
         }
         if place.Status == 422 {
-            reason = "check the take range, input count, 32-track limit and replacement target"
+            reason = "check the take range, input routes, pass count, 32-track limit and replacement targets"
         }
         if place.Status == 413 {
             reason = "recording exceeds 16 million samples across all inputs"
@@ -138,6 +149,11 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
             studio.ScoreState(fd, &session.File, 422, "recording does not cover the requested frames")
             return
         }
+    }
+    let issue = check_capture(&place, (width - 44) / 2, rate)
+    if issue != "" {
+        studio.ScoreState(fd, &session.File, 422, issue)
+        return
     }
     let mark = takes.Mark()
     var extra: [4096]u8

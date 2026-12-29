@@ -1,0 +1,40 @@
+// Routes are one-based input channels in WAV order. Targets are track
+// numbers in score order (one-based), with zero for an independent track.
+pkg cicada.studio
+
+import cicada.schedule
+
+func valid_routes(place: &Placement, routes: usize, targets: usize) -> bool {
+    let count = place.Channels
+    if (routes != 0 && routes != count) || (targets != 0 && targets != count) {
+        return false
+    }
+    // Unmapped groups use the original mono, pair, four or eight layout.
+    if routes == 0 && count != 1 && count != 2 && count != 4 && count != 8 {
+        return false
+    }
+    var linked = false
+    for i in 0..count {
+        let input = place.Routes[i]
+        let number = place.Targets[i]
+        if routes != 0 && (input < 1 || input > 8) {
+            return false
+        }
+        if number > 0 {
+            if number > schedule.Tracks() as u64 {
+                return false
+            }
+            let track = (number as usize) - 1
+            if schedule.TakeHash(track) == "" || schedule.ScoreMuted(track) || schedule.PunchTarget(track) != "" {
+                return false
+            }
+            linked = true
+        }
+        for j in 0..i {
+            if (routes != 0 && input == place.Routes[j]) || (number != 0 && number == place.Targets[j]) {
+                return false
+            }
+        }
+    }
+    return targets == 0 || linked
+}

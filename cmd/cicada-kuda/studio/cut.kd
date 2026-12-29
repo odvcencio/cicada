@@ -21,8 +21,12 @@ const ParkTake: u32 = 15
 
 const ReturnTake: u32 = 16
 
+const SelectLane: u32 = 17
+
+const SetInput: u32 = 18
+
 func IsTakeEdit(op: u32) -> bool {
-    return op >= TrimTake && op <= ReturnTake
+    return op >= TrimTake && op <= SetInput
 }
 
 struct Pick {
@@ -34,6 +38,10 @@ struct Pick {
     HasEnd: bool,
     HasOver: bool,
     HasFade: bool,
+    Pass: usize,
+    Input: usize,
+    HasPass: bool,
+    HasInput: bool,
 }
 
 func pick_field(pick: &mut Pick, key: str, n: usize) -> bool {
@@ -49,6 +57,12 @@ func pick_field(pick: &mut Pick, key: str, n: usize) -> bool {
     } else if key == "fade" && !pick.HasFade {
         pick.Fade = n
         pick.HasFade = true
+    } else if key == "pass" && !pick.HasPass {
+        pick.Pass = n
+        pick.HasPass = true
+    } else if key == "input" && !pick.HasInput {
+        pick.Input = n
+        pick.HasInput = true
     } else {
         return false
     }
@@ -96,6 +110,8 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
     let invalid = Placement.{ Status: 422 }
     var place: Placement
     var fade = false
+    var routes = 0usize
+    var targets = 0usize
     var pos = 0usize
     while pos < query.len {
         let end = web.Find(query, pos, 38)
@@ -104,7 +120,25 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
             return bad
         }
         let key = query[pos..eq].as_str()
-        let n = frame_number(query[eq + 1..end])
+        let value = query[eq + 1..end]
+        if key == "routes" || key == "targets" {
+            if key == "routes" && routes == 0 {
+                routes = text.ParseUintList(value, 44, place.Routes[..]) ?? 0
+                if routes == 0 {
+                    return bad
+                }
+            } else if key == "targets" && targets == 0 {
+                targets = text.ParseUintList(value, 44, place.Targets[..]) ?? 0
+                if targets == 0 {
+                    return bad
+                }
+            } else {
+                return bad
+            }
+            pos = end + 1
+            continue
+        }
+        let n = frame_number(value)
         if n.is_none() {
             return bad
         }
@@ -114,10 +148,15 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
             }
             place.Length = n.val
         } else if key == "channels" && place.Channels == 0 {
-            if n.val != 2 && n.val != 4 && n.val != 8 {
+            if n.val < 2 || n.val > 8 {
                 return invalid
             }
             place.Channels = n.val
+        } else if key == "passes" && place.Passes == 0 {
+            if n.val < 2 || n.val > 8 {
+                return invalid
+            }
+            place.Passes = n.val
         } else if key == "fade" && !fade {
             fade = true
             place.Fade = n.val
@@ -132,11 +171,17 @@ func placement_fields(query: []u8, frames: usize) -> Placement {
     if !place.Cut.HasAt || place.Cut.HasFirst != place.Cut.HasLast || (place.Length > 0 && !place.Cut.HasFirst) || (place.Replace && place.Length == 0) {
         return bad
     }
-    if (fade && !place.Replace) || (place.Replace && place.Channels > 1) {
+    if (place.Passes != 0 && place.Length == 0) || (place.Replace && (place.Channels > 1 || targets > 0)) {
         return bad
     }
     if place.Channels == 0 {
         place.Channels = 1
+    }
+    if !valid_routes(&place, routes, targets) {
+        return invalid
+    }
+    if fade && !place.Replace && targets == 0 {
+        return bad
     }
     let at = place.Cut.At
     if frames == 0 || at > frames || place.Length > frames - at {

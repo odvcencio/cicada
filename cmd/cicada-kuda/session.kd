@@ -157,6 +157,9 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
         return studio.ScoreState(fd, &session.File, status, reason)
     }
     if status == 200 {
+        if action.Window.Stop != 0 {
+            return studio.RedirectWindow(fd, action)
+        }
         return studio.Redirect(fd)
     }
     if !has_draft || studio.IsTakeEdit(action.Op) {

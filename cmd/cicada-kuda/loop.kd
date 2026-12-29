@@ -1,0 +1,44 @@
+// Each input retains its full recording. Loop passes are equally sized
+// windows into the original WAV. The final complete pass starts active.
+pkg cicada
+
+import (
+    cicada.engine
+    cicada.studio
+    std.text
+)
+
+func integer_setting(mut dst: []mut u8, at: usize, name: []u8, value: usize) -> usize {
+    var n = text.Put(dst, at, b"\n  ")
+    n = text.Put(dst, n, name)
+    n = text.Put(dst, n, b" = ")
+    var buf: [20]u8
+    return text.Put(dst, n, text.FormatU64(value as u64, buf[..]) ?? b"")
+}
+
+func check_capture(place: &studio.Placement, frames: usize, rate: u32) -> str {
+    var span = frames
+    if place.Cut.HasLast {
+        span = place.Cut.Last - place.Cut.First
+    }
+    if place.Passes > 0 {
+        let stride = ((place.Length as u64) * (rate as u64) + 47999) / 48000
+        if stride * (place.Passes as u64) != span as u64 {
+            return "loop trim must cover exactly the complete passes"
+        }
+    }
+    var duration = place.Length
+    if duration == 0 {
+        duration = (((span as u64) * 48000 + (rate as u64) - 1) / (rate as u64)) as usize
+    }
+    let start = place.Cut.At
+    for i in 0..place.Channels {
+        if place.Targets[i] > 0 {
+            let track = (place.Targets[i] as usize) - 1
+            if engine.TakeStart(track, 48000) >= start + duration || engine.TakeStop(track, 48000) <= start {
+                return "each destination track must overlap the recording"
+            }
+        }
+    }
+    return ""
+}
