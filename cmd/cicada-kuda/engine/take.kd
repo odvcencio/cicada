@@ -24,26 +24,60 @@ struct TakeBounds {
     End: usize,
 }
 
-func take_bounds(track: usize, frames: usize) -> TakeBounds {
-    let settings = schedule.TakeSettings(track)
-    var end = settings.TrimOut
+func source_length(project: u64, rate: u64) -> u64 {
+    return (project * rate + 47999) / 48000
+}
+
+// Shimu repeats one fixed-size selection buffer in the capture clock.
+// Compute its size once per pass, never by rounding a cumulative offset.
+// Resolve the complete envelope before looking up even the first pass.
+func take_bounds(p: &schedule.TakePlacement, frames: usize, rate: usize, pass: usize) -> TakeBounds {
+    var end = p.TrimOut
     if end == 0 {
         end = frames
     }
-    if settings.TrimIn >= end || end > frames {
+    if p.TrimIn >= end || end > frames {
         return TakeBounds.{  }
     }
-    return TakeBounds.{ First: settings.TrimIn, End: end }
+    if p.LoopPasses == 0 {
+        if pass > 1 {
+            return TakeBounds.{  }
+        }
+        return TakeBounds.{ First: p.TrimIn, End: end }
+    }
+    var lane = pass
+    if lane == 0 {
+        lane = p.LoopPass
+    }
+    let stride = source_length(p.PunchLength as u64, rate as u64)
+    if lane == 0 || lane > p.LoopPasses || stride * (p.LoopPasses as u64) != (end - p.TrimIn) as u64 {
+        return TakeBounds.{  }
+    }
+    let first = p.TrimIn + (lane - 1) * (stride as usize)
+    return TakeBounds.{ First: first, End: first + (stride as usize) }
+}
+
+func recording_bounds(track: usize, pass: usize) -> TakeBounds {
+    let hash = schedule.TakeHash(track)
+    let p = schedule.TakeSettings(track)
+    return take_bounds(&p, takes.PCM(hash).len / 2, takes.Rate(hash) as usize, pass)
+}
+
+// Pass numbers are one-based. An ordinary recording has just pass 1.
+// Invalid requests and unavailable WAVs have zero bounds.
+func LaneBounds(track: usize, pass: usize) -> TakeBounds {
+    if pass == 0 {
+        return TakeBounds.{  }
+    }
+    return recording_bounds(track, pass)
 }
 
 func TakeIn(track: usize) -> usize {
-    let frames = takes.PCM(schedule.TakeHash(track)).len / 2
-    return take_bounds(track, frames).First
+    return recording_bounds(track, 0).First
 }
 
 func TakeOut(track: usize) -> usize {
-    let frames = takes.PCM(schedule.TakeHash(track)).len / 2
-    return take_bounds(track, frames).End
+    return recording_bounds(track, 0).End
 }
 
 func project_frame(frame: u64, rate: u32) -> u64 {
@@ -66,11 +100,11 @@ func take_recording(track: usize, rate: u32) -> Recording {
         return Recording.{  }
     }
     let original = takes.PCM(hash)
-    let bounds = take_bounds(track, original.len / 2)
+    let settings = schedule.TakeSettings(track)
+    let bounds = take_bounds(&settings, original.len / 2, source, 0)
     if bounds.End == 0 {
         return Recording.{  }
     }
-    let settings = schedule.TakeSettings(track)
     let start = TakeStart(track, rate)
     let origin = project_frame((settings.At - settings.CompOffset) as u64, rate)
     var count = (bounds.End - bounds.First) as u64
@@ -98,7 +132,7 @@ func take_recording(track: usize, rate: u32) -> Recording {
         // A comp must retain its donor's interpolation and filter context
         // up to the original trim edges, even at the last selected frame.
         if settings.CompEnd == 0 {
-            let needed = (limit * (source as u64) + 47999) / 48000
+            let needed = source_length(limit, source as u64)
             if count > needed {
                 count = needed
             }
@@ -152,7 +186,12 @@ func BindTakes() -> bool {
     return schedule.SetTakeEnd(stop)
 }
 
+// Outside a validated lane, including a trailing partial word, is silence.
+// Check in frames before converting the index to a byte offset.
 func take_sample(pcm: []u8, index: usize) -> f64 {
+    if index >= pcm.len / 2 {
+        return 0.0
+    }
     let pos = 2 * index
     let word = (pcm[pos] as u16) | ((pcm[pos + 1] as u16) << 8)
     return ((word as i16) as f64) / 32768.0

@@ -306,5 +306,17 @@ func main() -> i32 {
     if !comp(44100, 48000, 65533, 65572) || !comp(48000, 48000, 65533, 65572) || !comp(96000, 44100, 60208, 60244) {
         return 16
     }
+    if !invalid_loops() {
+        return 17
+    }
+    if !fractional_loop(44100, 60206, 15) || !fractional_loop(48000, 65530, 17) || !fractional_loop(96000, 131060, 34) {
+        return 18
+    }
+    if !isolated_loop() {
+        return 19
+    }
+    if !one_sample_loop() {
+        return 20
+    }
     return 0
 }

@@ -1,0 +1,144 @@
+pkg takeaudiotest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    shimu.audio.wav
+    std.text
+)
+
+func invalid_loops() -> bool {
+    let hash = constant_take(1000, 48000)
+    let head = lane(0, "lead", hash, "at = 0frames")
+    let invalid: [15]str = ["loop_passes = 2", "loop_pass = 1", "loop_passes = 1 loop_pass = 1", "loop_passes = 9 loop_pass = 1", "loop_passes = 2 loop_pass = 0", "loop_passes = 2 loop_pass = 3", "loop_passes = 2 loop_pass = 1 loop_pass = 2", "loop_passes = 2 loop_pass = 1 loop_passes = 2", "loop_passes = 2 loop_pass = 1frames", "loop_passes = 2 loop_pass = 1 comp_offset = 0frames", "input_channel = 0", "input_channel = 9", "input_channel = 1.5", "input_channel = 1frames", "input_channel = 1 input_channel = 2"]
+    for field in invalid {
+        var settings: [192]u8
+        let a = text.Put(settings[..], 0, b"at = 1frames trim_in = 0frames trim_out = 32frames punch_over = \"lead\" punch_length = 16frames ")
+        let b = text.Put(settings[..], a, field.bytes())
+        if compile_lanes(lane(head, "patch", hash, settings[..b].as_str()), 48000) {
+            return false
+        }
+    }
+    if compile_take(hash, "at = 1frames loop_passes = 2 loop_pass = 1 punch_length = 16frames", 48000) || compile_take(hash, "at = 1frames loop_passes = 2 loop_pass = 1 trim_in = 0frames trim_out = 32frames", 48000) {
+        return false
+    }
+    let empty = text.Put(lanes[..], head, b"track empty audio { input_channel = 2 }\n")
+    if compile_lanes(empty, 48000) {
+        return false
+    }
+    // Refuse a missing or extra source frame, even when the selected
+    // pass alone would fit. A huge length must not wrap to a valid size.
+    let bad: [3]str = ["at = 0frames trim_in = 1frames trim_out = 32frames loop_passes = 2 loop_pass = 1 punch_length = 16frames", "at = 0frames trim_in = 1frames trim_out = 34frames loop_passes = 2 loop_pass = 1 punch_length = 16frames", "at = 0frames trim_in = 1frames trim_out = 33frames loop_passes = 2 loop_pass = 1 punch_length = 4294967295frames"]
+    for field in bad {
+        if !compile_lanes(lane(0, "lead", hash, field), 48000) || engine.BindTakes() || engine.LaneBounds(0, 1).End != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Shimu repeats ceil(17 * 147 / 160) = 16 source frames per pass.
+// Eight passes have 128 frames, not ceil(136 * 147 / 160) = 125.
+// The WAV has three lead-in frames and a loud trailing guard.
+func fractional_loop(rate: u32, start: usize, count: usize) -> bool {
+    for i in 0..132 {
+        var value = -30000i16
+        if i >= 3 && i < 131 {
+            let n = i - 3
+            value = (2000 * (1 + n / 16) + 160 * (n % 16)) as i16
+        }
+        if !wav.Sample(input[44..], i, value) {
+            return false
+        }
+    }
+    let hash = store(44100, 132)
+    let n = lane(0, "lead", hash, "loop_pass = 8 at = 65530frames punch_length = 17frames trim_in = 3frames trim_out = 131frames input_channel = 6 loop_passes = 8")
+    if !compile_lanes(n, rate) || !engine.BindTakes() {
+        return false
+    }
+    let p = schedule.TakeSettings(0)
+    if p.LoopPass != 8 || p.LoopPasses != 8 || p.InputChannel != 6 || lanes[p.PassStart..p.PassEnd].as_str() != "8" || lanes[p.InputStart..p.InputEnd].as_str() != "6" {
+        return false
+    }
+    for i in 0..8 {
+        let bounds = engine.LaneBounds(0, i + 1)
+        if bounds.First != 3 + i * 16 || bounds.End != 19 + i * 16 {
+            return false
+        }
+    }
+    if engine.LaneBounds(0, 0).End != 0 || engine.LaneBounds(0, 9).End != 0 || engine.LaneBounds(1, 1).End != 0 || engine.TakeIn(0) != 115 || engine.TakeOut(0) != 131 {
+        return false
+    }
+    let opts = options(rate)
+    if engine.TakeStart(0, rate) != start || engine.TakeStop(0, rate) != start + count || engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for j in 0..count {
+        var delta = (j as f64) * 160.0 * 44100.0 / (rate as f64)
+        if delta > 2400.0 {
+            delta = 2400.0
+        }
+        let want = ((16000.0 + delta) / 32768.0) as f32
+        if sample(start + j, 0) != want || sample(start + j, 1) != 0.0 {
+            return false
+        }
+    }
+    if sample(start - 1, 0) != 0.0 || sample(start + count, 0) != 0.0 || !text.Equal(takes.File(hash), input[..308]) {
+        return false
+    }
+    var bytes: [288]u8
+    let size = (count + 2) * 8 - 3
+    let at = 44 + (start - 1) * 8 + 3
+    return engine.ReadWindow(&opts, start - 1, start + count + 1, 47, bytes[..size]) == size && text.Equal(bytes[..size], rendered[at..at + size])
+}
+
+// Each pass is shorter than the decimation kernel. The selected pass
+// must sound like its own WAV, without either neighboring impulse.
+func isolated_loop() -> bool {
+    let lead = constant_take(4096, 48000)
+    var isolated: [72]u8
+    if !wav.Header(isolated[..], 1, 96000) {
+        return false
+    }
+    for i in 0..44 {
+        var value = -30000i16
+        if i >= 15 && i < 29 {
+            value = (2000 + (i - 15) * 500) as i16
+            if !wav.Sample(isolated[44..], i - 15, value) {
+                return false
+            }
+        }
+        if !wav.Sample(input[44..], i, value) {
+            return false
+        }
+    }
+    let group = store(96000, 44)
+    let part = takes.Store(isolated[..])
+    let head = lane(0, "lead", lead, "at = 4090frames input_channel = 8")
+    let n = lane(head, "patch", group, "at = 4094frames trim_in = 1frames trim_out = 43frames punch_length = 7frames loop_passes = 3 loop_pass = 2 punch_over = \"lead\" crossfade = 2frames")
+    if !compile_lanes(n, 48000) || !engine.BindTakes() || engine.TakeIn(1) != 15 || engine.TakeOut(1) != 29 || engine.LaneBounds(0, 1).End != 64 || engine.LaneBounds(0, 2).End != 0 {
+        return false
+    }
+    let opts = options(48000)
+    var expected: [72]u8
+    if engine.ReadWindow(&opts, 4093, 4102, 44, expected[..]) != expected.len {
+        return false
+    }
+    let single = lane(head, "patch", part, "at = 4094frames punch_length = 7frames punch_over = \"lead\" crossfade = 2frames")
+    if !compile_lanes(single, 48000) || !engine.BindTakes() || engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    let pos = 44 + 4093 * 8
+    return text.Equal(expected[..], rendered[pos..pos + expected.len]) && sample(4097, 0) != 0.125
+}
+
+func one_sample_loop() -> bool {
+    if !wav.Sample(input[44..], 0, -17000) || !wav.Sample(input[44..], 1, 4096) || !wav.Sample(input[44..], 2, -28000) {
+        return false
+    }
+    let hash = store(8000, 3)
+    let n = lane(0, "lead", hash, "at = 9frames trim_in = 0frames trim_out = 3frames loop_passes = 3 loop_pass = 2 punch_length = 1frames input_channel = 1")
+    let want: [3]f32 = [0.0, 0.125, 0.0]
+    return compile_lanes(n, 48000) && engine.BindTakes() && check_samples(48000, 8, want[..])
+}

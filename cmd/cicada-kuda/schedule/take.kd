@@ -16,6 +16,8 @@ var excerpt: bool
 // TrimIn and TrimOut use the source clock. A zero TrimOut means no trim.
 // All remaining frame counts use the 48 kHz project clock. CompOffset is
 // the elapsed time since the donor started, including its resampling phase.
+// LoopPass and InputChannel are one-based. Zero means absent. A loop's
+// trim covers all passes and PunchLength is one pass in project frames.
 struct TakePlacement {
     At: usize,
     TrimIn: usize,
@@ -24,6 +26,9 @@ struct TakePlacement {
     Crossfade: usize,
     CompOffset: usize,
     PunchTrack: usize,
+    LoopPasses: usize,
+    LoopPass: usize,
+    InputChannel: usize,
     NameStart: usize,
     NameEnd: usize,
     HashStart: usize,
@@ -44,12 +49,19 @@ struct TakePlacement {
     CompEnd: usize,
     MuteStart: usize,
     MuteEnd: usize,
+    PassStart: usize,
+    PassEnd: usize,
+    InputStart: usize,
+    InputEnd: usize,
     Inherited: bool,
 }
 
 var take_placements: [32]TakePlacement
 
 func take_field(field: str) -> bool {
+    if field == "loop_passes" || field == "loop_pass" || field == "input_channel" {
+        return true
+    }
     return field == "take" || field == "at" || field == "trim_in" || field == "trim_out" || field == "punch_length" || field == "punch_over" || field == "crossfade" || field == "comp_offset"
 }
 
@@ -79,6 +91,30 @@ func take_setting(t: &mut Track, p: &mut TakePlacement, field: str, node: usize,
         return true
     }
     let value = source_text(node)
+    if field == "loop_passes" || field == "loop_pass" || field == "input_channel" {
+        let index = text.ParseUint(value.bytes()) ?? 0
+        if field == "input_channel" {
+            if p.InputEnd != 0 || index == 0 || index > 8 {
+                return reject("input_channel requires one integer from 1 to 8")
+            }
+            p.InputChannel = index as usize
+            p.InputStart = start
+            p.InputEnd = end
+        } else if field == "loop_passes" {
+            if p.LoopPasses != 0 || index < 2 || index > 8 {
+                return reject("loop_passes requires one integer from 2 to 8")
+            }
+            p.LoopPasses = index as usize
+        } else {
+            if p.PassEnd != 0 || index == 0 || index > 8 {
+                return reject("loop_pass requires one integer from 1 to loop_passes")
+            }
+            p.LoopPass = index as usize
+            p.PassStart = start
+            p.PassEnd = end
+        }
+        return true
+    }
     let message = "take offsets require nonnegative whole frames, e.g. 48000frames"
     if value.len <= 6 || !value.ends_with("frames") {
         return reject(message)
@@ -146,6 +182,20 @@ func bind_placement(t: &Track, p: &mut TakePlacement) -> bool {
     if p.InEnd != 0 || p.OutEnd != 0 {
         if p.InEnd == 0 || p.OutEnd == 0 || p.TrimIn >= p.TrimOut {
             return reject("trim_in and trim_out must describe a nonempty source frame range")
+        }
+    }
+    if p.InputEnd != 0 && t.TakeNode == 0 {
+        return reject("input_channel requires a recorded take")
+    }
+    if p.LoopPasses != 0 || p.PassEnd != 0 {
+        if p.LoopPass == 0 || p.LoopPass > p.LoopPasses {
+            return reject("set loop_passes and select a loop_pass from 1 to loop_passes")
+        }
+        if t.TakeNode == 0 || p.LengthEnd == 0 || p.OutEnd == 0 {
+            return reject("loop passes require take, trim_in, trim_out and punch_length")
+        }
+        if p.CompEnd != 0 {
+            return reject("a looped recording cannot have a comp_offset")
         }
     }
     if p.CrossfadeEnd != 0 && p.OverEnd == 0 {
