@@ -1,0 +1,51 @@
+pkg testtakes
+
+import (
+    cicada.takes
+    shimu.audio.wav
+    std.text
+)
+
+func main() -> i32 {
+    var a: [50]u8
+    if !wav.Header(a[..], 1, 44100) {
+        return 1
+    }
+    a[44] = 17
+    let one = takes.Store(a[..])
+    if one.len != 64 || takes.Mark() != 1 || takes.Rate(one) != 44100 {
+        return 2
+    }
+    if takes.Store(a[..]) != one || takes.Mark() != 1 {
+        return 3
+    }
+    a[44] = 9
+    let two = takes.Store(a[..])
+    if two.len != 64 || one == two || !text.Equal(a[..], takes.File(two)) {
+        return 4
+    }
+    if takes.PCM(one).len != 6 || takes.PCM(one)[0] != 17 || takes.PCM(two)[0] != 9 {
+        return 5
+    }
+    takes.Rewind(1)
+    if takes.PCM(two).len != 0 || takes.Rate(two) != 0 || takes.PCM(one)[0] != 17 {
+        return 6
+    }
+    if takes.Store(a[..48]) != "" || takes.Store(a[..49]) != "" {
+        return 7
+    }
+    a[36] = 0
+    if takes.Store(a[..]) != "" {
+        return 8
+    }
+    if !wav.Header(a[..], 1, 7999) || takes.Store(a[..]) != "" {
+        return 9
+    }
+    if !wav.Header(a[..48], 2, 48000) || takes.Store(a[..48]) != "" {
+        return 10
+    }
+    if takes.Mark() != 1 {
+        return 11
+    }
+    return 0
+}

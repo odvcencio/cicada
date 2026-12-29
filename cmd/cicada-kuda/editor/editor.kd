@@ -211,6 +211,18 @@ func Replace(expected: u64, src: []u8) -> bool {
     return stage(spare)
 }
 
+// Add a declaration without normalizing the user's earlier line endings.
+// The added source uses the same transaction as an ordinary edit.
+func Append(expected: u64, extra: []u8) -> bool {
+    if !check_revision(expected) || !valid(extra, MaxBytes - Source().len) {
+        return false
+    }
+    let slot = order[spare]
+    let n = text.Put(storage[slot][..], 0, Source())
+    sizes[slot] = text.Put(storage[slot][..], n, extra)
+    return stage(spare)
+}
+
 func Undo(expected: u64) -> bool {
     if !check_revision(expected) {
         return false

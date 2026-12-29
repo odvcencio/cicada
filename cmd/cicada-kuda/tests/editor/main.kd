@@ -213,6 +213,19 @@ func limits() -> bool {
     return true
 }
 
+func appended() -> bool {
+    let before = b"// section\r\n"
+    let suffix = b"track take1 audio {}\n"
+    let after = b"// section\r\ntrack take1 audio {}\n"
+    if !editor.Begin(before) || editor.Append(2, suffix) || editor.Append(1, b"") || editor.Append(1, b"\x00") {
+        return false
+    }
+    if !editor.Append(1, suffix) || !matches(editor.Candidate(), after) || !matches(editor.Source(), before) {
+        return false
+    }
+    return editor.Commit() && active(after, 2, true, false) && editor.Undo(2) && editor.Commit() && active(before, 3, false, true) && editor.Redo(3) && editor.Commit() && active(after, 4, true, false)
+}
+
 func main() -> i32 {
     if !transaction() {
         return 1
@@ -225,6 +238,9 @@ func main() -> i32 {
     }
     if !limits() {
         return 4
+    }
+    if !appended() {
+        return 5
     }
     return 0
 }

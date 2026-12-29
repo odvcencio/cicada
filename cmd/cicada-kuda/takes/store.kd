@@ -1,0 +1,120 @@
+// Own immutable recorder WAVs separately from the score's small text
+// snapshots. Undo and redo refer to the same bytes by content hash.
+pkg cicada.takes
+
+import (
+    shimu.audio.wav
+    std.crypto
+    std.text
+)
+
+const MaxBytes: usize = 32000044
+
+struct Entry {
+    Hash: [64]u8,
+    Offset: usize,
+    Size: usize,
+    Rate: u32,
+}
+
+var pool: [67108864]u8
+
+var entries: [64]Entry
+
+var count: usize
+
+var used: usize
+
+func Mark() -> usize {
+    return count
+}
+
+// Only rewind entries appended by a failed score transaction.
+func Rewind(mark: usize) {
+    if mark < count {
+        used = entries[mark].Offset
+        count = mark
+    }
+}
+
+func lookup(hash: str) -> usize {
+    if hash.len == 64 {
+        for i in 0..count {
+            if entries[i].Hash[..].as_str() == hash {
+                return i
+            }
+        }
+    }
+    return count
+}
+
+func File(hash: str) -> []u8 {
+    let i = lookup(hash)
+    if i == count {
+        return b""
+    }
+    let at = entries[i].Offset
+    return pool[at..at + entries[i].Size]
+}
+
+func PCM(hash: str) -> []u8 {
+    let file = File(hash)
+    if file.len < 44 {
+        return b""
+    }
+    return file[44..]
+}
+
+func Rate(hash: str) -> u32 {
+    let i = lookup(hash)
+    if i == count {
+        return 0
+    }
+    return entries[i].Rate
+}
+
+// Require the recorder's exact RIFF layout. Extra channels, metadata,
+// invalid rates, trailing bytes and truncated takes are not recordings.
+func InputRate(data: []u8) -> u32 {
+    if data.len < 46 || data.len > MaxBytes || data.len % 2 != 0 {
+        return 0
+    }
+    let info = wav.ParseLayout(data)
+    if info.Rate < 8000 || info.Rate > 384000 || info.Frames > 300 * (info.Rate as usize) {
+        return 0
+    }
+    var header: [44]u8
+    if !wav.StreamHeader(header[..], data.len, 1, info.Rate, 16, (data.len - 44) / 2) || !text.Equal(header[..], data[..44]) {
+        return 0
+    }
+    return info.Rate
+}
+
+func Store(data: []u8) -> str {
+    let rate = InputRate(data)
+    if rate == 0 {
+        return ""
+    }
+    var digest: crypto.Sha256Digest
+    crypto.Sha256Oneshot(data, &mut digest)
+    let hex = "0123456789abcdef"
+    var key: [64]u8
+    for i in 0..digest.bytes.len {
+        let b = digest.bytes[i]
+        key[2 * i] = hex[(b >> 4) as usize]
+        key[2 * i + 1] = hex[(b & 15) as usize]
+    }
+    let i = lookup(key[..].as_str())
+    if i == count {
+        if count == entries.len || data.len > pool.len - used {
+            return ""
+        }
+        entries[i].Hash = key
+        entries[i].Rate = rate
+        entries[i].Offset = used
+        entries[i].Size = data.len
+        used = text.Put(pool[..], used, data)
+        count += 1
+    }
+    return entries[i].Hash[..].as_str()
+}

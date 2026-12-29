@@ -513,6 +513,7 @@ endif
 	"$(KUDA)" run cmd/cicada-kuda/tests/clip
 	"$(KUDA)" run cmd/cicada-kuda/tests/server
 	"$(KUDA)" run cmd/cicada-kuda/tests/editor
+	"$(KUDA)" run cmd/cicada-kuda/tests/takes
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer
 	"$(KUDA)" run cmd/cicada-kuda/tests/format
 	"$(KUDA)" run cmd/cicada-kuda/tests/symbols
