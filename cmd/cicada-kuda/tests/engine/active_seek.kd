@@ -43,7 +43,7 @@ func active_seek() -> bool {
     if !active_pull(622800, 997, true) || !active_pull(623797, 203, false) || !active_pull(at, 961, true) {
         return false
     }
-    return active_rate(44100) && active_rate(96000)
+    return active_advance() && active_rate(44100) && active_rate(96000)
 }
 
 func active_pull(start: usize, frames: usize, first: bool) -> bool {
@@ -88,4 +88,89 @@ func active_rate(rate: u32) -> bool {
     let at = frames * 3 / 4 + 17
     let end = frames * 4
     return active_pull(at, 961, true) && read_window(&opts, size, 44 + 8 * at + 3, 173) && active_pull(at + 961, 61, false) && active_pull(end - 1025, 997, true) && active_pull(end - 28, 28, false)
+}
+
+// Compare one catch-up with seven ordinary pulls. Change gain on the first
+// discarded page and release on the next audible block, with the kit and
+// hall still ringing. A cursor jump would lose the fader and effect history.
+func active_advance() -> bool {
+    let first = engine.MonitorBlock.{ Stream: 39, Lane: 1, Start: 17381, End: 17418, Gain: 50, First: true }
+    let at = first.End + 7168
+    var next = engine.MonitorBlock.{ Stream: 39, Lane: 1, Start: at, End: at + 61, Gain: 150 }
+    let release = engine.MonitorBlock.{ Stream: 39, Lane: 1, Start: next.End, End: at + 1024, Gain: engine.FollowLane }
+    var want: [8192]u8
+    var got: [8192]u8
+    if engine.PullMonitor(&first, want[..]) != 200 {
+        return false
+    }
+    for i in 0..7 {
+        let pos = first.End + i * 1024
+        let one = engine.MonitorBlock.{ Stream: 39, Lane: 1, Start: pos, End: pos + 1024, Gain: 150 }
+        if engine.PullMonitor(&one, want[..]) != 200 {
+            return false
+        }
+    }
+    if engine.PullMonitor(&next, want[..61 * 8]) != 200 || engine.PullMonitor(&release, want[61 * 8..]) != 200 {
+        return false
+    }
+    next.Advance = 7168
+    if engine.PullMonitor(&first, got[..]) != 200 || !advance_refusals(&next) {
+        return false
+    }
+    if engine.PullMonitor(&next, got[..61 * 8]) != 200 || engine.PullMonitor(&release, got[61 * 8..]) != 200 {
+        return false
+    }
+    if !text.Equal(got[..], want[..]) || text.Equal(got[..], buffer[44 + at * 8..44 + (at + 1024) * 8]) {
+        return false
+    }
+    // One obsolete page generates the final 48 delayed frames. Split
+    // their delivery across this request and an ordinary continuation.
+    let end = 624000usize
+    if !active_pull(end - 1136, 64, true) {
+        return false
+    }
+    let tail = engine.MonitorBlock.{ Stream: 31, Lane: 0, Start: end - 48, End: end - 29, Gain: engine.FollowLane, Advance: 1024 }
+    let pos = 44 + tail.Start * 8
+    return engine.PullMonitor(&tail, got[..19 * 8]) == 200 && text.Equal(got[..19 * 8], buffer[pos..pos + 19 * 8]) && active_pull(tail.End, 29, false)
+}
+
+// Each rejection must leave both the destination and live stream intact.
+func advance_refusals(valid: &engine.MonitorBlock) -> bool {
+    var dst: [488]u8
+    dst[0] = 51
+    dst[487] = 29
+    let before = dst
+    var bad = *valid
+    bad.First = true
+    if engine.PullMonitor(&bad, dst[..]) != 400 {
+        return false
+    }
+    bad.First = false
+    bad.Advance = 7167
+    if engine.PullMonitor(&bad, dst[..]) != 400 {
+        return false
+    }
+    bad.Advance = 8192
+    if engine.PullMonitor(&bad, dst[..]) != 400 {
+        return false
+    }
+    bad.Advance = 1024
+    bad.Start = 1023
+    bad.End = 1084
+    if engine.PullMonitor(&bad, dst[..]) != 400 || engine.PullMonitor(valid, dst[..487]) != 400 {
+        return false
+    }
+    bad = *valid
+    bad.Advance = 6144
+    if engine.PullMonitor(&bad, dst[..]) != 409 {
+        return false
+    }
+    bad = *valid
+    bad.Stream += 1
+    if engine.PullMonitor(&bad, dst[..]) != 409 {
+        return false
+    }
+    bad = *valid
+    bad.Lane = 0
+    return engine.PullMonitor(&bad, dst[..]) == 409 && text.Equal(dst[..], before[..])
 }

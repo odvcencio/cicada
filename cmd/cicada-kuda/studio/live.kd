@@ -1,5 +1,6 @@
-// Each request advances a single stream by at most one block. Origin and
-// revision checks are shared with the score and WAV endpoints.
+// Each response carries one monitor block. On a late continuation the
+// engine may first process elapsed pages without sending their audio.
+// Origin and revision checks are shared with the score and WAV endpoints.
 pkg cicada.studio
 
 import (
@@ -27,8 +28,20 @@ func parse_monitor(query: []u8, block: &mut engine.MonitorBlock) -> bool {
         values[i] = number.val
         pos = end + 1
     }
-    if pos != query.len + 1 || values[5] > 1 {
+    if values[5] > 1 {
         return false
+    }
+    block.Advance = 0
+    if pos <= query.len {
+        let suffix = query[pos..]
+        if !suffix.as_str().starts_with("advance=") {
+            return false
+        }
+        let advance = frame_number(suffix[8..])
+        if advance.is_none() || advance.val == 0 {
+            return false
+        }
+        block.Advance = advance.val
     }
     block.Lane = values[0]
     block.Start = values[1]
@@ -42,7 +55,7 @@ func parse_monitor(query: []u8, block: &mut engine.MonitorBlock) -> bool {
 func monitor_block(fd: i32, query: []u8) -> bool uses /net:rw {
     var block: engine.MonitorBlock
     if !parse_monitor(query, &mut block) {
-        return Problem(fd, 400, b"Expected lane, start, end, gain, stream and first.\n")
+        return Problem(fd, 400, b"Expected lane, start, end, gain, stream, first and optional advance.\n")
     }
     var out: [8192]u8
     let status = engine.PullMonitor(&block, out[..])

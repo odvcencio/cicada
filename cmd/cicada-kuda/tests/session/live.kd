@@ -2,6 +2,8 @@
 // Compare arbitrary live gains directly against its analytic level.
 pkg sessiontest
 
+import std.text
+
 func live_level(path: []u8, gain: f32) -> bool uses /net:rw {
     if !send(path, b"", 200) || body().len != 4096 {
         return false
@@ -46,5 +48,52 @@ func monitor_stream() -> bool uses /net:rw {
     if !live_level(b"/api/v1/monitor?r=5&lane=43&start=512&end=1024&gain=0&stream=1&first=0", 0.0) || !live_level(b"/api/v1/monitor?r=5&lane=43&start=1024&end=1536&gain=201&stream=1&first=0", 1.0) {
         return false
     }
-    return live_level(b"/api/v1/monitor?r=5&lane=35&start=128&end=640&gain=81&stream=2&first=1", 0.81)
+    return live_level(b"/api/v1/monitor?r=5&lane=35&start=128&end=640&gain=81&stream=2&first=1", 0.81) && monitor_advance()
+}
+
+// None of these requests may consume the next page or start a new stream.
+func advance_guards() -> bool uses /net:rw {
+    if !send(b"/api/v1/monitor?r=5&lane=43&start=512&end=768&gain=137&stream=3&first=0&advance=0", b"", 400) || !send(b"/api/v1/monitor?r=5&lane=43&start=512&end=768&gain=137&stream=3&first=0&advance=1024", b"", 400) {
+        return false
+    }
+    if !send(b"/api/v1/monitor?r=5&lane=43&start=1535&end=1792&gain=137&stream=3&first=0&advance=1023", b"", 400) || !send(b"/api/v1/monitor?r=5&lane=43&start=8704&end=8960&gain=137&stream=3&first=0&advance=8192", b"", 400) {
+        return false
+    }
+    if !send(b"/api/v1/monitor?r=5&lane=43&start=1536&end=1792&gain=137&stream=3&first=1&advance=1024", b"", 400) || !send(b"/api/v1/monitor?r=5&lane=43&start=1536&end=1792&gain=137&stream=3&first=0&advance=1024&advance=1024", b"", 400) {
+        return false
+    }
+    if !send(b"/api/v1/monitor?r=5&lane=43&start=1536&end=2561&gain=137&stream=3&first=0&advance=1024", b"", 400) || !send(b"/api/v1/monitor?r=5&lane=43&start=1537&end=1792&gain=137&stream=3&first=0&advance=1024", b"", 409) {
+        return false
+    }
+    if !send(b"/api/v1/monitor?r=4&lane=43&start=1536&end=1792&gain=137&stream=3&first=0&advance=1024", b"", 409) || !send(b"/api/v1/monitor?r=5&lane=35&start=1536&end=1792&gain=137&stream=3&first=0&advance=1024", b"", 409) {
+        return false
+    }
+    return send(b"/api/v1/monitor?r=5&lane=43&start=1536&end=1792&gain=137&stream=2&first=0&advance=1024", b"", 409)
+}
+
+func monitor_advance() -> bool uses /net:rw {
+    let open = b"/api/v1/monitor?r=5&lane=43&start=0&end=512&gain=0&stream=3&first=1"
+    let resume = b"/api/v1/monitor?r=5&lane=43&start=1536&end=1792&gain=137&stream=3&first=0&advance=1024"
+    let release = b"/api/v1/monitor?r=5&lane=43&start=1792&end=2048&gain=201&stream=3&first=0"
+    // Capture two consecutive blocks, including the ramp back to the saved gain.
+    if !live_level(open, 0.0) || !send(b"/api/v1/monitor?r=5&lane=43&start=512&end=1536&gain=137&stream=3&first=0", b"", 200) || body().len != 8192 {
+        return false
+    }
+    var expected: [4096]u8
+    if !send(b"/api/v1/monitor?r=5&lane=43&start=1536&end=1792&gain=137&stream=3&first=0", b"", 200) || text.Put(expected[..], 0, body()) != 2048 {
+        return false
+    }
+    if !send(release, b"", 200) || text.Put(expected[..], 2048, body()) != expected.len {
+        return false
+    }
+    // Discard the page containing the gain change. The resumed signal and
+    // the next ordinary pull must match the uninterrupted stream bit for bit.
+    if !live_level(open, 0.0) || !advance_guards() || !send(resume, b"", 200) || !text.Equal(body(), expected[..2048]) {
+        return false
+    }
+    if !send(resume, b"", 409) || !send(release, b"", 200) || !text.Equal(body(), expected[2048..]) {
+        return false
+    }
+    // The largest allowed advance still returns only the requested one frame.
+    return send(b"/api/v1/monitor?r=5&lane=43&start=9216&end=9217&gain=201&stream=3&first=0&advance=7168", b"", 200) && body().len == 8
 }

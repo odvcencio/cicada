@@ -14,6 +14,9 @@ struct MonitorBlock {
     Start: usize,
     End: usize,
     Gain: usize,
+    // Frames to process before Start, in whole 1024-frame pages.
+    // Continuations can discard up to seven pages at the requested gain.
+    Advance: usize,
 }
 
 struct MonitorCursor {
@@ -88,6 +91,8 @@ func monitor_begin(block: &MonitorBlock, opts: &Options) -> bool {
 
 // Return a contiguous slice of interleaved stereo float32 LE. The only
 // extra output buffered is the latency drain at the end of the score.
+// An empty internal destination discards one obsolete page while still
+// advancing the effects, gain ramp and any pending drain.
 func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []mut u8) -> bool {
     let size = (block.End - block.Start) * 8
     if monitor.buffered != 0 {
@@ -95,7 +100,9 @@ func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []m
             return false
         }
         let at = monitor_tail.len - monitor.buffered
-        range_copy(dst[..size], monitor_tail[at..])
+        if dst.len != 0 {
+            range_copy(dst[..size], monitor_tail[at..])
+        }
         monitor.buffered -= size
         return true
     }
@@ -124,7 +131,9 @@ func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []m
     if wrote < size + tail || wrote > discarded.len || tail > monitor_tail.len {
         return false
     }
-    range_copy(dst[..size], discarded[wrote - tail - size..wrote - tail])
+    if dst.len != 0 {
+        range_copy(dst[..size], discarded[wrote - tail - size..wrote - tail])
+    }
     if tail > 0 {
         range_copy(monitor_tail[monitor_tail.len - tail..], discarded[wrote - tail..wrote])
         monitor.buffered = tail
@@ -134,12 +143,18 @@ func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []m
 
 // A stale tab or an out-of-order retry cannot advance another stream.
 func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
-    sync_score()
     var opts = defaults_at(schedule.RenderRate())
     let total = OutputFrames(&opts)
     if block.Stream == 0 || !schedule.CanAudition(block.Lane) || block.Gain > FollowLane || block.Start >= block.End || block.End > total || block.End - block.Start > 1024 || dst.len < (block.End - block.Start) * 8 {
         return 400
     }
+    if block.Advance > 7168 || block.Advance > block.Start || block.Advance % 1024 != 0 || (block.First && block.Advance != 0) {
+        return 400
+    }
+    if !block.First && (rendered_generation != schedule.Generation() || block.Stream != monitor.stream || block.Lane != monitor.lane || block.Start - block.Advance != monitor.output) {
+        return 409
+    }
+    sync_score()
     // The listener serializes switches. Leave the saved render's
     // instruments, buses and noise streams exactly where they were.
     storage.select_bank(true)
@@ -151,8 +166,16 @@ func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
             monitor = MonitorCursor.{  }
             return 500
         }
-    } else if block.Stream != monitor.stream || block.Lane != monitor.lane || block.Start != monitor.output {
-        return 409
+    }
+    // Keep the same gain ramp, effect history and latency drain as
+    // individual pulls. Only the requested block reaches the caller.
+    for i in 0..(block.Advance / 1024) {
+        let at = block.Start - block.Advance + i * 1024
+        let skipped = MonitorBlock.{ Start: at, End: at + 1024, Gain: block.Gain }
+        if !monitor_render(&skipped, &opts, total, dst[..0]) {
+            monitor = MonitorCursor.{  }
+            return 500
+        }
     }
     if !monitor_render(block, &opts, total, dst) {
         monitor = MonitorCursor.{  }

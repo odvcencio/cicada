@@ -217,8 +217,12 @@ func gain_setup(ui: browser.Value) {
         }
         let rev = ui.form.elements.namedItem("revision").value
         let url = "/api/v1/monitor?r=" + rev + "&lane=" + ui.listenKey
-        let request = | start: browser.Value, end: browser.Value, gain: browser.Value, stream: browser.Value, first: browser.Value | {
-            return url + "&start=" + start + "&end=" + end + "&gain=" + gain + "&stream=" + stream + "&first=" + first
+        let request = | start: browser.Value, end: browser.Value, gain: browser.Value, stream: browser.Value, first: browser.Value, advance: browser.Value | {
+            let base = url + "&start=" + start + "&end=" + end + "&gain=" + gain + "&stream=" + stream + "&first=" + first
+            if advance > 0 {
+                return base + "&advance=" + advance
+            }
+            return base
         }
         let status = | state: browser.Value | {
             let enabled = state == "ready" || state == "active"
@@ -239,7 +243,7 @@ func gain_setup(ui: browser.Value) {
                 note.textContent = ""
             }
         }
-        audio.load(ui.listenKey, ui.first, ui.limit, request, status)
+        audio.load(ui.listenKey, ui.first, ui.limit, request, status, true)
     }
 }
 

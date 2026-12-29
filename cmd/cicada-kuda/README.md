@@ -227,7 +227,9 @@ Shimu aims to fetch audio about 53 ms ahead of playback. It then adjusts
 the queue between 40 and 64 ms. When a late timer or a slow response
 uses 12 ms of that lead, Shimu requests the next block earlier. It
 returns to the shorter queue over about two seconds of steady playback.
-The saved mix plays until live audio is ready.
+The saved mix plays until live audio is ready. If the first live block
+arrives late, Studio processes up to seven elapsed blocks per request.
+The synths and effects keep their history while Shimu catches up.
 
 Only one live stream can run at a time. If another tab takes over,
 re-enable **Live monitor**. Use **Stop monitor** to return to the saved
@@ -753,6 +755,13 @@ preview or byte range request can run between pulls without restarting
 the stream. Overlapping WAV responses use the same saved revision. Each
 can have its own cue mix, audition gain and byte range. After an edit
 or mixer change, use the new revision and send a new first block.
+
+If playback has passed whole blocks while the first request was in
+flight, append `&advance=2048` to a continuation to process two elapsed
+blocks at the requested gain. For example, after a response ending at
+frame 1,024, send `start=3072&end=4096` with `first=0&advance=2048`.
+Studio returns only frames 3,072 through 4,095. Use a multiple of 1,024
+from 1,024 to 7,168. Omit `advance` for ordinary pulls.
 
 For a fixed reference, `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
 accepts a range up to 5,760,000 frames and a gain of 0, 100 or 200.
