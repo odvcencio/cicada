@@ -245,7 +245,7 @@ func advance_noise(opts: &Options, at: usize, end: usize) {
 
 // Advance at most one DSP page, returning the next absolute input
 // frame, or zero on failure. A proven jump may cover more than a page.
-func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
+func seek_step(opts: &Options, at: usize, stop: usize, limit: usize, intro_limit: usize) -> usize {
     if at >= stop || limit == 0 {
         return 0
     }
@@ -259,8 +259,8 @@ func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
         if end > stop {
             end = stop
         }
-        if end - at > PageFrames {
-            end = at + PageFrames
+        if end - at > intro_limit {
+            end = at + intro_limit
         }
         if end - at > BlockSize {
             if !advance_intro(opts, at, end) {
@@ -315,7 +315,7 @@ func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
 func seek_input(opts: &Options, at: usize, stop: usize) -> bool {
     var frame = at
     while frame < stop {
-        frame = seek_step(opts, frame, stop, PageFrames)
+        frame = seek_step(opts, frame, stop, PageFrames, PageFrames)
         if frame == 0 {
             return false
         }

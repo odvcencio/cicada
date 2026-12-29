@@ -130,6 +130,20 @@ func late_wave() -> bool {
     if !bounded_seek(&opts, 44 + 200193 * 8 + 3, 10) {
         return false
     }
+    // The idle listener must poll during the two silent bars. At most
+    // 8192 frames per idle jump, then 2048 per active turn including
+    // the three-second tail. Full silent replay would exceed 200 turns.
+    engine.ResetRange()
+    var turns = 1usize
+    while engine.PrepareSeek() {
+        turns += 1
+        if turns > 150 {
+            return false
+        }
+    }
+    if turns < 140 {
+        return false
+    }
     // Restore an active oscillator into the monitor bank. Then seek
     // across the attack from silence and back into the sustained note.
     var got: [8192]u8

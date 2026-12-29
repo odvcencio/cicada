@@ -40,7 +40,9 @@ func PrepareSeek() -> bool {
         return false
     }
     opts.Dither = false
-    let at = seek_step(&opts, prepared_input, stop - 1, TurnFrames)
+    // During silence, advance at most one index interval before polling
+    // for a live request. The full target still allows a checkpoint jump.
+    let at = seek_step(&opts, prepared_input, stop - 1, TurnFrames, SeekInterval)
     prepared_score = at <= prepared_input || at >= stop - 1
     prepared_input = at
     return !prepared_score
