@@ -214,15 +214,27 @@ func Replace(expected: u64, src: []u8) -> bool {
 // Apply a score-aware edit to the spare snapshot. Do not normalize
 // line endings, comments or spacing in the surrounding source.
 func Splice(expected: u64, start: usize, end: usize, replacement: []u8) -> bool {
+    var edit: [1]text.Edit
+    edit[0] = text.Edit.{ start: start, end: end, replacement: replacement }
+    return SpliceMany(expected, edit[..])
+}
+
+// The editor stages all source changes in one spare snapshot, so a
+// compound edit cannot commit the first part without the last.
+func SpliceMany(expected: u64, edits: []text.Edit) -> bool {
     if !check_revision(expected) {
         return false
     }
     let src = Source()
-    if start > end || end > src.len {
-        return reject("invalid source range")
+    var pos = 0usize
+    for edit in edits {
+        if edit.start < pos || edit.end < edit.start || edit.end > src.len {
+            return reject("invalid source range")
+        }
+        pos = edit.end
     }
     let slot = order[spare]
-    let n = text.Splice(src, start, end, replacement, storage[slot][..])
+    let n = text.SpliceMany(src, edits, storage[slot][..])
     if n.is_none() {
         return reject("score exceeds 1 MiB")
     }

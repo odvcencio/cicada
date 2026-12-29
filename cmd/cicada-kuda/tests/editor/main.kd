@@ -1,6 +1,9 @@
 pkg editortest
 
-import cicada.editor
+import (
+    cicada.editor
+    std.text
+)
 
 func matches(data: []u8, expected: []u8) -> bool {
     if data.len != expected.len {
@@ -244,6 +247,22 @@ func spliced() -> bool {
     return editor.Commit() && active(after, 2, true, false) && editor.Undo(2) && editor.Commit() && active(before, 3, false, true) && editor.Redo(3) && editor.Commit() && active(after, 4, true, false)
 }
 
+func compound() -> bool {
+    let before = b"mute = off\r\n// café\r\n"
+    let after = b"mute = on\r\n// café\r\ntrack take3 audio {}\n"
+    var changes: [2]text.Edit
+    changes[0] = text.Edit.{ start: 7, end: 10, replacement: b"on" }
+    changes[1] = text.Edit.{ start: 9, end: 10, replacement: b"!" }
+    if !editor.Begin(before) || editor.SpliceMany(1, changes) || !active(before, 1, false, false) {
+        return false
+    }
+    changes[1] = text.Edit.{ start: before.len, end: before.len, replacement: b"track take3 audio {}\n" }
+    if editor.SpliceMany(2, changes) || !editor.SpliceMany(1, changes) || !matches(editor.Candidate(), after) || !matches(editor.Source(), before) {
+        return false
+    }
+    return editor.Commit() && active(after, 2, true, false) && editor.Undo(2) && editor.Commit() && active(before, 3, false, true) && editor.Redo(3) && editor.Commit() && active(after, 4, true, false)
+}
+
 func main() -> i32 {
     if !transaction() {
         return 1
@@ -262,6 +281,9 @@ func main() -> i32 {
     }
     if !spliced() {
         return 6
+    }
+    if !compound() {
+        return 7
     }
     return 0
 }
