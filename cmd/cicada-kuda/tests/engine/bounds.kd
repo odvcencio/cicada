@@ -1,0 +1,94 @@
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    lib.math
+)
+
+// At 1 Hz cancel the microhertz scale before computing Q32. This
+// independent quotient fits in u64 even late in a 96 kHz cycle.
+func clock_bounds(rate: u32) -> bool {
+    let src = b"cicada 2 tempo 120 track t acid {} lfo wave { rate = 1Hz wave = triangle } scene s { t = off } song { s }"
+    if rate == 0 || !compile_probe(src, rate) || !schedule.HasModulation() {
+        return false
+    }
+    let wave = schedule.ModSource("wave")
+    let last = (((rate as usize) - 1) / 128) * 128
+    let phase = ((last as u64) << 32) / (rate as u64)
+    let expected = (((phase as i64) - 4294967296) as f32) / 1073741824.0
+    schedule.StepModulation(last)
+    if schedule.ModValue(wave) != expected {
+        return false
+    }
+    schedule.StepModulation(last + 127)
+    if schedule.ModValue(wave) != expected {
+        return false
+    }
+    schedule.StepModulation(0)
+    if schedule.ModValue(wave) != 0.0 || compile_probe(src, 0) {
+        return false
+    }
+    schedule.StepModulation(0)
+    return !schedule.HasModulation() && schedule.Error() == "sample rate must be 44100, 48000 or 96000"
+}
+
+func amp_bounds(rate: u32) -> bool {
+    let patch = schedule.Insert.{ Kind: schedule.AmpCab }
+    var state: engine.AmpState
+    state.Frames = 19
+    var memory: [1]f64
+    memory[0] = -0.25
+    if engine.StudioAmpInit(&mut state, &patch, 0, memory[..]) || state.Frames != 19 || memory[0] != -0.25 {
+        return false
+    }
+    if rate == 0 || !engine.StudioAmpInit(&mut state, &patch, rate, memory[..]) {
+        return false
+    }
+    let sr = rate as f64
+    let low = 1.0 - math.ExpF64(-6.283185307179586 * 3200.0 / sr)
+    let alpha = math.SinCosF64(6.283185307179586 * 3800.0 / sr).sin / 1.7
+    let peak = state.Rig.Filters[7]
+    return state.Rig.PresenceLP == low && peak.B0 == alpha / (1.0 + alpha) && peak.B2 == -peak.B0
+}
+
+// Carry the existing test oscillator through both channels of Studio
+// drive, a compressor, EQ at minimum Q, two returns and a peak limiter.
+// Demand exact agreement between contiguous and unaligned range reads.
+func effect_bounds() -> bool {
+    let src = b"cicada 2 tempo 120 instrument tone { voice mono { out = sine(pitch) * velocity * 0.2 } } fx d drive { mode = console gain = 3dB bias = 0.2 } fx c comp { character = opto } fx e eq { character = pultec q = 0.1 gain = -3dB } fx t tape { time = 30ms feedback = 0.2 } fx r reverb { mode = hall } fx l limiter { mode = analog } track lead tone { insert = d -> c -> e send t = 0.1 send r = 0.1 } master { insert = l } pattern hold { a4 - - - - - - - - - - - - - - - } scene a { lead = hold } song { a }"
+    if !compile_probe(src, 48000) {
+        return false
+    }
+    var opts = engine.Defaults()
+    opts.Bits = 32
+    opts.Dither = false
+    opts.Tail = 0
+    let size = engine.Render(buffer[..], &opts)
+    if size != 96000 * 8 + 68 {
+        return false
+    }
+    var peak = 0.0
+    for i in 0..192000 {
+        let sample = math.abs(return_sample(buffer[..], 44 + i * 4))
+        if !math.IsFiniteF64(sample) {
+            return false
+        }
+        peak = math.max(peak, sample)
+    }
+    engine.ResetRange()
+    let ok = peak > 0.001 && read_window(&opts, size, 45, size - 45)
+    engine.ResetRange()
+    return ok
+}
+
+func bounds_checks() -> bool {
+    let rates: [3]u32 = [44100, 48000, 96000]
+    for i in 0..rates.len {
+        let rate = rates[i]
+        if !clock_bounds(rate) || !amp_bounds(rate) {
+            return false
+        }
+    }
+    return refused(b"fx x eq { q = 0 }", "invalid or repeated insert parameter") && effect_bounds()
+}

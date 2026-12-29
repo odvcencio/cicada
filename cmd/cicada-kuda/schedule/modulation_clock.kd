@@ -29,6 +29,7 @@ func Observe(track: usize, left: []f32, right: []f32, gl: f32, gr: f32) {
 // Split the fraction into two 16-bit divisions. A sample rate in
 // microhertz fits in 37 bits, but shifting its remainder by 32 may wrap.
 func phase_fraction(rem: u64, den: u64) -> u64 {
+    if den == 0 || rem >= den { return 0 }
     let high = rem << 16
     return ((high / den) << 16) + (((high % den) << 16) / den)
 }
@@ -128,7 +129,7 @@ func mod_signal(index: usize, sample: u64, tick: u64, fraction: u64) -> i64 {
 }
 
 func StepModulation(frame: usize) {
-    if !HasModulation() || frame >= total_frames || frame % 128 != 0 { return }
+    if !HasModulation() || sample_rate == 0 || frame >= total_frames || frame % 128 != 0 { return }
     if frame == 0 {
         for i in 0..mod_count { mod_levels[i] = 0 }
         for i in 0..track_count { mod_peaks[i] = 0.0 }

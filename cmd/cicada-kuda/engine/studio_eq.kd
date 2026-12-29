@@ -7,8 +7,12 @@ import (
 )
 
 func bandpass(rate: u32, hz: f64, q: f64) -> proeffectsdsp.ProBiquad {
+    if rate == 0 {
+        fx_fault = true
+        return proeffectsdsp.ProBiquad.{ B0: 1.0 }
+    }
     let pair = math.SinCosF64(6.283185307179586 * hz / (rate as f64))
-    let alpha = pair.sin / (2.0 * q)
+    let alpha = eq_alpha(pair.sin, q)
     let a = 1.0 + alpha
     return proeffectsdsp.ProBiquad.{ B0: alpha / a, B2: -alpha / a, A1: -2.0 * pair.cos / a, A2: (1.0 - alpha) / a }
 }

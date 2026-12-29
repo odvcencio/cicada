@@ -28,6 +28,10 @@ func prepare_tape(
     coef: f64,
     amount: f64,
 ) {
+    if sr <= 0.0 || !math.IsFiniteF64(sr) {
+        fx_fault = true
+        return
+    }
     prepare_mod_wave()
     let step = 4294967296.0 / sr
     let params: tapedsp.TapeParams = tapedsp.TapeParams.{

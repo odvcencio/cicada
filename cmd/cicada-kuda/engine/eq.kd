@@ -7,10 +7,22 @@ import (
     proeffectsdsp
 )
 
+func eq_alpha(sine: f64, q: f64) -> f64 {
+    if q <= 0.0 || !math.IsFiniteF64(q) {
+        fx_fault = true
+        return 0.0
+    }
+    return sine / (2.0 * q)
+}
+
 func design_band(rate: u32, frequency: f64, q: f64, gain: f64, shape: u32) -> proeffectsdsp.ProBiquad {
+    if rate == 0 {
+        fx_fault = true
+        return proeffectsdsp.ProBiquad.{ B0: 1.0 }
+    }
     let pair = math.SinCosF64(6.283185307179586 * frequency / (rate as f64))
     let c = pair.cos
-    let alpha = pair.sin / (2.0 * q)
+    let alpha = eq_alpha(pair.sin, q)
     let a = math.PowF64(10.0, (gain / 2.0) / 20.0)
     var b0 = 1.0 + alpha * a
     var b1 = -2.0 * c
@@ -99,7 +111,7 @@ func prepare_dynamic(s: &mut InsertState, p: &schedule.Insert, rate: u32) {
             continue
         }
         let pair = math.SinCosF64(6.283185307179586 * b.Frequency / sr)
-        let alpha = pair.sin / (2.0 * b.Q)
+        let alpha = eq_alpha(pair.sin, b.Q)
         var d = proeffectsdsp.DynamicBand.{
             Filter: design_band(rate, b.Frequency, b.Q, b.Gain, b.Shape),
             Sin: pair.sin,

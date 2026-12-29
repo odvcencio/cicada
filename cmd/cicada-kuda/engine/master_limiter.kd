@@ -29,10 +29,6 @@ var limiters: [8]PeakLimiter
 
 var next_limiter: usize
 
-func release_step(ms: f64, sr: f64) -> f64 {
-    return 1.0 - math.ExpF64(-1.0 / (ms * 0.001 * sr))
-}
-
 func studio_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
     let sr = rate as f64
     let sp = &p.Studio
@@ -48,23 +44,23 @@ func studio_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {
     let rel = p.Release
     if sp.Mode == 1 {
         c.Knee = 0.74
-        c.FastRelease = release_step(math.max(8.0, math.min(45.0, rel * 0.24)), sr)
-        c.SlowRelease = release_step(math.max(140.0, math.min(1500.0, rel * 2.4)), sr)
+        c.FastRelease = env_coeff(math.max(8.0, math.min(45.0, rel * 0.24)), sr)
+        c.SlowRelease = env_coeff(math.max(140.0, math.min(1500.0, rel * 2.4)), sr)
         c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.045 * sr))
     } else if sp.Mode == 2 {
         c.Clip = 0.5 + 0.5 * sp.Clip
         c.Knee = 0.68
         c.Cap = 1.0
-        c.FastRelease = release_step(math.max(6.0, math.min(30.0, rel * 0.16)), sr)
-        c.SlowRelease = release_step(math.max(85.0, math.min(800.0, rel * 1.35)), sr)
+        c.FastRelease = env_coeff(math.max(6.0, math.min(30.0, rel * 0.16)), sr)
+        c.SlowRelease = env_coeff(math.max(85.0, math.min(800.0, rel * 1.35)), sr)
         c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.065 * sr))
     } else if sp.Mode == 3 {
         c.Clip = 0.38 + 0.62 * sp.Clip
         c.Knee = 0.56
         c.Cap = 1.04
         c.Warmth = 0.45 + 0.25 * sp.Clip
-        c.FastRelease = release_step(math.max(12.0, math.min(55.0, rel * 0.32)), sr)
-        c.SlowRelease = release_step(math.max(160.0, math.min(1400.0, rel * 2.1)), sr)
+        c.FastRelease = env_coeff(math.max(12.0, math.min(55.0, rel * 0.32)), sr)
+        c.SlowRelease = env_coeff(math.max(160.0, math.min(1400.0, rel * 2.1)), sr)
         c.SlowAttack = 1.0 - math.ExpF64(-1.0 / (0.038 * sr))
     }
     s.Params.Target = c

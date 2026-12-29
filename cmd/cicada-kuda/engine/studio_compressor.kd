@@ -7,7 +7,16 @@ import (
 )
 
 func env_coeff(ms: f64, sr: f64) -> f64 {
-    return 1.0 - math.ExpF64(-1.0 / (ms * 0.001 * sr))
+    let samples = ms * 0.001 * sr
+    if ms < 0.0 || sr <= 0.0 || !math.IsFiniteF64(samples) {
+        fx_fault = true
+        return 0.0
+    }
+    // A zero-time attack or release follows the input immediately.
+    if samples == 0.0 {
+        return 1.0
+    }
+    return 1.0 - math.ExpF64(-1.0 / samples)
 }
 
 func studio_compressor(s: &mut InsertState, p: &schedule.Insert, rate: u32) {

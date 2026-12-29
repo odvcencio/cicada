@@ -260,6 +260,9 @@ struct StudioAmp {
 }
 
 func amp_low(rate: f64, hz: f64) -> f64 {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return 0.0
+    }
     return 1.0 - math.ExpF64(-AMP_TAU * hz / rate)
 }
 

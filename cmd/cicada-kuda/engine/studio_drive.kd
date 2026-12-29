@@ -93,25 +93,14 @@ func prepare_studio_drive(s: &mut DriveStage, p: &schedule.Insert, rate: u32) {
 
 func studio_drive_block(s: &mut DriveStage, left: []mut f32, right: []mut f32) {
     s.Params.Target.Mix = s.Mix
-    run_drive(&mut s.Studio, &s.Params, s.Channels[..1], s.Channels[1..], left, right)
-}
-
-func run_drive(
-    state: &mut kudadsp.DriveState,
-    p: &kudadsp.DriveParams,
-    a: []mut DriveChannel,
-    b: []mut DriveChannel,
-    left: []mut f32,
-    right: []mut f32,
-) {
     let valid = kudadsp.StudioDrive(
-        state,
-        p,
+        &mut s.Studio,
+        &s.Params,
         drive_coeff[..],
-        a[0].Up[..],
-        b[0].Up[..],
-        a[0].Down[..],
-        b[0].Down[..],
+        s.Channels[0].Up[..],
+        s.Channels[1].Up[..],
+        s.Channels[0].Down[..],
+        s.Channels[1].Down[..],
         left,
         right,
     )

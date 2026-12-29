@@ -309,10 +309,10 @@ func graph_trigger(track: usize, first: usize, event: schedule.Event) {
     }
 }
 
-func process_node(id: usize, i: usize, count: usize, rate: f32, s: &mut node_state, input: []signal, output: []mut signal) {
+func process_node(id: usize, i: usize, rate: f32, s: &mut node_state, input: []signal, dst: []mut f32) {
     let n = program[i]
     let op = n.Op
-    let dst = output[0].Samples[..count]
+    let count = dst.len
     let a = input[n.Arg[0]].Samples[..count]
     let b = input[n.Arg[1]].Samples[..count]
     let c = input[n.Arg[2]].Samples[..count]
@@ -412,7 +412,7 @@ func graph_span(id: usize, frames: usize, frame: usize, v: &mut slot) {
             if spec.Quality { sample *= 2 }
             graph_lfo(i, sample, rate as u32, columns[i].Samples[..count])
         } else {
-            process_node(id, i, count, rate, &mut states[id][i], columns[..i], columns[i..])
+            process_node(id, i, rate, &mut states[id][i], columns[..i], columns[i].Samples[..count])
         }
     }
     v.NoteFrame += frames
