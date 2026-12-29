@@ -1,0 +1,118 @@
+// A fresh First Song session. Only the synthetic mono take is audible
+// during the playback and export comparisons.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+func gain_refusals() -> bool uses /net:rw {
+    let missing: [4][]u8 = [b"action=gain&track=0&revision=1&frame=0", b"action=gain&track=0&revision=1&gain=25", b"action=remove_gain&track=0&revision=1&frame=2&gain=25", b"action=gain&track=0&revision=1&frame=2&gain=25&gain=30"]
+    for form in missing {
+        if !send(b"/api/v1/score", form, 400) {
+            return false
+        }
+    }
+    let invalid: [4][]u8 = [b"action=gain&track=0&revision=1&frame=0&gain=201", b"action=gain&track=0&revision=1&frame=912001&gain=25", b"action=gain&track=3&revision=1&frame=0&gain=25", b"action=remove_gain&track=0&revision=1&frame=0"]
+    for form in invalid {
+        if !state(form, 422, b"1", b"false", b"false") {
+            return false
+        }
+    }
+    return true
+}
+
+func gain_panel() -> bool uses /net:rw {
+    if !send(b"/", b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [65536]u8
+    let n = web.Unchunk(body(), page[..])
+    if n > page.len {
+        return false
+    }
+    let html = page[..n].as_str()
+    return html.contains("id='automation'") && html.contains("value='remove_gain'") && html.contains("value='gain'") && html.contains("<polyline points='0,125 ")
+}
+
+func gain_preview() -> bool uses /net:rw {
+    if !send(b"/export.wav?r=10&start=1024&end=2048", b"", 200) || body().len != 6188 {
+        return false
+    }
+    var pcm: [6144]u8
+    let data = body()
+    for i in 0..pcm.len {
+        pcm[i] = data[44 + i]
+    }
+    // Mono 4096 at centre pan, -3 dB music headroom: 524910.083
+    // PCM24 steps at 100%. Allow final rounding and dither.
+    for i in 0..1024 {
+        let want = (524910 * (i as i32)) / 512
+        for channel in 0..2 {
+            let v = pcm24(pcm[..], i * 6 + channel * 3)
+            if v.is_none() {
+                return false
+            }
+            let x = v.val
+            if x < want - 3 || x > want + 3 {
+                return false
+            }
+        }
+    }
+    return send(b"/preview.wav?r=10", b"", 206) && text.Equal(body(), pcm[..]) && send(b"/play.wav?r=10", b"", 206) && text.Equal(body(), pcm[..])
+}
+
+func gain_session(initial: []u8) -> i32 uses /net:rw {
+    if !gain_refusals() || !limit_score(initial) {
+        return 180
+    }
+    let first = b"action=gain&track=0&frame=7&gain=75&revision=1"
+    if !state(first, 200, b"2", b"true", b"false") || !state(first, 409, b"2", b"true", b"false") || !gain_panel() {
+        return 181
+    }
+    if !state(b"action=remove_gain&track=0&frame=7&revision=2", 200, b"3", b"true", b"false") || !limit_score(initial) {
+        return 182
+    }
+    if !state(b"action=undo&revision=3", 200, b"4", b"true", b"true") || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("gain_lane = \"7:75\"") {
+        return 183
+    }
+    if !state(b"action=redo&revision=4", 200, b"5", b"true", b"false") || !limit_score(initial) {
+        return 184
+    }
+    var recording: [4140]u8
+    if !wav.Header(recording[..], 1, 48000) {
+        return 185
+    }
+    for i in 0..2048 {
+        if !wav.Sample(recording[44..], i, 4096) {
+            return 185
+        }
+    }
+    if !exchange(b"/api/v1/takes?r=5&at=0", recording[..], b"audio/wav", 200, false) {
+        return 186
+    }
+    var rev = 6u64
+    if !limit_action(&mut rev, "gain&track=3&frame=2048&gain=175", 200) || !limit_action(&mut rev, "gain&track=3&frame=1024&gain=0", 200) || !limit_action(&mut rev, "gain&track=3&frame=2048&gain=200", 200) {
+        return 187
+    }
+    if !state(b"action=gain&track=3&frame=2048&gain=200&revision=9", 200, b"9", b"true", b"false") {
+        return 188
+    }
+    if !send(b"/score.cicada", b"", 200) || !body().as_str().contains("gain_lane = \"1024:0 2048:200\"") {
+        return 189
+    }
+    if !send(b"/api/v1/timeline?r=9", b"", 200) || !message.chunked {
+        return 190
+    }
+    var timeline: [24576]u8
+    let n = web.Unchunk(body(), timeline[..])
+    if n > timeline.len || !timeline[..n].as_str().contains("\"gain_lane\":[{\"frame\":1024,\"gain\":0},{\"frame\":2048,\"gain\":200}]") {
+        return 191
+    }
+    if !limit_action(&mut rev, "solo&track=3", 200) || !gain_preview() {
+        return 192
+    }
+    return 0
+}

@@ -144,7 +144,9 @@ func RedirectWindow(fd: i32, action: &Action) -> bool uses /net:rw {
             at = text.Put(head[..], at, b"&loop=1")
         }
     }
-    if IsTakeEdit(action.Op) {
+    if IsGainEdit(action.Op) {
+        at = text.Put(head[..], at, b"#automation")
+    } else if IsTakeEdit(action.Op) || IsGroupEdit(action.Op) {
         at = text.Put(head[..], at, b"#takes")
     } else {
         at = text.Put(head[..], at, b"#mixer")

@@ -1,0 +1,130 @@
+// A gain lane is a sequence of frame:percent pairs in the 48 kHz
+// project clock. Existing tick-based dB automation remains independent.
+pkg cicada.schedule
+
+import (
+    std.keyframes
+    std.text
+)
+
+const MaxGainPoints: usize = 128
+
+struct GainPoint {
+    Frame: usize,
+    Gain: usize,
+}
+
+struct GainLane {
+    Count: usize,
+    TrackStart: usize,
+    TrackEnd: usize,
+    FieldStart: usize,
+    ValueStart: usize,
+    ValueEnd: usize,
+}
+
+var gain_lanes: [32]GainLane
+
+var gain_points: [4096]keyframes.Point
+
+func init_gain(track: usize, node: usize) {
+    gain_lanes[track] = GainLane.{ TrackStart: tree[node].Start, TrackEnd: tree[node].End }
+}
+
+func gain_setting(track: usize, param: usize) -> bool {
+    let lane = &mut gain_lanes[track]
+    if lane.Count != 0 {
+        return reject("only one gain_lane per track")
+    }
+    let node = child(param, 1)
+    let raw = source_text(node).bytes()
+    if raw.len < 2 || raw[0] != 34 || raw[raw.len - 1] != 34 {
+        return reject("gain_lane needs quoted frame:percent pairs")
+    }
+    let data = raw[1..raw.len - 1]
+    let base = track * MaxGainPoints
+    var at = 0usize
+    while at < data.len {
+        if data[at] == 32 {
+            at += 1
+            continue
+        }
+        if lane.Count >= MaxGainPoints {
+            return reject("more than 128 gain points on a track")
+        }
+        let start = at
+        while at < data.len && data[at] != 58 {
+            at += 1
+        }
+        if at == data.len {
+            return reject("expected frame:percent in gain_lane")
+        }
+        let frame = text.ParseUint(data[start..at]) ?? 4294967296u64
+        if frame > 4294967295u64 {
+            return reject("gain frame must be a whole number from 0 to 4294967295")
+        }
+        at += 1
+        let value = at
+        while at < data.len && data[at] != 32 {
+            at += 1
+        }
+        let gain = text.ParseUint(data[value..at]) ?? 201
+        if gain > 200 {
+            return reject("gain must be a whole percentage from 0 to 200")
+        }
+        gain_points[base + lane.Count] = keyframes.Point.{ Frame: frame as u32, Value: gain as u32 }
+        lane.Count += 1
+    }
+    if lane.Count == 0 {
+        return reject("gain_lane needs at least one point")
+    }
+    if !keyframes.Valid(gain_points[base..base + lane.Count]) {
+        return reject("gain frames must increase")
+    }
+    lane.FieldStart = tree[param].Start
+    lane.ValueStart = tree[node].Start
+    lane.ValueEnd = tree[node].End
+    return true
+}
+
+func GainSettings(track: usize) -> GainLane {
+    if track >= track_count {
+        return GainLane.{  }
+    }
+    return gain_lanes[track]
+}
+
+func GainCount(track: usize) -> usize {
+    if track >= track_count {
+        return 0
+    }
+    return gain_lanes[track].Count
+}
+
+func GainAt(track: usize, index: usize) -> GainPoint {
+    if index >= GainCount(track) {
+        return GainPoint.{ Gain: 100 }
+    }
+    let p = gain_points[track * MaxGainPoints + index]
+    return GainPoint.{ Frame: p.Frame as usize, Gain: p.Value as usize }
+}
+
+// Borrow the validated curve until the next compile.
+func GainPoints(track: usize) -> []keyframes.Point {
+    if track >= track_count {
+        return gain_points[..0]
+    }
+    let first = track * MaxGainPoints
+    return gain_points[first..first + gain_lanes[track].Count]
+}
+
+// Linked libraries can contribute tracks that have no declaration in
+// the editor. Verify the complete span before offering a source edit.
+func EditableGain(track: usize, src: []u8) -> bool {
+    let lane = GainSettings(track)
+    if lane.TrackStart >= lane.TrackEnd || lane.TrackEnd > src.len {
+        return false
+    }
+    let last = lane.TrackEnd
+    return src[last - 1] == 125 && text.Equal(src[lane.TrackStart..last], source[lane.TrackStart..last])
+}

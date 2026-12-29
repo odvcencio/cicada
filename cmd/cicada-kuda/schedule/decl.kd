@@ -156,6 +156,7 @@ func add_track(node: usize) -> bool {
     if t.Kind == 0 { return reject("unsupported track voice") }
     chains[track_count] = Chain.{ }
     reset_strip(track_count)
+    init_gain(track_count, node)
     if t.Kind == 6 { reset_acid(track_count) }
     if t.Kind == 24 || t.Kind == 27 { reset_piano(track_count) }
     reset_extra(track_count, t.Kind)
@@ -207,7 +208,10 @@ func add_track(node: usize) -> bool {
         if t.Kind == 42 && (field == "octave" || field == "voices") {
             return reject("sampler tracks accept mixer settings only")
         }
-        if t.Kind == AudioTrack && take_field(field) {
+        if field == "gain_lane" {
+            if defaults { return reject("gain_lane belongs on an individual track") }
+            if !gain_setting(track_count, param) { return false }
+        } else if t.Kind == AudioTrack && take_field(field) {
             if !take_setting(&mut t, &mut placement, field, child(param, 1), defaults) { return false }
         } else if field == "octave" && !drum_pattern(t.Kind) && !seen {
             let n_opt = text.ParseU64(value.bytes())

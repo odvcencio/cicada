@@ -119,6 +119,7 @@ func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: 
         w.Write(b".wav?r=")
         w.WriteU64(editor.Revision())
         w.Write(b"' download>Original WAV</a></div>")
+        group_controls(w, track, frames, window)
         lane_controls(w, track, window)
         let placement = schedule.TakeSettings(track)
         if placement.CompEnd == 0 && placement.LoopPasses == 0 {
@@ -151,6 +152,11 @@ func take_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
     w.Write(b",\"trim_out\":")
     w.WriteU64(engine.TakeOut(track) as u64)
     lane_fields(w, track)
+    let group = schedule.TakeSettings(track).Group
+    if group > 0 {
+        w.Write(b",\"take_group\":")
+        w.WriteU64(group as u64)
+    }
     if schedule.PunchLength(track) != 0 {
         w.Write(b",\"punch_length\":")
         w.WriteU64(schedule.PunchLength(track) as u64)
@@ -173,6 +179,7 @@ func take_styles(w: &mut http.ChunkWriter) uses /net:rw {
     trim_styles(w)
     comp_styles(w)
     lane_styles(w)
+    group_styles(w)
     w.Write(b".roll .clip-span{fill:#352d20;stroke:#997535;stroke-width:1}.roll .clip-peaks{fill:var(--amber)}.roll .muted .clip-peaks{opacity:.4}.placed{margin-bottom:20px;scroll-margin:14px}.placed form{display:flex;flex-direction:row;border:none;background:transparent;padding:0;gap:8px}.placed button{color:var(--mint);background:var(--bg);border:1px solid #526759;padding:7px 12px;min-height:42px;font-size:14px}.placed p{color:var(--dim);font-size:14px;margin:0 20px 12px}.placed button:disabled{opacity:.5;cursor:default}\n")
     w.Write(b".take-row{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:10px 20px;border-top:1px solid var(--line)}.take-row strong{overflow-wrap:anywhere}.take-row span{font:13px var(--mono);color:var(--dim);margin-right:auto}.take-row a{color:var(--mint);font-size:15px;padding:8px 0}.take-row a:last-child{color:var(--amber)}@media(max-width:600px){.take-row{padding-inline:14px}.placed .bar{flex-wrap:wrap;gap:8px}.placed p{margin-inline:14px}}\n")
 }

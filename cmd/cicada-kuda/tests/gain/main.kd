@@ -1,0 +1,226 @@
+// Check exact amplitudes against a constant synthetic PCM source.
+// No device, file system or previously rendered reference is needed.
+pkg gaintest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+var score: [8192]u8
+
+var input: [384044]u8
+
+var output: [1600000]u8
+
+func compile(src: []u8, rate: u32) -> bool {
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, src)
+    return root != 0 && schedule.Compile(src, tables, root, rate)
+}
+
+func setting(field: str) -> bool {
+    var s = text.NewStringBuilder(score)
+    return s.Append("tempo 120 track t audio { ") && s.Append(field) && s.Append(" } scene rest { t = off } song { rest }") && compile(s.Bytes(), 48000)
+}
+
+func syntax() -> bool {
+    let bad: [12]str = ["gain_lane = 10", "gain_lane = \"\"", "gain_lane = \"  \"", "gain_lane = \"0\"", "gain_lane = \"0:\"", "gain_lane = \"2:0 2:10\"", "gain_lane = \"10:2 0:3\"", "gain_lane = \"-1:10\"", "gain_lane = \"0:1.5\"", "gain_lane = \"0:201\"", "gain_lane = \"4294967296:1\"", "gain_lane = \"0:2\" gain_lane = \"1:2\""]
+    for field in bad {
+        if setting(field) {
+            return false
+        }
+    }
+    if !setting("gain_lane = \" 0:0  4294967295:200 \"") || schedule.GainCount(0) != 2 || schedule.GainAt(0, 1).Frame != 4294967295 {
+        return false
+    }
+    for n in 128..130 {
+        var s = text.NewStringBuilder(score)
+        if !s.Append("tempo 120 track t audio { gain_lane = \"") {
+            return false
+        }
+        for i in 0..n {
+            if !s.AppendU64(i as u64) || !s.Append(":100 ") {
+                return false
+            }
+        }
+        if !s.Append("\" } scene rest { t = off } song { rest }") || compile(s.Bytes(), 48000) != (n == 128) {
+            return false
+        }
+        if n == 128 {
+            if !schedule.EditableGain(0, s.Bytes()) || schedule.EditableGain(0, score[..5]) || schedule.GainCount(0) != n {
+                return false
+            }
+            score[18] = 120
+            if schedule.EditableGain(0, s.Bytes()) {
+                return false
+            }
+        }
+    }
+    return setting("") && schedule.GainCount(0) == 0
+}
+
+func recording(rate: u32) -> str {
+    let count = 2 * (rate as usize)
+    let data = input[..44 + count * 2]
+    if !wav.Header(data, 1, rate) {
+        return ""
+    }
+    for i in 0..count {
+        if !wav.Sample(data[44..], i, 4096) {
+            return ""
+        }
+    }
+    return takes.Store(data)
+}
+
+func render(hash: str, rate: u32, settings: str, keyed: bool) -> bool {
+    var s = text.NewStringBuilder(score)
+    if !s.Append("tempo 120\n") {
+        return false
+    }
+    if keyed {
+        if !s.Append("fx follower comp { sidechain = test }\nfx ahead gate { lookahead = 3ms }\ntrack bed audio { insert = follower }\n") {
+            return false
+        }
+    } else if !s.Append("track bed audio {}\n") {
+        return false
+    }
+    if !s.Append("track test audio { at = 0frames out = sfx pan = -1 level = 0dB take = \"") || !s.Append(hash) || !s.Append("\" ") || !s.Append(settings) {
+        return false
+    }
+    if keyed && !s.Append(" insert = ahead") {
+        return false
+    }
+    if !s.Append(" }\nscene rest { bed = off }\nsong { rest }") || !compile(s.Bytes(), rate) || !engine.BindTakes() {
+        return false
+    }
+    if keyed && (!schedule.HasKeys() || schedule.TrackInsert(1, 0).Latency == 0) {
+        return false
+    }
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    return engine.Render(output[..], &opts) == 68 + 16 * (rate as usize)
+}
+
+func sample(frame: usize) -> f32 {
+    let pos = 44 + 8 * frame
+    var word = 0u32
+    for i in 0..4 {
+        word |= (output[pos + i] as u32) << (8 * (i as u32))
+    }
+    return math.f32_from_bits(word)
+}
+
+// The first 160 project frames span 147, 160 or 320 output samples.
+// A turn straddles the second page. Both ends hold their nearest value.
+func rate_check(rate: u32) -> bool {
+    let hash = recording(rate)
+    if hash.len != 64 || !render(hash, rate, "gain_lane = \"160:50 320:150 65535:150 65537:0 65697:200\"", false) {
+        return false
+    }
+    for i in 0..(rate as usize) * 2 {
+        let t = (i as f64) * 48000.0 / (rate as f64)
+        var ratio = 0.5
+        if t >= 65697.0 {
+            ratio = 2.0
+        } else if t >= 65537.0 {
+            ratio = (t - 65537.0) / 80.0
+        } else if t > 65535.0 {
+            ratio = 0.75 * (65537.0 - t)
+        } else if t >= 320.0 {
+            ratio = 1.5
+        } else if t > 160.0 {
+            ratio += (t - 160.0) / 160.0
+        }
+        if sample(i) != (0.125 * ratio) as f32 {
+            return false
+        }
+    }
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    var bytes: [4094]u8
+    let starts: [3]usize = [65280, 3900, 127]
+    for first in starts {
+        let start = 44 + first * 8 + 1
+        if engine.ReadWindow(&opts, first, first + 512, 45, bytes[..]) != bytes.len || !text.Equal(bytes[..], output[start..start + bytes.len]) {
+            return false
+        }
+    }
+    return true
+}
+
+// A keyed graph takes the deferred track path. The gain step must
+// follow the samples through the gate's lookahead and alignment.
+func keyed_check() -> bool {
+    let hash = recording(48000)
+    if !render(hash, 48000, "", true) {
+        return false
+    }
+    var before: [8]f32
+    for i in 0..before.len {
+        before[i] = sample(65532 + i)
+        if before[i] <= 0.0 {
+            return false
+        }
+    }
+    if !render(hash, 48000, "gain_lane = \"65535:100 65536:50\"", true) {
+        return false
+    }
+    for i in 0..before.len {
+        var v = before[i]
+        if i >= 4 {
+            v *= 0.5
+        }
+        if sample(65532 + i) != v {
+            return false
+        }
+    }
+    return true
+}
+
+// Two tracks share the same immutable recording. One holds 50% throughout,
+// while the other changes from silence to unity in a single frame.
+func independent() -> bool {
+    let hash = recording(48000)
+    var s = text.NewStringBuilder(score)
+    if !s.Append("tempo 120\ntrack a audio { at = 0frames out = sfx level = 0dB pan = -1 gain_lane = \"143:50\" take = \"") || !s.Append(hash) || !s.Append("\" }\ntrack b audio { at = 0frames out = sfx level = 0dB pan = -1 gain_lane = \"4095:0 4096:100\" take = \"") || !s.Append(hash) || !s.Append("\" }\nscene rest { a = off b = off }\nsong { rest }\n") {
+        return false
+    }
+    if !compile(s.Bytes(), 48000) || !engine.BindTakes() {
+        return false
+    }
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    if engine.Render(output[..], &opts) == 0 {
+        return false
+    }
+    if sample(0) != 0.0625 || sample(4095) != 0.0625 || sample(4096) != 0.1875 || sample(95999) != 0.1875 {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 1 })
+    return engine.Render(output[..], &opts) != 0 && sample(4095) == 0.0 && sample(4096) == 0.125
+}
+
+func main() -> i32 {
+    if !syntax() {
+        return 1
+    }
+    if !rate_check(48000) {
+        return 2
+    }
+    if !rate_check(44100) {
+        return 3
+    }
+    if !rate_check(96000) {
+        return 4
+    }
+    if !keyed_check() {
+        return 5
+    }
+    if !independent() {
+        return 6
+    }
+    return 0
+}

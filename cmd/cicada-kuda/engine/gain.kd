@@ -1,0 +1,30 @@
+// Scale after the track inserts and before routing. The project clock
+// follows the audio through any latency in this track's insert chain.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    std.keyframes
+)
+
+var gain_page: usize
+
+@assert_fact(allocates == none)
+func apply_gain_lane(track: usize, offset: usize, left: []mut f32, right: []mut f32) {
+    let points = schedule.GainPoints(track)
+    if points.len == 0 {
+        return
+    }
+    let latency = aligned[track].Latency
+    let start = gain_page + offset
+    var cursor = 0usize
+    for i in 0..left.len {
+        var frame = 0usize
+        if start + i > latency {
+            frame = start + i - latency
+        }
+        let gain = keyframes.SampleRatio(points, frame, fx_rate, 100, &mut cursor) as f32
+        left[i] *= gain
+        right[i] *= gain
+    }
+}

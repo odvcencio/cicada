@@ -1,0 +1,83 @@
+// PORT --groups exercises grouped edits against a fresh read-only First Song.
+// Confirm both source tokens and history after success and late rejection.
+pkg sessiontest
+
+import std.text
+
+func twice(token: []u8) -> bool {
+    let data = body()
+    let pos = text.Find(data, token) ?? data.len
+    return pos < data.len && text.IndexOfSub(data[pos + token.len..], token) >= 0
+}
+
+func grouped_trims(rev: &mut u64) -> i32 uses /net:rw {
+    if !limit_place(rev, 1, 2, 200) || !limit_action(rev, "group_trim&track=5&in=1&out=62&at=95000", 200) {
+        return 207
+    }
+    if !send(b"/score.cicada", b"", 200) || !twice(b"trim_in = 1frames") || !twice(b"trim_out = 62frames") || !twice(b"at = 95000frames") {
+        return 208
+    }
+    // Change all six literals, stagger a member, then move both by -100.
+    if !limit_action(rev, "group_trim&track=6&in=0&out=61&at=94000", 200) || !limit_action(rev, "trim&track=6&in=0&out=61&at=93999", 200) {
+        return 209
+    }
+    if !limit_action(rev, "group_move&track=5&at=93900", 200) || !send(b"/score.cicada", b"", 200) {
+        return 210
+    }
+    let src = body().as_str()
+    if !src.contains("at = 93900frames") || !src.contains("at = 93899frames") || !twice(b"trim_out = 61frames") {
+        return 211
+    }
+    var before: [8192]u8
+    let n = text.Put(before, 0, body())
+    // The second recording would start before frame zero.
+    if n > before.len || !limit_action(rev, "group_move&track=5&at=0", 422) || !limit_action(rev, "group_trim&track=6&in=1&out=65", 422) || !limit_score(before[..n]) {
+        return 212
+    }
+    if !limit_action(rev, "undo", 200) || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("at = 93999frames") || !body().as_str().contains("at = 94000frames") {
+        return 213
+    }
+    return 0
+}
+
+func groups_session(initial: []u8) -> i32 uses /net:rw {
+    var rev = 1u64
+    var data: [53080]u8
+    let query = b"/api/v1/takes?r=1&at=96000&channels=2&routes=8,3&in=7&out=13240&length=4801&passes=3"
+    if !limit_score(initial) || !loop_recording(data[..26540], 1) || !loop_recording(data[26540..], -1) || !exchange(query, data, b"application/octet-stream", 200, false) || !limit_revision(&mut rev, 200) {
+        return 193
+    }
+    if !send(b"/api/v1/score", b"action=group_lane&track=3&revision=2", 400) || !send(b"/api/v1/score", b"action=group_move&track=4&revision=2&at=1&at=2", 400) {
+        return 194
+    }
+    if !state(b"action=group_lane&track=3&pass=3&revision=2", 200, b"2", b"true", b"false") || !limit_action(&mut rev, "group_lane&track=4&pass=2", 200) {
+        return 195
+    }
+    if !state(b"action=group_lane&track=3&pass=1&revision=2", 409, b"3", b"true", b"false") || !send(b"/score.cicada", b"", 200) || !twice(b"loop_pass = 2") || !twice(b"take_group = 1") {
+        return 196
+    }
+    var before: [8192]u8
+    let n = text.Put(before, 0, body())
+    if n > before.len || !limit_action(&mut rev, "group_trim&track=3&in=7&out=80", 422) || !limit_action(&mut rev, "group_lane&track=3&pass=4", 422) || !limit_score(before[..n]) {
+        return 197
+    }
+    if !limit_action(&mut rev, "group_comp&track=3&pass=1&start=96100&end=96200&fade=8", 200) || !send(b"/score.cicada", b"", 200) {
+        return 198
+    }
+    if !twice(b"take_group = 2") || !twice(b"crossfade = 8frames") || !body().as_str().contains("punch_over = \"take1\"") || !body().as_str().contains("punch_over = \"take2\"") {
+        return 199
+    }
+    if !limit_action(&mut rev, "undo", 200) || !limit_score(before[..n]) || !limit_action(&mut rev, "group_park&track=4", 200) || !send(b"/score.cicada", b"", 200) || !twice(b"mute = on") {
+        return 200
+    }
+    if !limit_action(&mut rev, "group_return&track=3", 200) || !send(b"/score.cicada", b"", 200) || !twice(b"mute = off") {
+        return 201
+    }
+    if !limit_action(&mut rev, "unlink&track=3", 200) || !limit_action(&mut rev, "group_lane&track=4&pass=1", 422) || !send(b"/score.cicada", b"", 200) || !twice(b"take_group = 0") {
+        return 202
+    }
+    if !limit_action(&mut rev, "link&track=3&over=3", 422) || !limit_action(&mut rev, "link&track=3&over=4", 200) || !send(b"/score.cicada", b"", 200) || !twice(b"take_group = 1") {
+        return 203
+    }
+    return grouped_trims(&mut rev)
+}

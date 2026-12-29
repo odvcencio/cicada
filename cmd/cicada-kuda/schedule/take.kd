@@ -29,6 +29,9 @@ struct TakePlacement {
     LoopPasses: usize,
     LoopPass: usize,
     InputChannel: usize,
+    Group: usize,
+    GroupStart: usize,
+    GroupEnd: usize,
     NameStart: usize,
     NameEnd: usize,
     HashStart: usize,
@@ -59,7 +62,7 @@ struct TakePlacement {
 var take_placements: [32]TakePlacement
 
 func take_field(field: str) -> bool {
-    if field == "loop_passes" || field == "loop_pass" || field == "input_channel" {
+    if field == "take_group" || field == "loop_passes" || field == "loop_pass" || field == "input_channel" {
         return true
     }
     return field == "take" || field == "at" || field == "trim_in" || field == "trim_out" || field == "punch_length" || field == "punch_over" || field == "crossfade" || field == "comp_offset"
@@ -91,6 +94,16 @@ func take_setting(t: &mut Track, p: &mut TakePlacement, field: str, node: usize,
         return true
     }
     let value = source_text(node)
+    if field == "take_group" {
+        let number = text.ParseUint(value.bytes()) ?? 4294967296u64
+        if p.GroupEnd != 0 || number > 4294967295u64 {
+            return reject("take_group needs one unsigned 32-bit integer")
+        }
+        p.Group = number as usize
+        p.GroupStart = start
+        p.GroupEnd = end
+        return true
+    }
     if field == "loop_passes" || field == "loop_pass" || field == "input_channel" {
         let index = text.ParseUint(value.bytes()) ?? 0
         if field == "input_channel" {
@@ -182,6 +195,20 @@ func bind_placement(t: &Track, p: &mut TakePlacement) -> bool {
     if p.InEnd != 0 || p.OutEnd != 0 {
         if p.InEnd == 0 || p.OutEnd == 0 || p.TrimIn >= p.TrimOut {
             return reject("trim_in and trim_out must describe a nonempty source frame range")
+        }
+    }
+    if p.GroupEnd != 0 && t.TakeNode == 0 {
+        return reject("take_group requires a recording")
+    }
+    if p.Group != 0 {
+        var members = 1usize
+        for i in 0..track_count {
+            if tracks[i].TakeNode != 0 && take_placements[i].Group == p.Group {
+                members += 1
+            }
+        }
+        if members > 8 {
+            return reject("a take group has at most eight recordings")
         }
     }
     if p.InputEnd != 0 && t.TakeNode == 0 {

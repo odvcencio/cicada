@@ -1,0 +1,161 @@
+// Show one set of linked edits above the first member. The track's
+// existing controls remain independent, even while the group is linked.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    std.http
+)
+
+func link_controls(w: &mut http.ChunkWriter, track: usize, window: &Selection) uses /net:rw {
+    var opened = false
+    for i in 0..schedule.Tracks() {
+        let other = schedule.TakeSettings(i)
+        if i == track || schedule.TakeHash(i) == "" || other.Inherited {
+            continue
+        }
+        if !opened {
+            w.Write(b"<details class='group-edit'><summary>Link recordings</summary>")
+            comp_form(w, track, b"data-link-takes")
+            window_field(w, window)
+            w.Write(b"<label>Link with<select name='over'>")
+            opened = true
+        }
+        w.Write(b"<option value='")
+        w.WriteU64(i as u64)
+        w.Write(b"'>")
+        w.WriteEsc(schedule.Name(i).bytes())
+        if other.Group > 0 {
+            w.Write(b" · Group ")
+            w.WriteU64(other.Group as u64)
+        }
+        w.Write(b"</option>")
+    }
+    if opened {
+        w.Write(b"</select></label><button name='action' value='link'>Link takes</button></form></details>")
+    }
+}
+
+func pass_options(w: &mut http.ChunkWriter, passes: usize, active: u32) uses /net:rw {
+    for i in 1..passes + 1 {
+        if (active & (1u32 << (i as u32))) == 0 {
+            w.Write(b"<option value='")
+            w.WriteU64(i as u64)
+            w.Write(b"'>Pass ")
+            w.WriteU64(i as u64)
+            w.Write(b"</option>")
+        }
+    }
+}
+
+func group_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, window: &Selection) uses /net:rw {
+    let p = schedule.TakeSettings(track)
+    if p.Group == 0 {
+        if !p.Inherited {
+            link_controls(w, track, window)
+        }
+        return
+    }
+    for i in 0..track {
+        if schedule.TakeSettings(i).Group == p.Group {
+            return
+        }
+    }
+    w.Write(b"<details class='group-edit' data-group='")
+    w.WriteU64(p.Group as u64)
+    w.Write(b"'><summary>Group ")
+    w.WriteU64(p.Group as u64)
+    w.Write(b" · ")
+    var count = 0usize
+    var move = true
+    var trim = true
+    var edit = true
+    var passes = 8usize
+    var active = 0u32
+    var comp = window.Stop > window.Start
+    let rate = takes.Rate(schedule.TakeHash(track))
+    var shortest = 16000000usize
+    for i in track..schedule.Tracks() {
+        let other = schedule.TakeSettings(i)
+        if other.Group == p.Group {
+            if count > 0 {
+                w.Write(b" + ")
+            }
+            w.WriteEsc(schedule.Name(i).bytes())
+            count += 1
+            edit = edit && !other.Inherited
+            move = move && other.CompEnd == 0
+            let hash = schedule.TakeHash(i)
+            trim = trim && other.LoopPasses == 0 && takes.Rate(hash) == rate
+            let total = takes.PCM(hash).len / 2
+            if total < shortest {
+                shortest = total
+            }
+            comp = comp && !schedule.ScoreMuted(i) && window.Start >= other.At && window.Stop <= engine.TakeStop(i, 48000)
+            if other.LoopPasses < passes {
+                passes = other.LoopPasses
+            }
+            active |= 1u32 << (other.LoopPass as u32)
+        }
+    }
+    w.Write(b"</summary>")
+    if !edit {
+        w.Write(b"<p>Edit these recordings in their defining score.</p></details>")
+        return
+    }
+    if count > 1 {
+        w.Write(b"<p>These controls edit all linked takes in one undo step. The controls for each track still work independently.</p>")
+        if move {
+            comp_form(w, track, b"data-group-move")
+            window_field(w, window)
+            number_field(w, b"First track start (frames)", b"at", p.At, frames)
+            w.Write(b"<button name='action' value='group_move'>Move group</button></form>")
+        }
+        if move && trim && shortest > 0 {
+            comp_form(w, track, b"data-group-trim")
+            window_field(w, window)
+            var first = engine.TakeIn(track)
+            var last = engine.TakeOut(track)
+            if last > shortest {
+                last = shortest
+            }
+            if first >= last {
+                first = 0
+            }
+            number_field(w, b"Source in", b"in", first, shortest - 1)
+            number_field(w, b"Source out (exclusive)", b"out", last, shortest)
+            w.Write(b"<button name='action' value='group_trim'>Trim group</button></form>")
+        }
+        if passes > 0 {
+            comp_form(w, track, b"data-group-pass")
+            window_field(w, window)
+            w.Write(b"<label>All tracks<select name='pass'>")
+            pass_options(w, passes, 0)
+            w.Write(b"</select></label><button name='action' value='group_lane'>Use pass on group</button></form>")
+            let mask = (2u32 << (passes as u32)) - 2
+            if comp && (active & mask) != mask {
+                comp_form(w, track, b"data-group-comp")
+                window_field(w, window)
+                hidden_number(w, b"start", window.Start)
+                hidden_number(w, b"end", window.Stop)
+                w.Write(b"<label>Borrow from<select name='pass'>")
+                pass_options(w, passes, active)
+                w.Write(b"</select></label>")
+                number_field(w, b"Crossfade (frames)", b"fade", 240, 4294967295)
+                w.Write(b"<button name='action' value='group_comp'>Comp group selection</button></form>")
+            }
+        }
+        comp_form(w, track, b"data-group-mute")
+        window_field(w, window)
+        w.Write(b"<button name='action' value='group_park'>Mute group</button><button name='action' value='group_return'>Unmute group</button></form>")
+    }
+    comp_form(w, track, b"data-group-unlink")
+    window_field(w, window)
+    w.Write(b"<button name='action' value='unlink'>Unlink group</button></form></details>")
+}
+
+func group_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".placed .group-edit{margin:0 20px 14px;padding:10px 14px;border:1px solid var(--line);border-radius:10px}.group-edit summary{font-size:14px;font-weight:650;color:var(--mint);cursor:pointer;overflow-wrap:anywhere}.placed .group-edit p{margin:10px 0}.placed .group-edit form{display:flex;align-items:end;flex-wrap:wrap;margin:10px 0 0;gap:10px}.group-edit label{font-size:14px;color:var(--dim);min-width:0;max-width:100%}.group-edit select,.group-edit input{display:block;max-width:100%;width:190px;height:42px;margin-top:5px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:16px}.group-edit button{width:auto}.group-edit button[value=group_lane]{background:var(--mint);color:var(--bg)}.group-edit button[value=unlink]{color:var(--amber)}@media(max-width:600px){.placed .group-edit{margin-inline:14px}.group-edit label,.group-edit button,.group-edit input,.group-edit select{width:100%}}\n")
+}

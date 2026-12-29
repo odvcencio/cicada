@@ -1,0 +1,133 @@
+// The graph and the JSON API read exactly the points used by the mixer.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.schedule
+    std.http
+)
+
+func automation_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+    w.Write(b",\"gain_lane\":[")
+    for i in 0..schedule.GainCount(track) {
+        let point = schedule.GainAt(track, i)
+        if i != 0 {
+            w.WriteByte(44)
+        }
+        w.Write(b"{\"frame\":")
+        w.WriteU64(point.Frame as u64)
+        w.Write(b",\"gain\":")
+        w.WriteU64(point.Gain as u64)
+        w.WriteByte(125)
+    }
+    w.WriteByte(93)
+}
+
+func gain_graph(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net:rw {
+    let count = schedule.GainCount(track)
+    if count == 0 || frames == 0 {
+        return
+    }
+    let first = schedule.GainAt(track, 0)
+    let last = schedule.GainAt(track, count - 1)
+    var span = frames
+    if last.Frame > span {
+        span = last.Frame
+    }
+    w.Write(b"<svg aria-hidden='true' viewBox='0 -4 1000 208' preserveAspectRatio='none'><path d='M0 100H1000'/><polyline points='0,")
+    w.WriteU64((200 - first.Gain) as u64)
+    for i in 0..count {
+        let p = schedule.GainAt(track, i)
+        w.WriteByte(32)
+        w.WriteU64(((p.Frame as u64) * 1000 + (span as u64) / 2) / (span as u64))
+        w.WriteByte(44)
+        w.WriteU64((200 - p.Gain) as u64)
+    }
+    w.Write(b" 1000,")
+    w.WriteU64((200 - last.Gain) as u64)
+    w.Write(b"'/></svg><div class='legend'><span>Frame 0</span><span>100% reference</span><span>")
+    w.WriteU64(span as u64)
+    w.Write(b" frames</span></div>")
+}
+
+func gain_form(w: &mut http.ChunkWriter, track: usize, window: &Selection) uses /net:rw {
+    w.Write(b"<form action='/edit#automation' method='post'>")
+    revision_field(w)
+    hidden_number(w, b"track", track)
+    window_field(w, window)
+}
+
+func gain_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, window: &Selection) uses /net:rw {
+    let count = schedule.GainCount(track)
+    var gain = 100usize
+    if count != 0 {
+        gain_form(w, track, window)
+        w.Write(b"<label>Saved points<select name='frame'>")
+        for i in 0..count {
+            let p = schedule.GainAt(track, i)
+            w.Write(b"<option value='")
+            w.WriteU64(p.Frame as u64)
+            w.WriteByte(39)
+            if p.Frame == window.Start {
+                w.Write(b" selected")
+                gain = p.Gain
+            }
+            w.Write(b">Frame ")
+            w.WriteU64(p.Frame as u64)
+            w.Write(b" · ")
+            w.WriteU64(p.Gain as u64)
+            w.Write(b"%</option>")
+        }
+        w.Write(b"</select></label><button name='action' value='remove_gain'>Remove point</button></form>")
+    }
+    gain_form(w, track, window)
+    number_field(w, b"Frame", b"frame", window.Start, frames)
+    number_field(w, b"Gain (%)", b"gain", gain, 200)
+    w.Write(b"<button name='action' value='gain'>Set point</button></form>")
+}
+
+func automation_panel(w: &mut http.ChunkWriter, file: &ScoreFile, window: &Selection) uses /net:rw {
+    if file.Size == 0 {
+        return
+    }
+    w.Write(b"<section class='monitor gain-lanes' id='automation' tabindex='-1' aria-labelledby='gain-heading'><h2 id='gain-heading'>Track gain automation</h2>")
+    w.Write(b"<p>Set a frame and gain from 0% (silent) to 200% (double). 100% keeps the track level. Use the same frame to change a point.</p>")
+    w.Write(b"<p>Gain moves in a straight line between points and holds at both ends. Each second has 48,000 frames. Edits update the score and reset the live mix.</p>")
+    for track in 0..schedule.Tracks() {
+        let count = schedule.GainCount(track)
+        w.Write(b"<details")
+        if count != 0 {
+            w.Write(b" open")
+        }
+        w.Write(b"><summary>")
+        w.WriteEsc(schedule.Name(track).bytes())
+        if count == 0 {
+            w.Write(b" · 100%")
+        } else {
+            w.Write(b" · ")
+            w.WriteU64(count as u64)
+            if count == 1 {
+                w.Write(b" point")
+            } else {
+                w.Write(b" points")
+            }
+        }
+        w.Write(b"</summary>")
+        gain_graph(w, track, file.Frames)
+        if schedule.EditableGain(track, editor.Source()) {
+            gain_controls(w, track, file.Frames, window)
+        } else {
+            w.Write(b"<p>Edit this track in the score that declares it.</p>")
+        }
+        w.Write(b"</details>")
+        if w.failed {
+            return
+        }
+    }
+    w.Write(b"</section>")
+}
+
+func automation_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".gain-lanes{padding:18px 20px;margin-bottom:20px;scroll-margin:14px}.gain-lanes p{margin:8px 0;color:var(--dim);font-size:14px}.gain-lanes details{border-top:1px solid var(--line);margin-top:10px}.gain-lanes summary{cursor:pointer;padding:12px 0;overflow-wrap:anywhere}.gain-lanes form{display:flex;flex-flow:row wrap;gap:10px;align-items:end;margin:10px 0}.gain-lanes label{color:var(--dim);min-width:0;max-width:100%;font-size:14px}.gain-lanes input,.gain-lanes select{display:block;max-width:100%;height:42px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:4px;font-size:16px}.gain-lanes input{width:10em}.gain-lanes button{width:auto;min-height:42px;padding:7px 12px;font-size:14px;background:var(--bg);border:1px solid #526759;color:var(--mint)}.gain-lanes button[value=gain]{background:var(--mint);color:var(--bg)}")
+    w.Write(b".gain-lanes svg{width:100%;height:94px;background:var(--bg);fill:none;stroke:var(--dim)}.gain-lanes path{stroke-dasharray:7 7}.gain-lanes polyline{stroke:var(--mint);stroke-width:2;vector-effect:non-scaling-stroke}.gain-lanes .legend{display:flex;padding:10px 0;gap:8px;justify-content:space-between;flex-wrap:wrap;color:var(--dim);font-size:12px}@media(max-width:600px){.gain-lanes{padding:14px}.gain-lanes label,.gain-lanes input,.gain-lanes select,.gain-lanes button{width:100%}}\n")
+}

@@ -1,0 +1,66 @@
+// Take groups are score data. Single-track operations keep their existing
+// meaning. Only an explicit group action edits the other members.
+pkg cicada.studio
+
+const LinkTakes: u32 = 21
+
+const UnlinkTakes: u32 = 22
+
+const MoveGroup: u32 = 23
+
+const TrimGroup: u32 = 24
+
+const GroupLane: u32 = 25
+
+const ParkGroup: u32 = 26
+
+const ReturnGroup: u32 = 27
+
+const CompGroup: u32 = 28
+
+func IsGroupEdit(op: u32) -> bool {
+    return op >= LinkTakes && op <= CompGroup
+}
+
+func group_op(name: str) -> u32 {
+    if name == "link" {
+        return LinkTakes
+    }
+    if name == "unlink" {
+        return UnlinkTakes
+    }
+    if name == "group_move" {
+        return MoveGroup
+    }
+    if name == "group_trim" {
+        return TrimGroup
+    }
+    if name == "group_lane" {
+        return GroupLane
+    }
+    if name == "group_park" {
+        return ParkGroup
+    }
+    if name == "group_return" {
+        return ReturnGroup
+    }
+    if name == "group_comp" {
+        return CompGroup
+    }
+    return 0
+}
+
+func group_fields(action: &Action) -> bool {
+    let pick = action.Pick
+    let cut = action.Cut
+    let op = action.Op
+    let comp = op == CompGroup
+    let trim = op == TrimGroup
+    if pick.HasInput || pick.HasOver != (op == LinkTakes) || pick.HasPass != (op == GroupLane || comp) {
+        return false
+    }
+    if pick.HasStart != comp || pick.HasEnd != comp || (pick.HasFade && !comp) {
+        return false
+    }
+    return cut.HasFirst == trim && cut.HasLast == trim && (trim || cut.HasAt == (op == MoveGroup))
+}

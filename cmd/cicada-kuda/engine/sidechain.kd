@@ -48,6 +48,7 @@ func finish_track(track: usize, at: usize, left: []mut f32, right: []mut f32, gl
     }
     apply_inserts(track, left, right)
     finish_strip(track, left, right)
+    apply_gain_lane(track, at, left, right)
     mix_routed(track, at, left, right, gl, gr)
 }
 
@@ -80,6 +81,7 @@ func finish_keyed(count: usize) {
         let base = track * TrackPage
         apply_inserts(track, raw_l[base..base + count], raw_r[base..base + count])
         finish_strip(track, raw_l[base..base + count], raw_r[base..base + count])
+        apply_gain_lane(track, 0, raw_l[base..base + count], raw_r[base..base + count])
     }
     // The music-bus detector has its own post-fader key. Discard the
     // final insert detector's temporary signal before mixing.

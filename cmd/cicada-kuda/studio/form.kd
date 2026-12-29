@@ -7,11 +7,21 @@ import (
     x.web
 )
 
+const SetGain: u32 = 19
+
+const RemoveGain: u32 = 20
+
+func IsGainEdit(op: u32) -> bool {
+    return op == SetGain || op == RemoveGain
+}
+
 struct Action {
     Status: usize,
     Revision: u64,
     Size: usize,
     Track: usize,
+    Frame: usize,
+    Gain: usize,
     Window: Selection,
     Cut: Cut,
     Pick: Pick,
@@ -80,6 +90,8 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     var pos = 0usize
     var source = false
     var have_track = false
+    var have_frame = false
+    var have_gain = false
     var key: [8]u8
     var digits: [20]u8
     while pos < data.len {
@@ -152,7 +164,18 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"route") {
                     action.Op = SetInput
                 }
-                if action.Op == 0 { action.Op = mix_op(digits[..n].as_str()) }
+                if text.Equal(digits[..n], b"gain") {
+                    action.Op = SetGain
+                }
+                if text.Equal(digits[..n], b"remove_gain") {
+                    action.Op = RemoveGain
+                }
+                if action.Op == 0 {
+                    action.Op = mix_op(digits[..n].as_str())
+                }
+                if action.Op == 0 {
+                    action.Op = group_op(digits[..n].as_str())
+                }
                 if action.Op == 0 {
                     return 400
                 }
@@ -175,12 +198,24 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                     return 400
                 }
                 let name = key[..k].as_str()
-                if !cut_field(&mut action.Cut, name, frame.val) && !pick_field(&mut action.Pick, name, frame.val) {
+                if name == "gain" && !have_gain {
+                    action.Gain = frame.val
+                    have_gain = true
+                } else if name == "frame" && !have_frame {
+                    action.Frame = frame.val
+                    have_frame = true
+                } else if !cut_field(&mut action.Cut, name, frame.val) && !pick_field(&mut action.Pick, name, frame.val) {
                     return 400
                 }
             }
         }
         pos = end + 1
+    }
+    if IsGroupEdit(action.Op) {
+        if !have_track || source || have_frame || have_gain || action.Revision == 0 || !group_fields(action) {
+            return 400
+        }
+        return 200
     }
     let trim = action.Op == TrimTake
     if trim != action.Cut.HasFirst || trim != action.Cut.HasLast || (action.Cut.HasAt && !trim) {
@@ -196,8 +231,12 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     if (!comp && action.Pick.HasPass != (action.Op == SelectLane)) || action.Pick.HasInput != (action.Op == SetInput) {
         return 400
     }
-    let needs_track = IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
-    let keep_window = IsMixAction(action.Op) || action.Op == SelectLane || action.Op == SetInput || (comp && action.Pick.HasPass)
+    let gain_edit = IsGainEdit(action.Op)
+    if gain_edit != have_frame || have_gain != (action.Op == SetGain) {
+        return 400
+    }
+    let needs_track = gain_edit || IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
+    let keep_window = gain_edit || IsMixAction(action.Op) || action.Op == SelectLane || action.Op == SetInput || (comp && action.Pick.HasPass)
     if have_track != needs_track || (action.Window.Stop != 0 && !keep_window) {
         return 400
     }

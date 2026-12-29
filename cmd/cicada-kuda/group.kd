@@ -1,0 +1,234 @@
+// A multi-input recording gets one group number. Later edits gather all
+// affected tokens against the same source snapshot and commit once.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    cicada.takes
+    std.sort
+    std.text
+)
+
+func next_group() -> usize {
+    // There are at most 32 tracks, so one of these numbers is always free.
+    for number in 1..34 {
+        var used = false
+        for i in 0..schedule.Tracks() {
+            if schedule.TakeSettings(i).Group == number {
+                used = true
+                break
+            }
+        }
+        if !used {
+            return number
+        }
+    }
+    return 0
+}
+
+struct GroupDraft {
+    Count: usize,
+    Edits: [24]text.Edit,
+    Values: [24][96]u8,
+}
+
+struct EditOrder {
+}
+
+func (self: &EditOrder) less(a: text.Edit, b: text.Edit) -> bool {
+    return a.start < b.start || (a.start == b.start && a.end < b.end)
+}
+
+func group_value(draft: &mut GroupDraft, start: usize, end: usize, value: []u8) -> bool {
+    let i = draft.Count
+    if i >= draft.Edits.len || value.len == 0 || value.len > draft.Values[i].len {
+        return false
+    }
+    let n = text.Put(draft.Values[i][..], 0, value)
+    draft.Edits[i] = text.Edit.{ start: start, end: end, replacement: draft.Values[i][..n] }
+    draft.Count += 1
+    return true
+}
+
+func link_track(draft: &mut GroupDraft, p: &schedule.TakePlacement, group: usize) -> bool {
+    var word: [48]u8
+    if p.GroupEnd != 0 {
+        return group_value(draft, p.GroupStart, p.GroupEnd, text.FormatU64(group as u64, word) ?? b"")
+    }
+    let n = integer_setting(word, 0, b"take_group", group)
+    return n <= word.len && group_value(draft, p.AtEnd, p.AtEnd, word[..n])
+}
+
+func move_member(draft: &mut GroupDraft, p: &schedule.TakePlacement, anchor: usize, to: usize, frames: usize) -> bool {
+    // Translate rather than quantize. A staggered pair keeps its offset.
+    if p.CompEnd != 0 || to > frames || p.At + to < anchor || p.At + to - anchor > frames {
+        return false
+    }
+    let position = p.At + to - anchor
+    if position == p.At {
+        return true
+    }
+    var buf: [32]u8
+    let n = frame_literal(buf, 0, position)
+    return n <= buf.len && group_value(draft, p.AtStart, p.AtEnd, buf[..n])
+}
+
+func trim_member(draft: &mut GroupDraft, track: usize, p: &schedule.TakePlacement, cut: &studio.Cut, rate: u32) -> bool {
+    let hash = schedule.TakeHash(track)
+    if p.CompEnd != 0 || p.LoopPasses > 0 || takes.Rate(hash) != rate || cut.First >= cut.Last || cut.Last > takes.PCM(hash).len / 2 {
+        return false
+    }
+    if cut.First == engine.TakeIn(track) && cut.Last == engine.TakeOut(track) {
+        return true
+    }
+    var buf: [96]u8
+    if p.InEnd == 0 {
+        let n = trim_literals(buf, 0, cut.First, cut.Last)
+        return n <= buf.len && group_value(draft, p.AtEnd, p.AtEnd, buf[..n])
+    }
+    let first = frame_literal(buf, 0, cut.First)
+    if first > buf.len || !group_value(draft, p.InStart, p.InEnd, buf[..first]) {
+        return false
+    }
+    let last = frame_literal(buf, 0, cut.Last)
+    return last <= buf.len && group_value(draft, p.OutStart, p.OutEnd, buf[..last])
+}
+
+func park_member(draft: &mut GroupDraft, track: usize, p: &schedule.TakePlacement, park: bool) -> bool {
+    if park == schedule.ScoreMuted(track) {
+        return true
+    }
+    if p.MuteEnd == 0 {
+        return park && group_value(draft, p.AtEnd, p.AtEnd, b"\n  mute = on")
+    }
+    if park {
+        return group_value(draft, p.MuteStart, p.MuteEnd, b"on")
+    }
+    return group_value(draft, p.MuteStart, p.MuteEnd, b"off")
+}
+
+// Each section borrows one pass of its own input. The appended sections
+// get a new group, so muting them restores the complete underlying pair.
+func group_comp(members: []usize, pick: &studio.Pick, revision: u64) -> str {
+    if schedule.Tracks() + members.len > 32 {
+        return "a group comp needs one free track per input"
+    }
+    var extra: [8192]u8
+    var n = 0usize
+    for i in 0..members.len {
+        let track = members[i]
+        let p = schedule.TakeSettings(track)
+        if pick.Pass < 1 || pick.Pass > p.LoopPasses || pick.Pass == p.LoopPass || schedule.ScoreMuted(track) {
+            return "choose a different complete pass on every unmuted group member"
+        }
+        if pick.Start >= pick.End || pick.Start < p.At || pick.End > engine.TakeStop(track, 48000) {
+            return "the entire selection must fit every recording in the group"
+        }
+        let lane = engine.LaneBounds(track, pick.Pass)
+        if lane.End <= lane.First {
+            return "group pass has no audio"
+        }
+        let cut = studio.Cut.{ First: lane.First, Last: lane.End, At: pick.Start, HasFirst: true, HasLast: true, HasAt: true }
+        let place = studio.Placement.{ Channels: members.len, Comp: true, Offset: pick.Start - p.At, Cut: cut, Length: pick.End - pick.Start, Target: track, Replace: true, Fade: pick.Fade }
+        n = write_lane(extra, n, i, schedule.TakeHash(track), &place)
+        if n > extra.len {
+            return "group comp is too large"
+        }
+    }
+    if !editor.Append(revision, extra[..n]) {
+        return editor.Error()
+    }
+    return ""
+}
+
+func direct_take(track: usize) -> bool {
+    let p = schedule.TakeSettings(track)
+    let src = editor.Source()
+    return schedule.TakeHash(track) != "" && !p.Inherited && p.NameStart < p.NameEnd && p.NameEnd <= src.len && p.HashEnd <= src.len && src[p.NameStart..p.NameEnd].as_str() == schedule.Name(track)
+}
+
+func prepare_group(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if action.Revision != editor.Revision() {
+        return "stale revision"
+    }
+    let track = action.Track
+    if file.Size == 0 || track >= schedule.Tracks() || !direct_take(track) || action.Window.Stop > file.Frames {
+        return "choose an editable recording and a valid playback range"
+    }
+    let base = schedule.TakeSettings(track)
+    let op = action.Op
+    var draft: GroupDraft
+    if op == studio.LinkTakes {
+        let other = action.Pick.Over
+        if other >= schedule.Tracks() || track == other || base.Group != 0 || !direct_take(other) {
+            return "link an independent recording to another editable take"
+        }
+        let target = schedule.TakeSettings(other)
+        var number = target.Group
+        if number == 0 {
+            number = next_group()
+            if !link_track(&mut draft, &target, number) {
+                return "unable to assign a group to the other recording"
+            }
+        }
+        if !link_track(&mut draft, &base, number) {
+            return "unable to link this recording"
+        }
+    } else {
+        if base.Group == 0 {
+            return "choose a linked recording"
+        }
+        var members: [8]usize
+        var count = 0usize
+        for i in 0..schedule.Tracks() {
+            if schedule.TakeSettings(i).Group == base.Group {
+                if count >= members.len || !direct_take(i) {
+                    return "group edits require up to eight editable recordings"
+                }
+                members[count] = i
+                count += 1
+            }
+        }
+        if count < 2 && op != studio.UnlinkTakes {
+            return "link at least two recordings first"
+        }
+        if op == studio.CompGroup {
+            return group_comp(members[..count], &action.Pick, action.Revision)
+        }
+        for i in 0..count {
+            let member = members[i]
+            let p = schedule.TakeSettings(member)
+            if op == studio.UnlinkTakes {
+                if !link_track(&mut draft, &p, 0) {
+                    return "unable to unlink the group"
+                }
+            } else if op == studio.ParkGroup || op == studio.ReturnGroup {
+                if !park_member(&mut draft, member, &p, op == studio.ParkGroup) {
+                    return "check the mute or level of every group member"
+                }
+            } else if op == studio.GroupLane {
+                let pass = action.Pick.Pass
+                var buf: [20]u8
+                if pass < 1 || pass > p.LoopPasses || !group_value(&mut draft, p.PassStart, p.PassEnd, text.FormatU64(pass as u64, buf) ?? b"") {
+                    return "choose a pass recorded on every group member"
+                }
+            } else {
+                if action.Cut.HasAt && !move_member(&mut draft, &p, base.At, action.Cut.At, file.Frames) {
+                    return "move all recordings inside the score without moving a comp section"
+                }
+                if op == studio.TrimGroup && !trim_member(&mut draft, member, &p, &action.Cut, takes.Rate(schedule.TakeHash(track))) {
+                    return "trim within every recording at the same sample rate, excluding loops and comps"
+                }
+            }
+        }
+    }
+    let order = EditOrder.{  }
+    sort.SortBy(&order, draft.Edits[..draft.Count])
+    if !editor.SpliceMany(action.Revision, draft.Edits[..draft.Count]) {
+        return editor.Error()
+    }
+    return ""
+}

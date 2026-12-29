@@ -342,6 +342,7 @@ func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) 
     var input = count
     if last { input += insert_latency() }
     if input > mix_l.len - delay { return 0 }
+    gain_page = base
     clear_buses(input)
     var n = input
     if last {

@@ -1,0 +1,145 @@
+// An automation edit changes one track setting in one editor revision.
+// A point's frame is its identity, so submitting it again changes its gain.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.schedule
+    cicada.studio
+    std.text
+)
+
+func gain_point_text(mut dst: []mut u8, pos: usize, frame: usize, gain: usize) -> usize {
+    var n = pos
+    if n > 1 {
+        n = text.Put(dst, n, b" ")
+    }
+    if n >= dst.len {
+        return dst.len + 1
+    }
+    let first = text.FormatU64(frame as u64, dst[n..]) ?? b""
+    if first.len == 0 {
+        return dst.len + 1
+    }
+    n = text.Put(dst, n + first.len, b":")
+    if n >= dst.len {
+        return dst.len + 1
+    }
+    let last = text.FormatU64(gain as u64, dst[n..]) ?? b""
+    if last.len == 0 {
+        return dst.len + 1
+    }
+    return n + last.len
+}
+
+func gain_patch(rev: u64, start: usize, end: usize, replacement: []u8) -> str {
+    if !editor.Splice(rev, start, end, replacement) {
+        return editor.Error()
+    }
+    return ""
+}
+
+func new_gain_field(rev: u64, src: []u8, close: usize, value: []u8) -> str {
+    var setting: [64]u8
+    var pos = close
+    while pos > 0 && (src[pos - 1] == 32 || src[pos - 1] == 9) {
+        pos -= 1
+    }
+    let line = pos > 0 && src[pos - 1] == 10
+    var n = 0usize
+    if line {
+        n = text.Put(setting[..], n, b"  gain_lane = ")
+    } else {
+        n = text.Put(setting[..], n, b" gain_lane = ")
+    }
+    n = text.Put(setting[..], n, value)
+    if line {
+        n = text.Put(setting[..], n, b"\n")
+    } else if pos == close {
+        n = text.Put(setting[..], n, b" ")
+    }
+    if n > setting.len {
+        return "gain setting is too long"
+    }
+    return gain_patch(rev, pos, pos, setting[..n])
+}
+
+func drop_gain_field(rev: u64, src: []u8, lane: &schedule.GainLane) -> str {
+    var start = lane.FieldStart
+    var end = lane.ValueEnd
+    if src[start..lane.ValueStart].as_str().contains("//") {
+        return "move the comment outside gain_lane before removing the last point"
+    }
+    while start > 0 && (src[start - 1] == 32 || src[start - 1] == 9) {
+        start -= 1
+    }
+    if end < src.len && src[end] == 10 && start > 0 && src[start - 1] == 10 {
+        end += 1
+    } else if end + 1 < src.len && src[end] == 32 && src[end + 1] == 125 && start > 0 && src[start - 1] == 123 {
+        end += 1
+    }
+    return gain_patch(rev, start, end, b"")
+}
+
+func prepare_gain(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if action.Revision != editor.Revision() {
+        return "stale revision"
+    }
+    let track = action.Track
+    let src = editor.Source()
+    if file.Size == 0 || !schedule.EditableGain(track, src) {
+        return "choose a playable track in this score"
+    }
+    if action.Window.Stop > file.Frames {
+        return "selection is outside this score"
+    }
+    let lane = schedule.GainSettings(track)
+    let frame = action.Frame
+    let remove = action.Op == studio.RemoveGain
+    if !remove && (frame > file.Frames || action.Gain > 200) {
+        return "choose a frame inside the score and a gain from 0 to 200 percent"
+    }
+    var pos = 0usize
+    while pos < lane.Count && schedule.GainAt(track, pos).Frame < frame {
+        pos += 1
+    }
+    let point = schedule.GainAt(track, pos)
+    let found = pos < lane.Count && point.Frame == frame
+    if remove {
+        if !found {
+            return "no gain point at this frame"
+        }
+        if lane.Count == 1 {
+            return drop_gain_field(action.Revision, src, &lane)
+        }
+    } else if found && point.Gain == action.Gain {
+        return gain_patch(action.Revision, 0, 0, b"")
+    } else if !found && lane.Count == schedule.MaxGainPoints {
+        return "remove a point before adding another to this 128-point lane"
+    }
+    // 128 pairs, each at most ten frame digits and three gain digits.
+    var value: [2048]u8
+    var n = text.Put(value[..], 0, b"\"")
+    for i in 0..lane.Count + 1 {
+        if i == pos {
+            if !remove {
+                n = gain_point_text(value[..], n, frame, action.Gain)
+            }
+            if found {
+                continue
+            }
+        }
+        if i < lane.Count {
+            let current = schedule.GainAt(track, i)
+            n = gain_point_text(value[..], n, current.Frame, current.Gain)
+        }
+    }
+    n = text.Put(value[..], n, b"\"")
+    if n > value.len {
+        return "gain setting is too long"
+    }
+    if lane.Count == 0 {
+        return new_gain_field(action.Revision, src, lane.TrackEnd - 1, value[..n])
+    }
+    return gain_patch(action.Revision, lane.ValueStart, lane.ValueEnd, value[..n])
+}

@@ -101,7 +101,11 @@ func write_lane(mut extra: []mut u8, pos: usize, ordinal: usize, hash: str, plac
             n = frame_literal(extra, n, place.Fade)
         }
     }
-    n = text.Put(extra, n, b"\n  level = 0dB\n}\n")
+    n = text.Put(extra, n, b"\n  level = 0dB")
+    if place.Channels > 1 {
+        n = integer_setting(extra, n, b"take_group", next_group())
+    }
+    n = text.Put(extra, n, b"\n}\n")
     return n
 }
 
