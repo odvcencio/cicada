@@ -1,0 +1,340 @@
+// One listener owns the loaded score and its optional settings file.
+// Rows contain a track identity and the two sends. No output selections,
+// permissions, browser paths or active playback state enter the file.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.schedule
+    fileedit
+    std.crypto
+    std.path
+    std.text
+    x.web
+)
+
+struct CueRow {
+    Key: str,
+    A: str,
+    B: str,
+}
+
+var cue_name: [4096]u8
+
+var cue_path: str
+
+var cue_source: [12288]u8
+
+var cue_size: usize
+
+var cue_rows: [32]CueRow
+
+var cue_count: usize
+
+var cue_writable: bool
+
+var cue_blocked: bool
+
+func cue_digest(state: &mut crypto.Sha256State, mut out: []mut u8) {
+    var digest: crypto.Sha256Digest
+    crypto.Sha256Final(state, &mut digest)
+    let hex = "0123456789abcdef"
+    for i in 0..digest.bytes.len {
+        let b = digest.bytes[i]
+        out[i * 2] = hex[(b >> 4) as usize]
+        out[i * 2 + 1] = hex[(b & 15) as usize]
+    }
+}
+
+// Preserve a send across edits and reordering, but never assign it to
+// a renamed track, another instrument or a new take with a recycled name.
+func cue_key(track: usize, mut out: []mut u8) {
+    var state: crypto.Sha256State
+    crypto.Sha256Init(&mut state)
+    crypto.Sha256Update(&mut state, schedule.Name(track).bytes())
+    crypto.Sha256Update(&mut state, b"\n")
+    var kind: [16]u8
+    let n = text.FmtU64(schedule.Kind(track) as u64, kind[..])
+    crypto.Sha256Update(&mut state, kind[..n])
+    crypto.Sha256Update(&mut state, b"\n")
+    crypto.Sha256Update(&mut state, schedule.TakeHash(track).bytes())
+    cue_digest(&mut state, out)
+}
+
+func cue_version(mut out: []mut u8) {
+    var state: crypto.Sha256State
+    crypto.Sha256Init(&mut state)
+    crypto.Sha256Update(&mut state, cue_path.bytes())
+    crypto.Sha256Update(&mut state, b"\n")
+    var key: [64]u8
+    for track in 0..schedule.Tracks() {
+        cue_key(track, key[..])
+        crypto.Sha256Update(&mut state, key[..])
+    }
+    crypto.Sha256Update(&mut state, cue_source[..cue_size])
+    cue_digest(&mut state, out)
+}
+
+// level:mute followed by zero or more :frame:percent pairs.
+func cue_row(data: []u8, frames: usize, total: &mut usize) -> bool {
+    var fields: [258]u64
+    let n = text.ParseUintList(data, 58, fields[..]) ?? 0
+    if n < 2 || n % 2 != 0 || fields[0] > 100 || fields[1] > 1 {
+        return false
+    }
+    // Only canonical values may be stored and echoed in a later page.
+    for i in 1..data.len {
+        if data[i - 1] == 48 && data[i] != 58 && (i == 1 || data[i - 2] == 58) {
+            return false
+        }
+    }
+    var i = 2usize
+    while i < n {
+        if fields[i] > frames as u64 || fields[i + 1] > 100 || (i > 2 && fields[i] <= fields[i - 2]) {
+            return false
+        }
+        i += 2
+    }
+    (*total) += n / 2 - 1
+    return *total <= 256
+}
+
+func cue_decode(data: []u8) -> bool {
+    let header = "cicada.cues.v1\n"
+    if !data.as_str().starts_with(header) {
+        return false
+    }
+    var pos = header.len
+    var count = 0usize
+    var a = 0usize
+    var b = 0usize
+    while pos < data.len {
+        let end = web.Find(data, pos, 10)
+        if count >= cue_rows.len || end >= data.len || end <= pos + 65 || data[pos + 64] != 32 {
+            return false
+        }
+        let key = data[pos..pos + 64]
+        for c in key {
+            if (c < 48 || c > 57) && (c < 97 || c > 102) {
+                return false
+            }
+        }
+        for j in 0..count {
+            if cue_rows[j].Key == key.as_str() {
+                return false
+            }
+        }
+        let stop = web.Find(data[..end], pos + 65, 32)
+        if stop >= end {
+            return false
+        }
+        let x = data[pos + 65..stop]
+        let y = data[stop + 1..end]
+        if !cue_row(x, 4294967295usize, &mut a) || !cue_row(y, 4294967295usize, &mut b) {
+            return false
+        }
+        cue_rows[count] = CueRow.{ Key: key.as_str(), A: x.as_str(), B: y.as_str() }
+        count += 1
+        pos = end + 1
+    }
+    cue_count = count
+    return count > 0
+}
+
+func cue_parent() -> str {
+    var at = cue_path.len
+    while at > 0 && cue_path[at - 1] != 47 {
+        at -= 1
+    }
+    if at == 0 {
+        return "."
+    }
+    return str.slice(cue_path, 0, at)
+}
+
+// fs.list returns the same directory records on each native target.
+// Require a regular entry, even when a symlink points to a valid file.
+func cue_regular() -> bool uses /fs:ro {
+    var listing: [262144]u8
+    let folder = cue_parent()
+    var first = folder.len
+    if folder == "." {
+        first = 0
+    }
+    let leaf = cue_path.bytes()[first..]
+    let n = fs.list(folder, listing[..]) ?? 0
+    var pos = 0usize
+    while pos < n {
+        if n - pos < 20 {
+            return false
+        }
+        let width = (listing[pos + 16] as usize) + 256 * (listing[pos + 17] as usize)
+        if width < 20 || width > n - pos {
+            return false
+        }
+        let end = web.Find(listing[..pos + width], pos + 19, 0)
+        let name = listing[pos + 19..end]
+        if text.Equal(name, leaf) || (os.windows() && text.EqIgnoreCaseASCII(name, leaf)) {
+            return listing[pos + 18] == 8
+        }
+        pos += width
+    }
+    return false
+}
+
+func open_cue_file() -> bool uses /fs:ro {
+    if !fs.exists(cue_path) {
+        return true
+    }
+    if !cue_regular() {
+        return false
+    }
+    let opened = fs.open_ro(cue_path)
+    if opened.err != 0 {
+        return false
+    }
+    let fd = opened.val
+    defer fs.close(fd)
+    let n = (fs.fsize(fd) ?? 0u64) as usize
+    if n == 0 || n > cue_source.len || (fs.pread(fd, 0, cue_source[..n]) ?? 0usize) != n {
+        return false
+    }
+    if !cue_decode(cue_source[..n]) {
+        return false
+    }
+    cue_size = n
+    return true
+}
+
+func OpenCues(score: str, write: bool) uses /fs:ro {
+    cue_size = 0
+    cue_count = 0
+    cue_writable = write
+    cue_blocked = true
+    var normalized: [4096]u8
+    let name = path.ToSlash(score, normalized[..])
+    if name.len == 0 || name.len >= cue_name.len - 5 {
+        return
+    }
+    let n = text.Put(cue_name[..], 0, name.bytes())
+    let end = text.Put(cue_name[..], n, b".cues")
+    cue_path = cue_name[..end].as_str()
+    cue_blocked = !open_cue_file()
+}
+
+func cue_publish(data: []u8) -> u32 uses /fs:rw, /clock:ro {
+    if cue_size != 0 {
+        if !cue_regular() {
+            return fileedit.Conflict
+        }
+        return fileedit.Replace(cue_path, cue_source[..cue_size], data)
+    }
+    // The first save must never truncate a file that appeared since open.
+    let opened = fs.open_new(cue_path)
+    if opened.err != 0 {
+        if opened.err == 17 {
+            return fileedit.Conflict
+        }
+        return fileedit.Failed
+    }
+    let fd = opened.val
+    defer fs.close(fd)
+    if (fs.pwrite(fd, 0, data) ?? 0usize) != data.len || fs.fsync(fd).err != 0 {
+        return fileedit.Failed
+    }
+    if fs.sync_dir(cue_parent()).err != 0 {
+        return fileedit.SyncFailed
+    }
+    return fileedit.Saved
+}
+
+func cue_encode(one: []u8, two: []u8, frames: usize, mut dst: []mut u8) -> usize {
+    var out = text.NewStringBuilder(dst)
+    if !out.Append("cicada.cues.v1\n") {
+        return 0
+    }
+    var at = 0usize
+    var bt = 0usize
+    var a = 0usize
+    var b = 0usize
+    var key: [64]u8
+    for track in 0..schedule.Tracks() {
+        if at >= one.len || bt >= two.len {
+            return 0
+        }
+        let ae = web.Find(one, at, 44)
+        let be = web.Find(two, bt, 44)
+        if !cue_row(one[at..ae], frames, &mut a) || !cue_row(two[bt..be], frames, &mut b) {
+            return 0
+        }
+        cue_key(track, key[..])
+        if !out.Append(key[..].as_str()) || !out.Append(" ") || !out.Append(one[at..ae].as_str()) || !out.Append(" ") || !out.Append(two[bt..be].as_str()) || !out.Append("\n") {
+            return 0
+        }
+        at = ae + 1
+        bt = be + 1
+    }
+    if at != one.len + 1 || bt != two.len + 1 {
+        return 0
+    }
+    return out.Bytes().len
+}
+
+// Persist both numbered banks together. The score revision guards the
+// track layout and the version guards stale pages of the same revision.
+func SaveCues(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreFile) -> bool uses /net:rw, /fs:rw, /clock:ro {
+    if msg.state != 1 || msg.status != 0 || msg.method != 2 || msg.chunked || msg.used > req.len || msg.body > msg.used || msg.length != msg.used - msg.body || origin.len < 8 {
+        return Problem(fd, 400, b"Invalid cue request.\n")
+    }
+    let status_head = headerError(req, msg.headers, origin)
+    if status_head != 0 {
+        return Problem(fd, status_head, b"Invalid cue request.\n")
+    }
+    let code = form_headers(req, msg.headers, origin)
+    if code != 200 {
+        return Problem(fd, code, b"Invalid cue headers.\n")
+    }
+    if !cue_writable {
+        return Problem(fd, 403, b"Read-only session.\n")
+    }
+    if cue_blocked {
+        return Problem(fd, 409, b"Cannot use the existing cue file.\n")
+    }
+    if msg.length > 8192 {
+        return Problem(fd, 413, b"Cue data too large.\n")
+    }
+    let body = req[msg.body..msg.used]
+    let r = web.Find(body, 0, 38)
+    if r <= 9 || r + 76 >= body.len || !body.as_str().starts_with("revision=") || !body[r..].as_str().starts_with("&version=") || !body[r + 73..].as_str().starts_with("&a=") {
+        return Problem(fd, 400, b"Invalid cue form.\n")
+    }
+    let rev = text.ParseUint(body[9..r]) ?? 0u64
+    let split = web.Find(body, r + 76, 38)
+    if rev == 0 || split >= body.len || !body[split..].as_str().starts_with("&b=") {
+        return Problem(fd, 400, b"Invalid cue form.\n")
+    }
+    var version: [64]u8
+    cue_version(version[..])
+    if file.Size == 0 || rev != editor.Revision() || !text.Equal(version[..], body[r + 9..r + 73]) {
+        return Problem(fd, 409, b"Reload before editing cues.\n")
+    }
+    var next: [12288]u8
+    let n = cue_encode(body[r + 76..split], body[split + 3..], file.Frames, next[..])
+    if n == 0 {
+        return Problem(fd, 422, b"Invalid send settings or too many cue points.\n")
+    }
+    let status = cue_publish(next[..n])
+    if status == fileedit.Conflict {
+        return Problem(fd, 409, b"The cue file changed on disk.\n")
+    }
+    if status != fileedit.Saved && status != fileedit.SyncFailed {
+        return Problem(fd, 500, b"Cannot write cues.\n")
+    }
+    cue_size = text.Put(cue_source[..], 0, next[..n])
+    cue_blocked = !cue_decode(cue_source[..cue_size])
+    if cue_blocked || status == fileedit.SyncFailed {
+        return Problem(fd, 500, b"Cannot confirm cue save.\n")
+    }
+    cue_version(version[..])
+    return Problem(fd, 200, version[..])
+}

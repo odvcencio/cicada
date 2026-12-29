@@ -190,8 +190,8 @@ func write_frame(ui: browser.Value) -> browser.Value {
     return env.Math.min(ui.limit - 1, ui.first + env.Math.max(0, elapsed))
 }
 
-// The monitor belongs to the player. Only one fader owns its three
-// reference mixes. A pass can still be recorded with plain HTML playback.
+// A live monitor follows one fader over the selected project frames.
+// Fader recording is independent of transport and network availability.
 func gain_setup(ui: browser.Value) {
     let env = browser.Global()
     let button = ui.form.querySelector("[data-live-gain]")
@@ -200,7 +200,6 @@ func gain_setup(ui: browser.Value) {
         return
     }
     ui.listenKey = ui.form.dataset.lane
-    ui.listenNote = note
     let refresh = | event: browser.Value | {
         button.hidden = !ui.player.shimuAudition
     }
@@ -216,28 +215,31 @@ func gain_setup(ui: browser.Value) {
             audio.clear()
             return
         }
-        if ui.limit - ui.first > 5760000 {
-            note.textContent = "Select up to two minutes for live monitoring."
-            return
-        }
         let rev = ui.form.elements.namedItem("revision").value
-        let url = "/audition.wav?r=" + rev + "&start=" + ui.first + "&end=" + ui.limit + "&lane=" + ui.listenKey + "&gain="
+        let url = "/api/v1/monitor?r=" + rev + "&lane=" + ui.listenKey
+        let request = | start: browser.Value, end: browser.Value, gain: browser.Value, stream: browser.Value, first: browser.Value | {
+            return url + "&start=" + start + "&end=" + end + "&gain=" + gain + "&stream=" + stream + "&first=" + first
+        }
         let status = | state: browser.Value | {
-            button.setAttribute("aria-pressed", env.String(state == "ready"))
+            let enabled = state == "ready" || state == "active"
+            button.setAttribute("aria-pressed", env.String(enabled))
             button.textContent = "Live monitor"
             if state == "loading" {
                 button.textContent = "Cancel monitor"
-                note.textContent = "Preparing three reference mixes…"
-            } else if state == "ready" {
+                note.textContent = "Preparing the live mix…"
+            } else if enabled {
                 button.textContent = "Stop monitor"
-                note.textContent = "Live preview ready. Effects between reference levels may sound different after Apply."
+                note.textContent = "Live monitor ready. Play at normal speed and record moves to hear this fader."
+                if state == "active" {
+                    note.textContent = "Live monitor on. Record moves to hear this fader."
+                }
             } else if state == "failed" {
-                note.textContent = "Live preview unavailable. Use the main mix and a shorter selection."
+                note.textContent = "Live monitor unavailable. Use the main mix at normal speed or retry."
             } else {
                 note.textContent = ""
             }
         }
-        audio.load(ui.listenKey, browser.Array(url + "0", url + "100", url + "200"), status)
+        audio.load(ui.listenKey, ui.first, ui.limit, request, status)
     }
 }
 
@@ -251,7 +253,7 @@ func gain_prepare(ui: browser.Value) {
 func gain_listen(ui: browser.Value, frame: browser.Value, gain: browser.Value) {
     let audio = ui.player.shimuAudition
     if audio && audio.key == ui.listenKey && frame >= ui.first && frame < ui.limit {
-        audio.listen(gain / 100)
+        audio.listen(gain)
     }
 }
 

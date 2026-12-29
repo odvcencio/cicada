@@ -1,0 +1,90 @@
+// Run --save-cues on a disposable writable First Song, stop that Studio,
+// then start a read-only listener on the same score for --reopen-cues.
+pkg sessiontest
+
+import (
+    std.text
+    x.web
+)
+
+func cue_page(mut dst: []mut u8) -> usize uses /net:rw {
+    if !send(b"/", b"", 200) || !message.chunked {
+        return 0
+    }
+    let n = web.Unchunk(body(), dst)
+    if n > dst.len {
+        return 0
+    }
+    return n
+}
+
+func cue_post(version: str, rows: str, status: usize) -> bool uses /net:rw {
+    var bytes: [512]u8
+    var form = text.NewStringBuilder(bytes)
+    if !form.Append("revision=1&version=") || !form.Append(version) || !form.Append("&a=") || !form.Append(rows) || !form.Append("&b=0:0,72:0:700000:100,33:1") {
+        return false
+    }
+    return send(b"/api/v1/cues", form.Bytes(), status)
+}
+
+func cue_save_session(initial: []u8, reopen: bool) -> i32 uses /net:rw {
+    var page: [65536]u8
+    let n = cue_page(page[..])
+    let mark = b"data-cue-version='"
+    let i = text.Find(page[..n], mark) ?? n
+    let rows = "30:0:0:100:24000:0,90:1,65:0"
+    if n == 0 || !page[..n].as_str().contains("data-cue-reset") {
+        return 81
+    }
+    if page[..n].as_str().contains("data-cue-save='/api/v1/cues'") == reopen {
+        return 81
+    }
+    if reopen {
+        if i != n || !page[..n].as_str().contains("Read-only session.") || !cue_post("read-only", rows, 403) {
+            return 82
+        }
+    } else {
+        let start = i + mark.len
+        if start + 64 >= n {
+            return 83
+        }
+        let version = page[start..start + 64].as_str()
+        if !exchange(b"/api/v1/cues", b"revision=1", b"text/plain", 415, false) {
+            return 84
+        }
+        let invalid: [6]str = ["100:0,90:1", "101:0,0:0,1:0", "90:2,0:0,1:0", "90:0:12,0:0,1:0", "90:0:1:100:1:80,0:0,1:0", "90:0:912001:1,0:0,1:0"]
+        if !cue_post(version, "90:0,0:0,1:0&device=x", 400) {
+            return 85
+        }
+        for bad in invalid {
+            if !cue_post(version, bad, 422) {
+                return 85
+            }
+        }
+        if !cue_post(version, "0:1,100:0,100:0", 200) || body().len != 64 {
+            return 86
+        }
+        var next: [64]u8
+        if text.Put(next, 0, body()) != 64 || !cue_post(version, rows, 409) || !cue_post(next[..].as_str(), rows, 200) {
+            return 87
+        }
+    }
+    let html = page[..cue_page(page[..])].as_str()
+    if !html.contains("data-cue-a='30:0:0:100:24000:0' data-cue-b='0:0'") || !html.contains("data-cue-a='90:1' data-cue-b='72:0:700000:100'") || !html.contains("data-cue-a='65:0' data-cue-b='33:1'") {
+        return 88
+    }
+    if !limit_score(initial) || !state(b"", 200, b"1", b"false", b"false") {
+        return 89
+    }
+    // Reorder in memory, remove chords, add a new audio track and shorten
+    // the song. A retained row keeps its level, dropping expired points.
+    let change = b"revision=1&action=apply&source=tempo+120+track+bass+fm_bass+%7B%7D+track+drums+drums+%7B%7D+track+other+audio+%7B%7D+scene+r+%7B+bass+%3D+off+drums+%3D+off+other+%3D+off+%7D+song+%7B+r+%7D"
+    if !state(change, 200, b"2", b"true", b"false") {
+        return 90
+    }
+    let short = page[..cue_page(page[..])].as_str()
+    if !short.contains("Cue level for bass' data-cue-a='90:1' data-cue-b='72:0'") || !short.contains("Cue level for drums' data-cue-a='30:0:0:100:24000:0'") || short.contains("data-cue-a='65:0'") {
+        return 91
+    }
+    return 0
+}

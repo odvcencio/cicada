@@ -206,6 +206,10 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
     }
     let req = source[..msg.used]
     if msg.method == 2 {
+        if text.Equal(req[msg.path..msg.end], b"/api/v1/cues") {
+            studio.SaveCues(fd, req, &msg, origin, &session.File)
+            return
+        }
         let action = studio.ParseAction(req, &msg, origin, result[..decoded])
         if action.Status != 200 {
             if action.JSON {
@@ -293,6 +297,7 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
         remember_saved()
     }
     disk_state(&mut session)
+    studio.OpenCues(path, write)
     var listener: studio.Listener
     let err = studio.Listen(port, &mut listener)
     if err != 0 {

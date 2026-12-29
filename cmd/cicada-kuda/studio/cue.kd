@@ -1,12 +1,82 @@
-// The headphone mix is local to the loaded player. Its URL carries the
-// same revision and playback range as the main mix, plus one level per
-// track, a separate mute mask and optional gain curves. It never submits an editor action.
+// A listening URL is an immutable snapshot. Remembering settings never
+// changes the main mix, the score or another page already playing.
 pkg cicada.studio
 
 import (
+    cicada.editor
     cicada.schedule
     std.http
+    std.text
+    x.web
 )
+
+func cue_revision(w: &mut http.ChunkWriter) uses /net:rw {
+    if cue_writable && !cue_blocked {
+        var token: [64]u8
+        cue_version(token[..])
+        w.Write(b" data-cue-save='/api/v1/cues' data-cue-revision='")
+        w.WriteU64(editor.Revision())
+        w.Write(b"' data-cue-version='")
+        w.Write(token[..])
+        w.Write(b"'")
+    }
+}
+
+// A shorter timeline retains its fader and all points still in range.
+// Nothing is written back until a user explicitly edits a cue.
+func cue_fit(row: str, frames: usize) -> str {
+    let data = row.bytes()
+    let split = web.Find(data, 0, 58)
+    var pos = web.Find(data, split + 1, 58)
+    while pos < data.len {
+        let end = web.Find(data, pos + 1, 58)
+        let frame = text.ParseUint(data[pos + 1..end]) ?? 4294967296u64
+        if frame > frames as u64 {
+            return data[..pos].as_str()
+        }
+        pos = web.Find(data, end + 1, 58)
+    }
+    return row
+}
+
+func cue_levels(w: &mut http.ChunkWriter, track: usize, frames: usize) -> bool uses /net:rw {
+    if cue_count == 0 || cue_blocked {
+        return true
+    }
+    var key: [64]u8
+    cue_key(track, key[..])
+    for i in 0..cue_count {
+        let row = &cue_rows[i]
+        if row.Key == key[..].as_str() {
+            let a = cue_fit(row.A, frames)
+            let b = cue_fit(row.B, frames)
+            w.Write(b" data-cue-a='")
+            w.WriteEsc(a.bytes())
+            w.Write(b"' data-cue-b='")
+            w.WriteEsc(b.bytes())
+            w.Write(b"'")
+            return a == row.A && b == row.B
+        }
+    }
+    return false
+}
+
+func cue_notice(w: &mut http.ChunkWriter, matched: bool) uses /net:rw {
+    w.Write(b"<p role='status' data-cue-storage>")
+    if cue_blocked {
+        w.Write(b"Cue file unavailable or invalid. Changes stay on this page.")
+    } else {
+        if !matched {
+            w.Write(b"The score changed. Only matching tracks and points within the score were restored. ")
+        }
+        if cue_writable {
+            w.Write(b"Changes to both cues save automatically beside the score. ")
+        } else {
+            w.Write(b"Read-only session. Cue edits stay on this page. Start Studio with --write to save cues. ")
+        }
+    }
+    w.Write(b"</p>")
+}
 
 // One editor follows the selected bank. Drafts never enter the score form.
 func cue_editor(w: &mut http.ChunkWriter, frames: usize, start: usize) uses /net:rw {
@@ -39,10 +109,13 @@ func cue_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: usize
     let window = Selection.{ Start: start, Stop: end }
     w.Write(b"<details hidden id='cue-mix' class='cue' data-cue-src='/cue.wav?r=")
     selection_link(w, &window)
-    w.Write(b"'><summary>Headphone mixes <span role='status' data-cue-state>Main mix</span></summary>")
+    w.Write(b"'")
+    cue_revision(w)
+    w.Write(b"><summary>Headphone mixes <span role='status' data-cue-state>Main mix</span></summary>")
     w.Write(b"<p>Edit A or B, then apply it to playback and recording. Both ignore mixer solos and mutes. Tracks muted in the score stay silent. Export follows the main mix.</p>")
     w.Write(b"<fieldset data-cue-controls aria-label='Headphone mix'>")
-    w.Write(b"<div class='cue-actions cue-bank' role='group' aria-label='Edit headphone mix'><strong>Edit mix</strong><button type='button' data-cue-bank='A' aria-pressed='true'>Cue A</button><button type='button' data-cue-bank='B' aria-pressed='false'>Cue B</button></div>")
+    w.Write(b"<div class='cue-actions cue-bank' role='group' aria-label='Edit headphone mix'><strong>Edit mix</strong><button type='button' data-cue-bank='A' aria-pressed='true'>Cue A</button><button type='button' data-cue-bank='B' aria-pressed='false'>Cue B</button><button type='button' data-cue-reset>Reset cue A</button></div>")
+    var matched = cue_count == 0 || cue_count == schedule.Tracks()
     for track in 0..schedule.Tracks() {
         let name = schedule.Name(track)
         let silent = schedule.ScoreMuted(track)
@@ -51,6 +124,9 @@ func cue_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: usize
         w.Write(b"</strong><label><input data-cue-level type='range' min='0' max='100' value='100' step='1' aria-label='Cue level for ")
         w.WriteEsc(name.bytes())
         w.Write(b"'")
+        if !cue_levels(w, track, frames) {
+            matched = false
+        }
         if silent {
             w.Write(b" disabled")
         }
@@ -64,11 +140,12 @@ func cue_panel(w: &mut http.ChunkWriter, frames: usize, start: usize, end: usize
         }
         w.Write(b"</label></div>")
     }
+    cue_notice(w, matched)
     cue_editor(w, frames, start)
     w.Write(b"<div class='cue-actions'><strong>Output</strong><button type='button' hidden data-cue-output>Choose output</button><select aria-label='Headphone output' hidden data-cue-list><option value=''>Choose headphones</option></select><button type='button' hidden data-cue-default>Use system output</button>")
     w.Write(b"<span role='status' data-cue-device>Enable the monitor to choose headphones where supported.</span></div>")
     w.Write(b"<div class='cue-actions'><button type='button' data-cue-apply>Use cue A</button><button type='button' hidden data-cue-both>Use both cues</button><button type='button' data-cue-main>Use main mix</button></div></fieldset>")
-    w.Write(b"<p>To hear both, enable the monitor and choose a different output for each cue in a supported browser. Main uses the system output. Reloading or opening another page resets both cues.</p></details>")
+    w.Write(b"<p>To hear both, enable the monitor and choose a different output for each cue in a supported browser. Main uses the system output. Playback starts on Main. Output devices and permissions are never saved with cues.</p></details>")
 }
 
 func cue_styles(w: &mut http.ChunkWriter) uses /net:rw {

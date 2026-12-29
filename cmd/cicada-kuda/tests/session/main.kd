@@ -282,6 +282,7 @@ func selection(saved: []u8) -> bool uses /net:rw {
 }
 
 func main() -> !i32 uses /net:rw, /fs:ro {
+    let save_cues = os.argc() == 3 && (os.argv(2) == "--save-cues" || os.argv(2) == "--reopen-cues")
     let cue_lanes = os.argc() == 3 && os.argv(2) == "--cue-lanes"
     let group_parts = os.argc() == 3 && os.argv(2) == "--group-parts"
     let split = os.argc() == 3 && os.argv(2) == "--split"
@@ -297,7 +298,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     let writes = os.argc() == 3 && !os.argv(2).starts_with("--")
     let compare = os.argc() == 4 && os.argv(2) == "--snapshot"
     let persisted = os.argc() == 4 && (os.argv(2) == "--save-takes" || os.argv(2) == "--reopen-takes" || os.argv(2) == "--conflict-takes")
-    if !cue_lanes && !group_parts && !record_gain && !mix_lanes && !split && !loops && !groups && !gain && !limits && !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
+    if !save_cues && !cue_lanes && !group_parts && !record_gain && !mix_lanes && !split && !loops && !groups && !gain && !limits && !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
@@ -315,6 +316,9 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !field(b"frames", b"912000") || !field(b"sample_rate", b"48000") {
         return 40
+    }
+    if save_cues {
+        return cue_save_session(initial, os.argv(2) == "--reopen-cues")
     }
     if cue_lanes {
         return cue_lanes_session(initial)

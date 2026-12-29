@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 5de12528b42fd0ac80fb75b79c80e5865676c3f4
+KUDA_COMPILER_REV := f2ddd8a9f11c267de4adc7cc4ff936ba9816bbcb
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -444,7 +444,7 @@ test-kuda-studio: build-kuda
 	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
 	$(studio_functions); \
 	take="$$tmp/cicada-take-932b9068900234e559b366eaf9c2cc1cdfc437665b5d4ca526a78d14415e72f3.wav"; \
-	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada" "$$take" "$$tmp/session" "$$tmp/session.kdreceipt.json"; rmdir "$$tmp"' EXIT; \
+	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada" "$$tmp/main.cicada.cues" "$$take" "$$tmp/session" "$$tmp/session.kdreceipt.json"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" build --target=$(KUDA_TARGET) -o "$$tmp/session" cmd/cicada-kuda/tests/session; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/streaming -- "$(STUDIO_TEST_PORT)"; \
@@ -492,6 +492,12 @@ test-kuda-studio: build-kuda
 	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \
 	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" "$$tmp/main.cicada"; \
+	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --save-cues; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda "$$tmp/main.cicada"; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --reopen-cues; \
 	stop_studio; cmp examples/first-song/main.cicada "$$tmp/main.cicada"; \
 	printf 'occupied\n' > "$$take"; \
 	start_studio ./build/cicada-kuda "$$tmp/main.cicada" --write; \
