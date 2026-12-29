@@ -21,7 +21,7 @@ func studio_calibration(mode: u32, index: usize) -> f64 {
     let slope = 1.0 - zero * zero
     var mean = 0.0
     for i in 0..samples.len {
-        let x = 0.251188643150958 * math.SinRadiansF64(6.283185307179586 * (i as f64) / 1024.0)
+        let x = drive_reference[i]
         var y = 0.0
         if mode == 1 {
             let v = x * (pre * 1.25)
