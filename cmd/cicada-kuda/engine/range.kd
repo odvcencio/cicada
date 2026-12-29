@@ -70,9 +70,23 @@ func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize 
         if n > PageFrames {
             n = PageFrames
         }
+        // Make the first block audible without waiting for a full page.
+        // Finish the opening page in its original slot on the next read.
+        // Excerpts have already advanced the instruments in lead_in.
+        var prefix = 0usize
+        if opts.From == 0 {
+            if reader.frame == 0 && n > BlockSize {
+                n = BlockSize
+            } else if reader.frame == BlockSize {
+                prefix = reader.pos - wav.HeaderBytes
+                if n > PageFrames - BlockSize {
+                    n = PageFrames - BlockSize
+                }
+            }
+        }
         let last = reader.frame + n == frames
         var slot = 0usize
-        if reader.pos != wav.HeaderBytes {
+        if reader.pos != wav.HeaderBytes && prefix == 0 {
             if last {
                 slot = 3
             } else {
@@ -81,12 +95,12 @@ func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize 
             }
         }
         let p = &mut range_pages[slot]
-        let wrote = page(p.bytes[..], opts, reader.frame, n, last)
+        let wrote = page(p.bytes[prefix..], opts, reader.frame, n, last)
         if wrote == 0 || wrote > end - reader.pos || last != (wrote == end - reader.pos) {
             return range_pages.len
         }
-        p.offset = reader.pos
-        p.size = wrote
+        p.offset = reader.pos - prefix
+        p.size = prefix + wrote
         reader.pos += wrote
         reader.frame += n
         if offset < reader.pos {

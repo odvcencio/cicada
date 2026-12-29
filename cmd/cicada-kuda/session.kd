@@ -194,7 +194,10 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
     var at = span.first
     while at < span.end {
         var count = span.end - at
-        if count > 65536 {
+        // Flush the opening PCM block before rendering the rest of the page.
+        if at == span.first && (span.Playback || span.Stop > 0) && count > 16384 {
+            count = 16384
+        } else if count > 65536 {
             count = 65536
         }
         var n = 0usize

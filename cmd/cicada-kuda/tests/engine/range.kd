@@ -104,6 +104,12 @@ func range_pages_match(opts: &engine.Options) -> bool {
     }
     // The gate has 10 ms of lookahead and the limiter has 1.5 ms.
     // Seek behind the rolling cache, cross a page boundary, and repeat.
+    if opts.From == 0 {
+        let opening = 44 + (4096 - 480 - 72) * ((opts.Bits as usize) / 4)
+        if !read_window(opts, size, opening - 1, 2) || !read_window(opts, size, opening, 37) {
+            return false
+        }
+    }
     let first = 44 + (65536 - 480 - 72) * ((opts.Bits as usize) / 4)
     if !read_window(opts, size, first + 27, 1003) || !read_window(opts, size, first - 1, 39) || !read_window(opts, size, first - 1, 39) || !read_window(opts, size, 0, 0) {
         return false
