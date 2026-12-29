@@ -1,0 +1,106 @@
+pkg cicada.shimuhost
+
+test "CICSCORE v1 header parsing and IEEE CRC-32 validation" {
+    var pack: [64]u8
+    // Magic "CICSCORE"
+    pack[0] = 67u8
+    pack[1] = 73u8
+    pack[2] = 67u8
+    pack[3] = 83u8
+    pack[4] = 67u8
+    pack[5] = 79u8
+    pack[6] = 82u8
+    pack[7] = 69u8
+    // Version = 1, kernel = 3 (modular), flags = 0
+    pack[8] = 1u8
+    pack[9] = 0u8
+    pack[10] = KERNEL_MODULAR
+    pack[11] = 0u8
+    // sample_rate = 48000 (0x0000bb80)
+    shPutU32LE(pack[..], 12, 48000u32)
+    // tempo_milli = 136000
+    shPutU32LE(pack[..], 16, 136000u32)
+    // required_caps = CAP_SPATIAL
+    shPutU32LE(pack[..], 20, CAP_SPATIAL)
+    // manifest_len = 2, image_len = 4
+    shPutU32LE(pack[..], 24, 2u32)
+    shPutU32LE(pack[..], 28, 4u32)
+    // manifest "{}" + image "CIC1"
+    pack[32] = 123u8
+    pack[33] = 125u8
+    pack[34] = 67u8
+    pack[35] = 73u8
+    pack[36] = 67u8
+    pack[37] = 49u8
+    let crc = ComputeCRC32IEEE(pack[..], 38)
+    shPutU32LE(pack[..], 38, crc)
+    var hdr: [1]PackHeader
+    let rc = ParsePackHeader(pack[..42], hdr[..])
+    assert(rc == PACK_OK)
+    assert(hdr[0].kernel == KERNEL_MODULAR)
+    assert(hdr[0].sample_rate == 48000u32)
+    assert(hdr[0].tempo_milli == 136000u32)
+    assert(hdr[0].manifest_len == 2)
+    assert(hdr[0].image_len == 4)
+    assert(CheckPackCapabilities(hdr[0].required_caps, CAP_SPATIAL | CAP_CHORDS))
+    assert(!CheckPackCapabilities(hdr[0].required_caps, CAP_CHORDS))
+    // Corrupt byte must fail CRC.
+    pack[32] = 91u8
+    assert(ParsePackHeader(pack[..42], hdr[..]) == PACK_ERR_CRC)
+}
+
+test "DirectorHost state transitions, macros, stingers, and message handling" {
+    var d: [1]DirectorHost
+    DirectorInit(d[..], 11u8, QUANT_BAR)
+    assert(DirectorRegisterState(d[..], 0, 0u16, 0u16))
+    assert(DirectorRegisterState(d[..], 1, 1u16, 1u16))
+    assert(DirectorRegisterState(d[..], 2, 2u16, 2u16))
+    assert(DirectorRegisterMacro(d[..], 0, 0u16, 19200u32, 0.35f32))
+    assert(DirectorRegisterStinger(d[..], 0, 0u16, 6u8, 12u16, QUANT_BEAT, 240u32))
+    assert(DirectorRegisterTransition(d[..], 0, 1u16, 2u16, QUANT_BEAT, 5760u32))
+    var buf: [96]u8
+    // Report landed state = 1 (fight)
+    let m = KernelMsg.{ kind: MSG_STATE_CHANGED, track: 255u8, a: 1u16, b: 1u32, tick: 3840i64 }
+    DirectorHandleMessage(d[..], m)
+    assert(d[0].current_state == 1u16)
+    assert(d[0].has_state == 1u8)
+    // Transition fight -> beast uses QUANT_BEAT and 5760 fade frames
+    assert(DirectorEncodeSetState(d[..], 2u16, 0i64, buf[..], 0))
+    assert(buf[0] == OP_SET_STATE)
+    assert(buf[1] == TRACK_GLOBAL)
+    assert(shGetU16LE(buf[..], 2) == 2u16)
+    assert(shGetU32LE(buf[..], 4) == (2u32 | (QUANT_BEAT << 16u32)))
+    assert(shGetU32LE(buf[..], 8) == 5760u32)
+    // Macro command clamps value & encodes IEEE-754 f32 bits (1.0f32 == 0x3f800000)
+    assert(DirectorEncodeSetMacro(d[..], 0u16, 1.5f32, 0i64, buf[..], 24))
+    assert(buf[24] == OP_SET_MACRO)
+    assert(shGetU32LE(buf[..], 28) == 0x3f800000u32)
+    assert(shGetU32LE(buf[..], 32) == 19200u32)
+    // Stinger command targets dedicated track 6
+    assert(DirectorEncodeTriggerStinger(d[..], 0u16, 0i64, buf[..], 48))
+    assert(buf[48] == OP_TRIGGER_STINGER)
+    assert(buf[49] == 6u8)
+    assert(shGetU16LE(buf[..], 50) == 12u16)
+    assert(shGetU32LE(buf[..], 52) == QUANT_BEAT)
+    assert(shGetU32LE(buf[..], 56) == 240u32)
+}
+
+test "SpatialAudio 3D track position and listener encoding" {
+    var sp: [1]SpatialAudio
+    var buf: [72]u8
+    assert(SpatialSetTrackPosition(sp[..], 4u8, 1.0f32, -2.0f32, 0.5f32, 0i64, buf[..], 0))
+    assert(buf[0] == OP_SET_TRACK_POS)
+    assert(buf[1] == 4u8)
+    assert(shGetU16LE(buf[..], 2) == 1u16)
+    assert(shGetU32LE(buf[..], 4) == 0x3f800000u32)
+    assert(shGetU32LE(buf[..], 8) == 0xc0000000u32)
+    assert(shGetU32LE(buf[..], 12) == 0x3f000000u32)
+    assert(SpatialSetTrackStereo(sp[..], 4u8, 0i64, buf[..], 24))
+    assert(buf[24] == OP_SET_TRACK_POS)
+    assert(shGetU16LE(buf[..], 26) == 0u16)
+    assert(SpatialSetListenerPosition(sp[..], 0.0f32, 1.0f32, 2.0f32, 0i64, buf[..], 48))
+    assert(buf[48] == OP_SET_LISTENER_POS)
+    assert(shGetU32LE(buf[..], 52) == 0u32)
+    assert(shGetU32LE(buf[..], 56) == 0x3f800000u32)
+    assert(shGetU32LE(buf[..], 60) == 0x40000000u32)
+}
