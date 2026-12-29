@@ -1,0 +1,128 @@
+// Project frames locate a take. Source frames trim the immutable WAV.
+// Forms submit the same versioned edit as programmatic clients.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    std.http
+)
+
+func hidden_number(w: &mut http.ChunkWriter, name: []u8, value: usize) uses /net:rw {
+    w.Write(b"<input type='hidden' name='")
+    w.Write(name)
+    w.Write(b"' value='")
+    w.WriteU64(value as u64)
+    w.Write(b"'>")
+}
+
+func trim_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+    revision_field(w)
+    hidden_number(w, b"track", track)
+    w.Write(b"<input type='hidden' name='action' value='trim'>")
+}
+
+func quick_trim(w: &mut http.ChunkWriter, track: usize, first: usize, last: usize, start: usize, label: []u8) uses /net:rw {
+    w.Write(b"<form method='post' action='/edit#takes'>")
+    trim_fields(w, track)
+    hidden_number(w, b"in", first)
+    hidden_number(w, b"out", last)
+    hidden_number(w, b"at", start)
+    w.Write(b"<button>")
+    w.Write(label)
+    w.Write(b"</button></form>")
+}
+
+func trim_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, window: &Selection) uses /net:rw {
+    let p = schedule.TakeSettings(track)
+    if p.Inherited {
+        return
+    }
+    let hash = schedule.TakeHash(track)
+    let rate = takes.Rate(hash) as u64
+    let total = takes.PCM(hash).len / 2
+    let start = engine.TakeStart(track, 48000)
+    let stop = engine.TakeStop(track, 48000)
+    let first = engine.TakeIn(track)
+    let last = engine.TakeOut(track)
+    w.Write(b"<details class='take-trim'><summary>Trim &amp; move<span>")
+    w.WriteU64(first as u64)
+    w.Write(b" &ndash; ")
+    w.WriteU64(last as u64)
+    w.Write(b" of ")
+    w.WriteU64(total as u64)
+    w.Write(b" source frames</span></summary><p>Source rate ")
+    w.WriteU64(rate)
+    w.Write(b" Hz. The in point plays at the timeline start. The original WAV stays intact.")
+    if p.PunchLength != 0 {
+        w.Write(b" Playback is capped at ")
+        w.WriteU64(p.PunchLength as u64)
+        w.Write(b" project frames.")
+    }
+    w.Write(b"</p><form method='post' action='/edit#takes' class='trim-values'>")
+    trim_fields(w, track)
+    number_field(w, b"Source in", b"in", first, total - 1)
+    number_field(w, b"Source out (exclusive)", b"out", last, total)
+    number_field(w, b"Timeline start (48 kHz)", b"at", start, frames)
+    w.Write(b"<button>Apply trim</button></form><div class='quick-trim'>")
+    if window.Stop > start && window.Start < stop {
+        var a = start
+        var b = stop
+        if window.Start > a {
+            a = window.Start
+        }
+        if window.Stop < b {
+            b = window.Stop
+        }
+        // Keep only complete source frames inside the chosen interval.
+        let from = first + ((((a - start) as u64) * rate + 47999) / 48000) as usize
+        var to = first + ((((b - start) as u64) * rate) / 48000) as usize
+        if to > last {
+            to = last
+        }
+        if to > from && (a != start || b != stop) {
+            quick_trim(w, track, from, to, a, b"Trim to selection")
+        }
+    }
+    if (first > 0 || last < total) && p.PunchLength == 0 {
+        quick_trim(w, track, 0, total, start, b"Restore full WAV")
+    }
+    w.Write(b"</div></details>")
+}
+
+func take_overlay(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net:rw {
+    let begin = engine.TakeStart(track, 48000)
+    let end = engine.TakeStop(track, 48000)
+    for lane in track + 1..schedule.Tracks() {
+        let p = schedule.TakeSettings(lane)
+        if p.OverEnd == 0 || p.PunchTrack != track || schedule.Muted(lane) {
+            continue
+        }
+        var a = engine.TakeStart(lane, 48000)
+        var b = engine.TakeStop(lane, 48000)
+        if a < begin {
+            a = begin
+        }
+        if b > end {
+            b = end
+        }
+        if a >= b {
+            continue
+        }
+        let x = roll_x(a, frames)
+        var right = roll_x(b, frames)
+        if right == x {
+            right = x + 1
+        }
+        w.Write(b"<rect class='punch-mask' y='2' height='28' x='")
+        w.WriteU64(x as u64)
+        w.Write(b"' width='")
+        w.WriteU64((right - x) as u64)
+        w.Write(b"'/>")
+    }
+}
+
+func trim_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".roll .punch-mask{fill:var(--bg);opacity:.85;stroke:var(--amber);stroke-dasharray:4 3}.take-trim{margin:0 20px 14px;min-width:0}.take-trim summary{color:var(--mint);font-size:14px;font-weight:650;cursor:pointer;line-height:1.6}.take-trim summary span{color:var(--dim);margin-left:14px;font:13px var(--mono)}.take-trim p{margin:10px 0 12px}.placed .trim-values{align-items:end;flex-wrap:wrap;gap:12px}.trim-values label{flex:1 1 145px;min-width:0;max-width:220px}.trim-values input{min-width:0}.placed .trim-values button{color:var(--bg);background:var(--mint)}.quick-trim{display:flex;flex-wrap:wrap;gap:8px}.quick-trim form{margin-top:10px}.take-row .replaces{font-size:13px;color:var(--amber);margin:0;overflow-wrap:anywhere}@media(max-width:600px){.take-trim{margin-inline:14px}.take-trim summary span{display:block;margin-left:0}.trim-values label{max-width:none}.take-trim button{flex-grow:1}}\n")
+}

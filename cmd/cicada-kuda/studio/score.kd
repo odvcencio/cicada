@@ -241,7 +241,7 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str, window: &Select
     w.Write(b"</div>")
     if file.Size > 0 {
         selection_controls(&mut w, window, file.Frames)
-        take_list(&mut w, file.Writable)
+        take_list(&mut w, file.Writable, file.Frames, window)
         mixer_panel(&mut w, window)
     }
     w.Write(b"<div class='score-grid'>")

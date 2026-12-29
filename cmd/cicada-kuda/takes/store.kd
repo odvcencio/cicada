@@ -119,6 +119,35 @@ func Peaks(hash: str) -> []u16 {
     return entries[i].Envelope[..]
 }
 
+// Only the visible part of a trimmed recording contributes to its waveform.
+// Cache one view per track so a page refresh never rescans the whole file.
+struct View {
+    Hash: [64]u8,
+    First: usize,
+    Last: usize,
+    Envelope: [256]u16,
+}
+
+var views: [32]View
+
+func WindowPeaks(track: usize, hash: str, first: usize, last: usize) -> []u16 {
+    let pcm = PCM(hash)
+    if track >= views.len || first >= last || last > pcm.len / 2 {
+        return entries[0].Envelope[..0]
+    }
+    if first == 0 && last == pcm.len / 2 {
+        return Peaks(hash)
+    }
+    let view = &mut views[track]
+    if view.First != first || view.Last != last || view.Hash[..].as_str() != hash {
+        envelope(pcm[2 * first..2 * last], view.Envelope[..])
+        text.Put(view.Hash[..], 0, hash.bytes())
+        view.First = first
+        view.Last = last
+    }
+    return view.Envelope[..]
+}
+
 func Store(data: []u8) -> str {
     let rate = InputRate(data)
     if rate == 0 {
