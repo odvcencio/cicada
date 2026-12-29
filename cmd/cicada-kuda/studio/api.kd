@@ -76,6 +76,10 @@ func send_source(fd: i32) -> bool uses /net:rw {
 }
 
 func revision_status(query: []u8) -> usize {
+    return check_revision(query, editor.Revision())
+}
+
+func check_revision(query: []u8, revision_number: u64) -> usize {
     if query.len < 3 || !text.Equal(query[..2], b"r=") {
         return 400
     }
@@ -85,7 +89,7 @@ func revision_status(query: []u8) -> usize {
     if n.consumed != query.len - 2 || n.val == 0 {
         return 400
     }
-    if n.val != editor.Revision() {
+    if n.val != revision_number {
         return 409
     }
     return 200
@@ -98,6 +102,10 @@ func audio_path(path: str) -> bool {
 // Only WAV responses have a nonempty span. The caller streams those
 // bytes directly from the current schedule after the headers are sent.
 func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreFile, name: str) -> ByteSpan uses /net:rw {
+    return get_score(fd, req, msg, origin, file, name, editor.Revision())
+}
+
+func get_score(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreFile, name: str, revision: u64) -> ByteSpan uses /net:rw {
     let code = requestStatus(req, msg, origin)
     if code != 200 {
         Problem(fd, code, b"")
@@ -129,7 +137,7 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
     if mark < target.len {
         let query = target[mark + 1..]
         let split = web.Find(query, 0, 38)
-        let status = revision_status(query[..split])
+        let status = check_revision(query[..split], revision)
         if status != 200 {
             Problem(fd, status, b"Invalid or stale revision. Reload the score.\n")
             return ByteSpan.{  }

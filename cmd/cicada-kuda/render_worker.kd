@@ -1,0 +1,39 @@
+// Each Windows worker renders one HTTP request against the listener's
+// immutable input. No project entry, editor, or listener is opened here.
+pkg cicada
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    kudac
+)
+
+func render_worker() -> i32 uses /net:rw, /proc/fork:ctl, /fs:ro, /clock:ro {
+    var size: usize
+    let client = net.worker_input(result[..], &mut size)
+    if client.err != 0 {
+        return 1
+    }
+    let fd = client.val
+    defer net.close(fd)
+    var job: studio.RenderInput
+    if size > result.len || !studio.LoadRender(result[..size], &mut job) {
+        studio.Problem(fd, 500, b"Invalid render input.\n")
+        return 1
+    }
+    pack_dir_len = job.Directory.len
+    let opts = engine.Defaults()
+    let blob = kudac.GrammarTables()
+    let root = kudac.GtsParse(blob, job.Linked)
+    if compile_score(job.Linked, blob, root, opts.Rate, job.Directory) != "" {
+        studio.Problem(fd, 500, b"Render input unavailable.\n")
+        return 1
+    }
+    schedule.SetMix(job.Mix)
+    let file = studio.ScoreFile.{ Size: engine.Layout(&opts), Frames: engine.OutputFrames(&opts), Rate: opts.Rate }
+    if !studio.RenderClient(fd, job.Origin, &file, job.Revision) {
+        return 1
+    }
+    return 0
+}

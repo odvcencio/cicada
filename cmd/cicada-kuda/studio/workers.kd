@@ -4,9 +4,11 @@
 pkg cicada.studio
 
 import (
+    cicada.editor
     cicada.engine
     cicada.schedule
     request
+    x.web
 )
 
 // A render advances by at most one DSP turn and one nonblocking write.
@@ -87,12 +89,20 @@ func worker(listener: &Listener, primary: i32, file: &ScoreFile, mix: &schedule.
     schedule.SetMix(*mix)
     schedule.SetAudition(schedule.Audition.{  })
     engine.ResetPlayback()
+    return RenderClient(fd, listener.Address[..listener.Size], file, editor.Revision())
+}
+
+func RenderClient(fd: i32, origin: []u8, file: &ScoreFile, revision: u64) -> bool uses /net:rw, /clock:ro {
     var buf: [16384]u8
     let msg = request.Read(fd, buf[..], 2000)
     if msg.state != 1 || msg.used > buf.len {
         return false
     }
-    let span = GetScore(fd, buf[..msg.used], &msg, listener.Address[..listener.Size], file, "")
+    let target = buf[msg.path..msg.end]
+    if !audio_path(target[..web.Find(target, 0, 63)].as_str()) {
+        return false
+    }
+    let span = get_score(fd, buf[..msg.used], &msg, origin, file, "", revision)
     preview(&span)
     let opts = engine.Defaults()
     var t = Transfer.{ at: span.first }
@@ -120,8 +130,8 @@ func reap(listener: &mut Listener) -> bool uses /proc/fork:ctl {
     return busy
 }
 
-// Only read the socket in the child after a successful fork. On platforms
-// without snapshots, or at a process limit, leave it in the ordinary queue.
+// Hand off only a complete request. On a launch failure leave the socket
+// and its bytes in the ordinary queue for a serial response.
 func dispatch(listener: &mut Listener, primary: i32, file: &ScoreFile, mix: &schedule.Mix) uses /net:rw, /clock:ro, /proc/fork:ctl {
     reap(listener)
     for i in 0..listener.jobs.len {
@@ -131,7 +141,7 @@ func dispatch(listener: &mut Listener, primary: i32, file: &ScoreFile, mix: &sch
         if listener.jobs[i] != 0 {
             continue
         }
-        let child = proc.fork()
+        let child = launch(listener.waiting[0].Fd, listener.Address[..listener.Size], file, mix)
         if child.err != 0 {
             listener.waiting[0].Audio = false
             break

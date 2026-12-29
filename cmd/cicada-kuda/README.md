@@ -221,8 +221,8 @@ monitor a passage of any length. Audio already queued, effects with
 lookahead and your output device all add delay.
 
 You can move the fader while Studio exports a WAV or renders a headphone
-mix. Fader moves stay out of the download. On Linux, you can also listen
-to a short selection while a longer WAV downloads. After Play or a seek,
+mix. Fader moves stay out of the download. On Linux and Windows you can
+listen to a selection while a longer WAV downloads. After Play or a seek,
 Shimu aims to fetch audio about 53 ms ahead of playback. It then adjusts
 the queue between 40 and 64 ms. The saved mix plays until live audio is ready.
 
@@ -884,13 +884,18 @@ before exporting.
 
 Studio serves audio up to the RIFF file size limit. It checks for live
 monitor requests and audio assets between render steps of up to 2,048
-input frames and while a download waits for its reader. On Linux the
-listener can start up to two independent WAV renders alongside the first.
-Each has its own playback position and effect history. Edits wait for
-the active renders to finish. On Windows, or when Linux cannot start a
-worker, Studio serves WAV requests in order. Live monitoring stays
-available on both platforms. A download that makes no progress for two
-seconds closes. Large CLI exports stream in 65,536-frame blocks.
+input frames and while a download waits for its reader. On Linux and
+Windows, Studio can render up to three WAVs at once. Each has its own
+playback position and effect history. All use the same score revision,
+including unsaved changes and recordings. You can keep monitoring while
+edits wait for those renders to finish.
+
+Linux gives each extra worker a copy of the running session. Windows
+starts a fresh worker with the linked score, mixer settings and referenced
+recordings. Keep any external sampler packs available. Windows workers
+recheck their contents when they load them. If Studio cannot start a
+worker, the request stays in the queue. A download that makes no progress
+for two seconds closes. Large CLI exports stream in 65,536-frame blocks.
 
 ### Seeking through long recordings
 

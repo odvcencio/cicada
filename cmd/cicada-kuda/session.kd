@@ -51,6 +51,8 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
     }
     var file = studio.Describe(src, blob, root, size, reason)
     if size > 0 {
+        file.Linked = assembled[..assembled_len]
+        file.Directory = str.slice(path, 0, pack_dir_len)
         file.Frames = engine.OutputFrames(&opts)
         file.Rate = opts.Rate
     }

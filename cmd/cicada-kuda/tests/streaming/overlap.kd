@@ -3,7 +3,10 @@
 // All three responses are compared against isolated requests.
 pkg streamingtest
 
-import std.text
+import (
+    std.text
+    x.web
+)
 
 func started(fd: i32, host: str, path: []u8) -> bool uses /net:rw {
     if !begin(fd, host, path) || !send(fd, b"\r\n") {
@@ -37,6 +40,21 @@ func small_wave(host: str, path: []u8, range: bool) -> []u8 uses /net:rw {
     return response(fd.val, 200, "audio/wav")
 }
 
+// Put a real mixer command behind the two WAVs. Its stale revision
+// leaves the original session intact for the next client.
+func queue_edit(fd: i32, host: str) -> bool uses /net:rw {
+    let form = b"action=mute&track=0&revision=2"
+    var req: [320]u8
+    var n = text.Put(req[..], 0, b"POST /api/v1/score HTTP/1.1\r\nHost: ")
+    n = text.Put(req[..], n, host.bytes())
+    n = text.Put(req[..], n, b"\r\nOrigin: http://")
+    n = text.Put(req[..], n, host.bytes())
+    n = text.Put(req[..], n, b"\r\n")
+    n = web.Body(req[..], n, b"application/x-www-form-urlencoded", form.len, false, false)
+    n = text.Put(req[..], n, form)
+    return n <= req.len && send(fd, req[..n])
+}
+
 func overlapping(host: str) -> !i32 uses /net:rw {
     let cue = b"/cue.wav?r=1&start=0&end=1024&levels=40,90,65&mutes=2"
     let audition = b"/audition.wav?r=1&start=0&end=1024&lane=0&gain=200"
@@ -44,6 +62,9 @@ func overlapping(host: str) -> !i32 uses /net:rw {
     var loud: [6188]u8
     if text.Put(phones[..], 0, small_wave(host, cue, false)) != phones.len || text.Put(loud[..], 0, small_wave(host, audition, false)) != loud.len {
         return 1
+    }
+    if !prime(host) {
+        return 7
     }
     let first = net.dial_timeout(host, 2000)?
     defer net.close(first)
@@ -63,8 +84,21 @@ func overlapping(host: str) -> !i32 uses /net:rw {
     if !text.Equal(wave[73..4170], small_wave(host, b"/preview.wav?r=1", true)) {
         return 5
     }
+    let pending = net.dial_timeout(host, 2000)?
+    defer net.close(pending)
+    if !queue_edit(pending, host) {
+        return 8
+    }
+    let next = pull(host, pending, b"/api/v1/monitor?r=1&lane=0&start=512&end=1024&gain=63&stream=2&first=0", 200)
+    if !text.Equal(next, reference[4096..]) {
+        return 9
+    }
     if !audio(host, second, -1, -1) || !audio(host, first, -1, -1) {
         return 6
+    }
+    let rejected = response(pending, 409, "application/json")
+    if !rejected.as_str().contains("\"revision\":1,") {
+        return 10
     }
     return 0
 }

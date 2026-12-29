@@ -105,6 +105,9 @@ func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw
         return usage()
     }
     let command = os.argv(1)
+    if os.windows() && argc == 2 && command == "--kuda-net-worker" {
+        return render_worker()
+    }
     if command == "help" || command == "--help" || command == "-h" {
         if argc != 2 {
             return usage()

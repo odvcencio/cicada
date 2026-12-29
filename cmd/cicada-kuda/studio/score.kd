@@ -256,6 +256,8 @@ func score_page(fd: i32, src: []u8, file: &ScoreFile, name: str, window: &Select
 }
 
 struct ScoreFile {
+    Linked: []u8,
+    Directory: str,
     Blob: []u8,
     Count: usize,
     Size: usize,

@@ -1,0 +1,112 @@
+// A Windows worker starts with an empty address space. Send the linked
+// score, the saved mix and each referenced recording once. The listener
+// retains the editable score, history, and any temporary cue overrides.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.schedule
+    cicada.takes
+    std.wire
+)
+
+struct RenderInput {
+    Origin: []u8,
+    Linked: []u8,
+    Directory: str,
+    Revision: u64,
+    Mix: schedule.Mix,
+}
+
+func launch(fd: i32, origin: []u8, file: &ScoreFile, mix: &schedule.Mix) -> !i32 uses /net:rw, /proc/fork:ctl {
+    if !os.windows() {
+        return proc.fork()?
+    }
+    if file.Linked.len == 0 || file.Linked.len > editor.MaxBytes || file.Directory.len > 4096 {
+        fail 22
+    }
+    var header: [4352]u8
+    var writer = wire.NewByteWriter(header[..])
+    wire.WriteU64LE(&mut writer, editor.Revision())
+    wire.WriteU32LE(&mut writer, mix.Mutes)
+    wire.WriteU32LE(&mut writer, mix.Solos)
+    wire.WriteBytes(&mut writer, origin)
+    wire.WriteBytes(&mut writer, file.Directory.bytes())
+    wire.WriteU32LE(&mut writer, file.Linked.len as u32)
+    var parts: [34][]u8
+    parts[1] = file.Linked
+    var count = 2usize
+    for track in 0..schedule.Tracks() {
+        let hash = schedule.TakeHash(track)
+        if hash == "" {
+            continue
+        }
+        var seen = false
+        for prior in 0..track {
+            if schedule.TakeHash(prior) == hash {
+                seen = true
+                break
+            }
+        }
+        if seen {
+            continue
+        }
+        let take = takes.File(hash)
+        if take.len == 0 || count >= parts.len {
+            fail 22
+        }
+        wire.WriteU32LE(&mut writer, take.len as u32)
+        parts[count] = take
+        count += 1
+    }
+    wire.WriteU32LE(&mut writer, 0)
+    parts[0] = writer.Written() ?? b""
+    if parts[0].len == 0 {
+        fail 22
+    }
+    return net.start_worker(fd, parts[..count])?
+}
+
+// Decode only inside a fresh worker. Bounds and recording layout must
+// validate before the score compiler can bind the input by content hash.
+func LoadRender(data: []u8, job: &mut RenderInput) -> bool {
+    var r = wire.NewByteReader(data)
+    job.Revision = wire.ReadU64LE(&mut r)
+    job.Mix.Mutes = wire.ReadU32LE(&mut r)
+    job.Mix.Solos = wire.ReadU32LE(&mut r)
+    job.Origin = wire.ReadBytes(&mut r)
+    job.Directory = wire.ReadBytes(&mut r).as_str()
+    let size = wire.ReadU32LE(&mut r) as usize
+    if job.Revision == 0 || job.Origin.len < 8 || job.Origin.len > 32 || job.Directory.len > 4096 || size == 0 || size > editor.MaxBytes {
+        return false
+    }
+    var sizes: [32]usize
+    var count = 0usize
+    while true {
+        let n = wire.ReadU32LE(&mut r) as usize
+        if r.err != wire.CursorError.Ok {
+            return false
+        }
+        if n == 0 {
+            break
+        }
+        if count == sizes.len {
+            return false
+        }
+        sizes[count] = n
+        count += 1
+    }
+    if r.pos > data.len || size > data.len - r.pos {
+        return false
+    }
+    var pos = r.pos + size
+    job.Linked = data[r.pos..pos]
+    for i in 0..count {
+        let n = sizes[i]
+        if n > data.len - pos || takes.Store(data[pos..pos + n]) == "" {
+            return false
+        }
+        pos += n
+    }
+    return pos == data.len
+}
