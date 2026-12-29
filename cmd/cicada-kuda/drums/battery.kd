@@ -162,19 +162,36 @@ func white32(x: u32) -> f32 {
 }
 
 func cutoff(hz_in: f64, rate: f64) -> f32 {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return 0.0
+    }
     return (1.0 - math.ExpF64(-TURN * hz_in / rate)) as f32
 }
 
+// A zero-duration envelope settles immediately. Its update weight is one
+// and its retained fraction is zero.
 func settle(seconds: f64, rate: f64) -> f32 {
-    return (1.0 - math.ExpF64(-1.0 / (seconds * rate))) as f32
+    let frames = seconds * rate
+    if frames <= 0.0 || seconds <= 0.0 || !math.IsFiniteF64(frames) {
+        return 1.0
+    }
+    return (1.0 - math.ExpF64(-1.0 / frames)) as f32
 }
 
 func fall(seconds: f64, rate: f64) -> f32 {
-    return math.ExpF64(-1.0 / (seconds * rate)) as f32
+    let frames = seconds * rate
+    if frames <= 0.0 || seconds <= 0.0 || !math.IsFiniteF64(frames) {
+        return 0.0
+    }
+    return math.ExpF64(-1.0 / frames) as f32
 }
 
 func radius(seconds: f64, rate: f64) -> f32 {
-    return math.ExpF64(-6.907755278982137 / (seconds * rate)) as f32
+    let frames = seconds * rate
+    if frames <= 0.0 || seconds <= 0.0 || !math.IsFiniteF64(frames) {
+        return 0.0
+    }
+    return math.ExpF64(-6.907755278982137 / frames) as f32
 }
 
 func smooth(y: f32, x: f32, alpha: f32) -> f32 {
@@ -608,6 +625,10 @@ func setup_modes(b: &mut Battery, frequency: f64, t60: f64) {
 }
 
 func setup_drum(b: &mut Battery, role: usize, rate: f64, seed: u32) {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        *b = Battery.{  }
+        return
+    }
     b.Seed = seed as u64
     b.Role = role
     b.Rate = rate

@@ -21,6 +21,9 @@ var cloud: cloud_track
 var cloud_saved: [32]cloud_track
 
 func grain_filter(rate: f64, frequency: f64, band: bool) -> grainsdsp.GrainFilter {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return grainsdsp.GrainFilter.{  }
+    }
     let pair = math.SinCosF64(6.283185307179586 * frequency / rate)
     var q = 0.7071067811865476
     if band {

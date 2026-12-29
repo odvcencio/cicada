@@ -27,6 +27,9 @@ var wave_frames: [96]wavesdsp.WaveFrame
 var wave_ready: [12]bool
 
 func gaussian(f: f64, center: f64, width: f64) -> f64 {
+    if width <= 0.0 || !math.IsFiniteF64(width) {
+        return 0.0
+    }
     let d = (f - center) / width
     return math.ExpF64(-0.5 * (d * d))
 }

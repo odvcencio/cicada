@@ -16,6 +16,9 @@ func rotate_phase(v: &mut Rotor, cs: f32, sn: f32) {
 }
 
 func rotor(freq: f64, rate: f64) -> Rotor {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return Rotor.{ Re: 1.0, Cos: 1.0 }
+    }
     let angle = TURN * freq / rate
     return Rotor.{ Re: 1.0, Cos: math.CosRadiansF64(angle) as f32, Sin: math.SinRadiansF64(angle) as f32 }
 }

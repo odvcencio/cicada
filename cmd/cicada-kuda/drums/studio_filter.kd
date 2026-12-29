@@ -29,6 +29,9 @@ func biquad_step(b: &mut DrumBiquad, x: f64) -> f64 {
 }
 
 func strike_bandpass(fc: f64, q: f64, rate: f64) -> DrumBiquad {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return DrumBiquad.{  }
+    }
     let f = math.max(20.0, math.min(fc, 0.43 * rate))
     let pair = math.SinCosF64(6.283185307179586 * (f / rate))
     let alpha = pair.sin / (2.0 * math.max(0.25, q))
@@ -42,6 +45,9 @@ func strike_bandpass(fc: f64, q: f64, rate: f64) -> DrumBiquad {
 }
 
 func strike_peaking(fc: f64, q: f64, gain: f64, rate: f64) -> DrumBiquad {
+    if rate <= 0.0 || q <= 0.0 || !math.IsFiniteF64(rate) || !math.IsFiniteF64(q) {
+        return DrumBiquad.{ b0: 1.0 }
+    }
     let f = math.max(20.0, math.min(fc, 0.43 * rate))
     let pair = math.SinCosF64(6.283185307179586 * (f / rate))
     let alpha = pair.sin / (2.0 * q)
@@ -58,6 +64,9 @@ func strike_peaking(fc: f64, q: f64, gain: f64, rate: f64) -> DrumBiquad {
 }
 
 func drum_shelf(gain: f64, rate: f64) -> DrumBiquad {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return DrumBiquad.{ b0: 1.0 }
+    }
     let pair = math.SinCosF64(6.283185307179586 * (3200.0 / rate))
     let a = math.PowF64(10.0, gain / 40.0)
     let slope = 2.0 * math.sqrt(a) * (pair.sin / 1.4142135623730951)
@@ -75,6 +84,9 @@ func drum_shelf(gain: f64, rate: f64) -> DrumBiquad {
 }
 
 func drum_lowpass(freq: f64, rate: f64) -> DrumBiquad {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return DrumBiquad.{  }
+    }
     let pair = math.SinCosF64(6.283185307179586 * (freq / rate))
     let alpha = pair.sin / 1.4142135623730951
     let inv = 1.0 / (1.0 + alpha)

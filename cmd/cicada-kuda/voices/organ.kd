@@ -37,7 +37,11 @@ func is_organ(kind: u32) -> bool {
 }
 
 func organ_alpha(seconds: f64, rate: f64) -> f32 {
-    return (1.0 - math.ExpF64(-1.0 / (seconds * rate))) as f32
+    let samples = seconds * rate
+    if samples <= 0.0 || !math.IsFiniteF64(samples) {
+        return 0.0
+    }
+    return (1.0 - math.ExpF64(-1.0 / samples)) as f32
 }
 
 // Fold by octaves outside wheel numbers 24 through 114.
@@ -69,6 +73,14 @@ func map_organ_keys() {
 
 func drawbars(bank: &mut organ_bank, stops: []u8) {
     let levels: [9]f32 = [0.0, 0.08838835, 0.125, 0.1767767, 0.25, 0.3535534, 0.5, 0.70710677, 1.0]
+    if stops.len != 9 {
+        return
+    }
+    for stop in stops {
+        if (stop as usize) >= levels.len {
+            return
+        }
+    }
     for i in 0..9 {
         let gain = levels[stops[i]]
         bank.Params.DrawbarTarget[i] = gain

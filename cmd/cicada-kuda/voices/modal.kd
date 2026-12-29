@@ -342,6 +342,9 @@ func drive(s: &mut contact, frame: usize) -> f64 {
 // The paired kernel stops just before either mode might retire. Finish
 // both individually to find the precise last sample of a quiet strike.
 func ring_pair(modes: []mut mode, sum: []mut f64) -> usize {
+    if modes.len < 2 {
+        return 0
+    }
     let a = &mut modes[0]
     let b = &mut modes[1]
     var pair: [8]f64

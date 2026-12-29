@@ -34,11 +34,18 @@ var piano_initial: pianodsp.PianoState
 var piano_trim: f32
 
 func resonator(hz: f64, tau: f64, rate: f64, gain: f64) -> pianodsp.PianoResonator {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) {
+        return pianodsp.PianoResonator.{  }
+    }
+    let samples = tau * rate
+    if samples <= 0.0 || !math.IsFiniteF64(samples) {
+        return pianodsp.PianoResonator.{  }
+    }
     let angle = 6.283185307179586 * hz / rate
     return pianodsp.PianoResonator.{
         C: math.CosRadiansF64(angle) as f32,
         S: math.SinRadiansF64(angle) as f32,
-        Decay: math.ExpF64(-1.0 / (tau * rate)) as f32,
+        Decay: math.ExpF64(-1.0 / samples) as f32,
         Gain: (gain * 48000.0 / rate) as f32,
     }
 }
@@ -51,6 +58,9 @@ func piano_stiffness(note: f64) -> f64 {
 }
 
 func tune_grand(index: usize, rate: f64) {
+    if rate <= 0.0 || !math.IsFiniteF64(rate) || index >= piano_keys.len {
+        return
+    }
     let note = (index + 21) as f64
     let hz = frequency(note)
     let stiffness = piano_stiffness(note)

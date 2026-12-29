@@ -181,6 +181,10 @@ func classic_metal(
 }
 
 func classic_rim(st: &mut KitStrike, fs: f64, tuneEff: f64, decEff: f64) {
+    if fs <= 0.0 || decEff <= 0.0 || !math.IsFiniteF64(fs) || !math.IsFiniteF64(decEff) {
+        st.active = false
+        return
+    }
     let rimHz: [3]f64 = [660.0, 1520.0, 3350.0]
     let rimW: [3]f64 = [0.58, 0.44, 0.28]
     let rimTau: [3]f64 = [0.022, 0.015, 0.009]
