@@ -43,6 +43,7 @@ func main() -> !i32 uses /fs:ro {
     if !bounds_checks() { return 21 }
     if !deep_seek() { return 22 }
     if !late_wave() { return 23 }
+    if !active_seek() { return 24 }
     if !return_checks() { return 19 }
     if !ampcab() { return 20 }
     if !inserts() { return 16 }
