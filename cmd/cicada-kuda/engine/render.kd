@@ -24,7 +24,11 @@ struct Options {
 }
 
 func Defaults() -> Options {
-    return Options.{ Rate: 48000, Bits: 24, Tail: 144000, Dither: true }
+    return defaults_at(48000)
+}
+
+func defaults_at(rate: u32) -> Options {
+    return Options.{ Rate: rate, Bits: 24, Tail: 3 * (rate as usize), Dither: true }
 }
 
 const PageFrames: usize = 65536
@@ -467,7 +471,9 @@ func metadata(dst: []mut u8, opts: &Options) {
 }
 
 func Layout(opts: &Options) -> usize {
-    if !schedule.TakesReady(opts.Rate) { return 0 }
+    // Bar positions, automation and DSP checkpoints count frames on the
+    // compiled clock. Changing the WAV header cannot resample them.
+    if opts.Rate != schedule.RenderRate() || !schedule.TakesReady(opts.Rate) { return 0 }
     if opts.Rate != 44100 && opts.Rate != 48000 && opts.Rate != 96000 {
         return 0
     }

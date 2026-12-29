@@ -14,7 +14,7 @@ func PrepareSeek() -> bool {
     if prepared_score {
         return false
     }
-    var opts = Defaults()
+    var opts = defaults_at(schedule.RenderRate())
     var stop = schedule.Frames() + opts.Tail
     if stop > SeekInterval * seek_frames.len {
         stop = SeekInterval * seek_frames.len

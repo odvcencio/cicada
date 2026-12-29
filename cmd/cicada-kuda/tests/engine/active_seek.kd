@@ -2,6 +2,7 @@ pkg enginetest
 
 import (
     cicada.engine
+    cicada.schedule
     std.text
 )
 
@@ -39,7 +40,10 @@ func active_seek() -> bool {
         return false
     }
     // The last request includes the final delayed output samples.
-    return active_pull(622800, 997, true) && active_pull(623797, 203, false) && active_pull(at, 961, true)
+    if !active_pull(622800, 997, true) || !active_pull(623797, 203, false) || !active_pull(at, 961, true) {
+        return false
+    }
+    return active_rate(44100) && active_rate(96000)
 }
 
 func active_pull(start: usize, frames: usize, first: bool) -> bool {
@@ -49,7 +53,7 @@ func active_pull(start: usize, frames: usize, first: bool) -> bool {
     if engine.PullMonitor(&block, data[..n]) != 200 {
         return false
     }
-    if start < 480000 {
+    if start < schedule.MusicFrames() {
         var silence: [8192]u8
         if text.Equal(data[..n], silence[..n]) {
             return false
@@ -57,4 +61,31 @@ func active_pull(start: usize, frames: usize, first: bool) -> bool {
     }
     let pos = 44 + start * 8
     return text.Equal(data[..n], buffer[pos..pos + n])
+}
+
+// The same score has a different sample clock and three-second drain
+// each time it is compiled. A seek must discard the previous generation.
+func active_rate(rate: u32) -> bool {
+    let src = b"cicada 2 tempo 240 fx d drive { mode = console gain = 6dB } fx r reverb { mode = hall } track t poly_keys { voices = 4 insert = d send r = -12dB } pattern p notes steps=16 { [c4 e4] - - - - - - - - - - - - - - - } scene s { t = p } song { s }"
+    if !compile_probe(src, rate) {
+        return false
+    }
+    var opts = engine.Defaults()
+    if engine.Layout(&opts) != 0 || !read_window(&opts, 0, 44, 37) {
+        return false
+    }
+    let frames = rate as usize
+    opts.Rate = rate
+    opts.Tail = 3 * frames
+    opts.Bits = 32
+    opts.Dither = false
+    let size = engine.Render(buffer[..], &opts)
+    if size != 68 + 4 * frames * 8 || !engine.StartLive() {
+        return false
+    }
+    engine.ResetRange()
+    engine.PrepareSeek()
+    let at = frames * 3 / 4 + 17
+    let end = frames * 4
+    return active_pull(at, 961, true) && read_window(&opts, size, 44 + 8 * at + 3, 173) && active_pull(at + 961, 61, false) && active_pull(end - 1025, 997, true) && active_pull(end - 28, 28, false)
 }

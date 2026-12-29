@@ -40,7 +40,7 @@ func CompileLive(data: []u8) -> bool {
 func StartLive() -> bool {
     sync_score()
     reset_live()
-    live_options = Defaults()
+    live_options = defaults_at(schedule.RenderRate())
     live_options.Tail = 0
     live_options.Dither = false
     if Layout(&live_options) == 0 { return false }
