@@ -7,6 +7,7 @@ import (
 	"m31labs.dev/cicada/kernel/engine"
 	"m31labs.dev/cicada/kernel/seq"
 	"m31labs.dev/cicada/kernel/voice/drum"
+	"m31labs.dev/cicada/notation"
 	"m31labs.dev/cicada/project"
 )
 
@@ -291,6 +292,7 @@ func FromPattern(p *project.Project, patternID string) (File, error) {
 	clone.Arrange = nil
 	clone.Automation = nil
 	track := p.Tracks[selected]
+	dropMix(&clone, &track)
 	track.Chain = nil
 	track.Slots = [16]*string{}
 	track.Slots[0] = &patternID
@@ -303,6 +305,25 @@ func FromPattern(p *project.Project, patternID string) (File, error) {
 	clone.Song = []project.SongEntry{{Scene: "midi-pattern", Bars: uint16(bars)}}
 	clone.Title = patternID
 	return fromProject(&clone, bars, &probabilityIdentity{track: uint8(selected), slot: uint8(selectedSlot)})
+}
+
+// dropMix takes out of a loop what only shapes sound: MIDI holds notes. An
+// insert, sidechain, macro, route or MIDI map can name a track that the loop's
+// track list no longer has, and validation then refuses the whole export.
+// Modulators stay, because an instrument can read one by name; only an
+// envelope that follows a dropped track goes.
+func dropMix(loop *project.Project, track *project.Track) {
+	track.Mixer = project.Mixer{Insert: "none", Bus: "music"}
+	loop.Effects = []project.Effect{}
+	loop.Buses, loop.Master, loop.Exports = nil, nil, nil
+	loop.Live, loop.MIDI, loop.Routes = nil, nil, nil
+	var modulators []project.Modulator
+	for _, m := range loop.Modulators {
+		if m.Kind != notation.ModEnvelope || m.Source == track.ID {
+			modulators = append(modulators, m)
+		}
+	}
+	loop.Modulators = modulators
 }
 
 func expressionHasContent(e seq.Expression) bool {

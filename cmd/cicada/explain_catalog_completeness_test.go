@@ -16,11 +16,11 @@ func TestExplainAnswersForMultibandPhaserWavetableAndGranular(t *testing.T) {
 		count int
 	}{
 		"multiband": {"effect", "multiband.low_xover", 13},
-		"phaser":    {"effect", "phaser.rate", 7},
+		"phaser":    {"effect", "phaser.rate", 9},
 		"bitcrush":  {"effect", "bitcrush.bits", 3},
 		"clipper":   {"effect", "clipper.ceiling", 5},
-		"wavetable": {"voice", "wavetable.table", 13},
-		"granular":  {"voice", "granular.source", 13},
+		"wavetable": {"voice", "wavetable.table", 27},
+		"granular":  {"voice", "granular.source", 16},
 	} {
 		var stdout bytes.Buffer
 		if err := explainCommand([]string{name, "--json"}, &stdout); err != nil {
