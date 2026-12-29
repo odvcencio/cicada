@@ -1,0 +1,194 @@
+// Synthetic takes use a unity, hard-left channel. Every output frame has
+// an independent expectation, including the samples outside each cut.
+pkg takeaudiotest
+
+import (
+    cicada.engine
+    cicada.schedule
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+var lanes: [2048]u8
+
+func lane(pos: usize, name: str, hash: str, settings: str) -> usize {
+    var n = pos
+    if n == 0 {
+        n = text.Put(lanes[..], 0, b"tempo 120\n")
+    }
+    n = text.Put(lanes[..], n, b"track ")
+    n = text.Put(lanes[..], n, name.bytes())
+    n = text.Put(lanes[..], n, b" audio { out = sfx level = 0dB pan = -1 take = \"")
+    n = text.Put(lanes[..], n, hash.bytes())
+    n = text.Put(lanes[..], n, b"\" ")
+    n = text.Put(lanes[..], n, settings.bytes())
+    return text.Put(lanes[..], n, b" }\n")
+}
+
+func compile_lanes(pos: usize, rate: u32) -> bool {
+    let n = text.Put(lanes[..], pos, b"scene a { lead = off }\nsong { a }")
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, lanes[..n])
+    return root != 0 && schedule.Compile(lanes[..n], tables, root, rate)
+}
+
+func constant_take(value: i16, rate: u32) -> str {
+    for i in 0..64 {
+        if !wav.Sample(input[44..], i, value) {
+            return ""
+        }
+    }
+    return store(rate, 64)
+}
+
+func check_samples(rate: u32, first: usize, expected: []f32) -> bool {
+    let opts = options(rate)
+    if engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 0..expected.len {
+        if sample(first + i, 0) != expected[i] || sample(first + i, 1) != 0.0 {
+            return false
+        }
+    }
+    return true
+}
+
+func bad_crossfade() -> bool {
+    let hash = constant_take(4041, 48000)
+    let head = lane(0, "lead", hash, "at = 0frames")
+    let bad: [9]str = ["at = 1frames crossfade = 2frames", "at = 1frames punch_over = \"lead\" crossfade = 2ms", "at = 1frames punch_over = \"lead\" crossfade = -2frames", "at = 1frames punch_over = \"lead\" crossfade = 0frames crossfade = 0frames", "at = 1frames punch_over = \"lead\" crossfade = 4294967296frames", "at = 1frames punch_over = \"lead\" comp_offset = 1frames", "at = 1frames punch_length = 1frames comp_offset = 1frames", "at = 1frames punch_over = \"lead\" punch_length = 1frames comp_offset = 2frames", "at = 1frames punch_over = \"lead\" punch_length = 1frames comp_offset = 1frames comp_offset = 1frames"]
+    for field in bad {
+        if compile_lanes(lane(head, "patch", hash, field), 48000) {
+            return false
+        }
+    }
+    let outside = lane(head, "patch", hash, "at = 64frames punch_over = \"lead\" punch_length = 1frames comp_offset = 64frames")
+    return compile_lanes(outside, 48000) && !engine.BindTakes()
+}
+
+// The first fade crosses a page boundary. Exercise resampling, an unaligned
+// window read, and mixer changes without reloading the recordings.
+func crossfade() -> bool {
+    let lead = constant_take(4096, 48000)
+    let patch = constant_take(-8192, 44100)
+    let head = lane(0, "lead", lead, "at = 65530frames")
+    let n = lane(head, "patch", patch, "at = 65534frames punch_length = 11frames crossfade = 4frames punch_over = \"lead\" mute = off")
+    if !compile_lanes(n, 48000) || !engine.BindTakes() {
+        return false
+    }
+    let p = schedule.TakeSettings(1)
+    if schedule.Crossfade(1) != 4 || schedule.Crossfade(0) != 0 || p.Inherited || lanes[p.MuteStart..p.MuteEnd].as_str() != "off" || lanes[p.CrossfadeStart..p.CrossfadeEnd].as_str() != "4frames" {
+        return false
+    }
+    let mixed: [13]f32 = [0.125, 0.125, 0.03125, -0.0625, -0.15625, -0.25, -0.25, -0.25, -0.15625, -0.0625, 0.03125, 0.125, 0.125]
+    if !check_samples(48000, 65533, mixed[..]) {
+        return false
+    }
+    let opts = options(48000)
+    var bytes: [99]u8
+    let pos = 44 + 65533 * 8 + 3
+    if engine.ReadWindow(&opts, 65533, 65546, 47, bytes[..]) != bytes.len || !text.Equal(bytes[..], rendered[pos..pos + bytes.len]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 2 })
+    if engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 65533..65546 {
+        if sample(i, 0) != 0.125 {
+            return false
+        }
+    }
+    schedule.SetMix(schedule.Mix.{ Solos: 2 })
+    if engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 65534..65545 {
+        if sample(i, 0) != -0.25 {
+            return false
+        }
+    }
+    return sample(65533, 0) == 0.0 && sample(65545, 0) == 0.0
+}
+
+// The later take blends with the existing edit, then gives it back.
+// A disjoint, one-frame hard punch remains exact on the same bed.
+func layered() -> bool {
+    let first = constant_take(4096, 48000)
+    let a = constant_take(-8192, 48000)
+    let b = constant_take(8192, 48000)
+    var n = lane(0, "lead", first, "at = 0frames")
+    n = lane(n, "older", a, "at = 10frames punch_over = \"lead\" punch_length = 9frames")
+    n = lane(n, "newer", b, "at = 12frames punch_over = \"lead\" punch_length = 5frames crossfade = 222frames")
+    n = lane(n, "endcap", b, "at = 20frames punch_over = \"lead\" punch_length = 1frames crossfade = 0frames")
+    if !compile_lanes(n, 48000) || !engine.BindTakes() {
+        return false
+    }
+    let mixed: [13]f32 = [0.125, -0.25, -0.25, -0.25, 0.0, 0.25, 0.0, -0.25, -0.25, -0.25, 0.125, 0.25, 0.125]
+    if !check_samples(48000, 9, mixed[..]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 1 })
+    if !check_samples(48000, 10, mixed[1..10]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 4 })
+    let older: [5]f32 = [-0.25, -0.25, -0.25, -0.25, -0.25]
+    return check_samples(48000, 12, older[..])
+}
+
+// At 96 kHz two project frames are four output frames. A one-project-
+// frame selection contains only its endpoints and keeps the original.
+func short_fades() -> bool {
+    let first = constant_take(4096, 48000)
+    let a = constant_take(-8192, 44100)
+    var n = lane(0, "lead", first, "at = 0frames")
+    n = lane(n, "tiny", a, "at = 2frames punch_over = \"lead\" punch_length = 1frames crossfade = 1frames")
+    n = lane(n, "patch", a, "at = 5frames punch_over = \"lead\" punch_length = 5frames crossfade = 2frames")
+    if !compile_lanes(n, 96000) || !engine.BindTakes() {
+        return false
+    }
+    let mixed: [18]f32 = [0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.125, 0.03125, -0.0625, -0.15625, -0.25, -0.25, -0.15625, -0.0625, 0.03125, 0.125, 0.125]
+    return check_samples(96000, 3, mixed[..])
+}
+
+// Use the same WAV independently as the original and the comp. At
+// 44.1 kHz the two rounded timestamps are 60,117 and 60,208, 91 frames
+// apart. Rounding the 100-frame project offset alone would give 92.
+func comp(source: u32, rate: u32, start: usize, stop: usize) -> bool {
+    for i in 0..520 {
+        if !wav.Sample(input[44..], i, (((i * 3217) % 20001) as i32 - 10000) as i16) {
+            return false
+        }
+    }
+    let hash = store(source, 520)
+    let head = lane(0, "lead", hash, "at = 65433frames trim_in = 7frames trim_out = 509frames")
+    let n = lane(head, "piece", hash, "at = 65533frames trim_in = 7frames trim_out = 509frames comp_offset = 100frames punch_length = 39frames punch_over = \"lead\" crossfade = 7frames")
+    if !compile_lanes(n, rate) || !engine.BindTakes() || engine.TakeStart(1, rate) != start || engine.TakeStop(1, rate) != stop {
+        return false
+    }
+    let placement = schedule.TakeSettings(1)
+    if placement.CompOffset != 100 || lanes[placement.CompStart..placement.CompEnd].as_str() != "100frames" {
+        return false
+    }
+    let opts = options(rate)
+    schedule.SetMix(schedule.Mix.{ Solos: 1 })
+    var original: [384]u8
+    let count = (stop - start + 2) * 8
+    if engine.ReadWindow(&opts, start - 1, stop + 1, 44, original[..count]) != count {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Solos: 2 })
+    if engine.Render(rendered[..], &opts) == 0 || sample(start - 1, 0) != 0.0 || sample(stop, 0) != 0.0 {
+        return false
+    }
+    let pos = 44 + 8 * start
+    if !text.Equal(original[8..count - 8], rendered[pos..pos + count - 16]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{  })
+    // Even the two fades must reconstruct the original PCM exactly.
+    return engine.Render(rendered[..], &opts) != 0 && text.Equal(original[..count], rendered[pos - 8..pos - 8 + count])
+}

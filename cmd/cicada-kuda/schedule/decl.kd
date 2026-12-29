@@ -249,6 +249,12 @@ func add_track(node: usize) -> bool {
             }
             t.Muted = value == "on" || value == "true"
             seen_mute = true
+            if t.Kind == AudioTrack {
+                let setting = child(param, 1)
+                placement.MuteStart = tree[setting].Start
+                placement.MuteEnd = tree[setting].End
+                if defaults { placement.Inherited = true }
+            }
         } else if field == "level" && !seen_level && value == "off" {
             t.Muted = true
             seen_level = true

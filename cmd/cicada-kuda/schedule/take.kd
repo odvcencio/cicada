@@ -13,13 +13,16 @@ var excerpt: bool
 // All spans are half-open offsets in the compiled source. Setting spans
 // cover the complete value token, including quotes or the frames suffix.
 // An absent field has an empty span. Inherited settings may be shared.
-// At and PunchLength use project frames. TrimIn and TrimOut use the
-// original recording's clock, and TrimOut == 0 denotes no authored trim.
+// TrimIn and TrimOut use the source clock. A zero TrimOut means no trim.
+// All remaining frame counts use the 48 kHz project clock. CompOffset is
+// the elapsed time since the donor started, including its resampling phase.
 struct TakePlacement {
     At: usize,
     TrimIn: usize,
     TrimOut: usize,
     PunchLength: usize,
+    Crossfade: usize,
+    CompOffset: usize,
     PunchTrack: usize,
     NameStart: usize,
     NameEnd: usize,
@@ -35,13 +38,19 @@ struct TakePlacement {
     LengthEnd: usize,
     OverStart: usize,
     OverEnd: usize,
+    CrossfadeStart: usize,
+    CrossfadeEnd: usize,
+    CompStart: usize,
+    CompEnd: usize,
+    MuteStart: usize,
+    MuteEnd: usize,
     Inherited: bool,
 }
 
 var take_placements: [32]TakePlacement
 
 func take_field(field: str) -> bool {
-    return field == "take" || field == "at" || field == "trim_in" || field == "trim_out" || field == "punch_length" || field == "punch_over"
+    return field == "take" || field == "at" || field == "trim_in" || field == "trim_out" || field == "punch_length" || field == "punch_over" || field == "crossfade" || field == "comp_offset"
 }
 
 func take_setting(t: &mut Track, p: &mut TakePlacement, field: str, node: usize, inherited: bool) -> bool {
@@ -105,6 +114,20 @@ func take_setting(t: &mut Track, p: &mut TakePlacement, field: str, node: usize,
         p.TrimOut = offset as usize
         p.OutStart = start
         p.OutEnd = end
+    } else if field == "crossfade" {
+        if p.CrossfadeEnd != 0 {
+            return reject("repeated crossfade")
+        }
+        p.Crossfade = offset as usize
+        p.CrossfadeStart = start
+        p.CrossfadeEnd = end
+    } else if field == "comp_offset" {
+        if p.CompEnd != 0 {
+            return reject("repeated comp_offset")
+        }
+        p.CompOffset = offset as usize
+        p.CompStart = start
+        p.CompEnd = end
     } else {
         if p.LengthEnd != 0 || offset == 0 {
             return reject("punch_length requires one positive frame count")
@@ -123,6 +146,17 @@ func bind_placement(t: &Track, p: &mut TakePlacement) -> bool {
     if p.InEnd != 0 || p.OutEnd != 0 {
         if p.InEnd == 0 || p.OutEnd == 0 || p.TrimIn >= p.TrimOut {
             return reject("trim_in and trim_out must describe a nonempty source frame range")
+        }
+    }
+    if p.CrossfadeEnd != 0 && p.OverEnd == 0 {
+        return reject("crossfade requires punch_over")
+    }
+    if p.CompEnd != 0 {
+        if p.OverEnd == 0 || p.LengthEnd == 0 {
+            return reject("comp_offset requires punch_over and punch_length")
+        }
+        if p.CompOffset > p.At {
+            return reject("comp_offset cannot exceed the take position")
         }
     }
     if t.TakeNode == 0 {
@@ -157,6 +191,13 @@ func PunchLength(track: usize) -> usize {
         return 0
     }
     return take_placements[track].PunchLength
+}
+
+func Crossfade(track: usize) -> usize {
+    if track >= Tracks() || tracks[track].TakeNode == 0 {
+        return 0
+    }
+    return take_placements[track].Crossfade
 }
 
 func TakeHash(track: usize) -> str {

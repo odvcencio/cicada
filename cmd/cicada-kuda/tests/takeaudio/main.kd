@@ -291,5 +291,20 @@ func main() -> i32 {
     if !punch(false) || !punch(true) {
         return 11
     }
+    if !bad_crossfade() {
+        return 12
+    }
+    if !crossfade() {
+        return 13
+    }
+    if !layered() {
+        return 14
+    }
+    if !short_fades() {
+        return 15
+    }
+    if !comp(44100, 48000, 65533, 65572) || !comp(48000, 48000, 65533, 65572) || !comp(96000, 44100, 60208, 60244) {
+        return 16
+    }
     return 0
 }

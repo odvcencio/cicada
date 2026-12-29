@@ -11,6 +11,7 @@ import (
 struct Recording {
     PCM: []u8,
     Rate: usize,
+    Origin: usize,
     Start: usize,
     Stop: usize,
     Track: usize,
@@ -69,14 +70,23 @@ func take_recording(track: usize, rate: u32) -> Recording {
     if bounds.End == 0 {
         return Recording.{  }
     }
+    let settings = schedule.TakeSettings(track)
     let start = TakeStart(track, rate)
+    let origin = project_frame((settings.At - settings.CompOffset) as u64, rate)
     var count = (bounds.End - bounds.First) as u64
     var duration = (count * (rate as u64) + (source as u64) - 1) / (source as u64)
-    let limit = schedule.PunchLength(track) as u64
+    // Round the two absolute timestamps independently, just as playback
+    // does for the donor. A selected region must still intersect its PCM.
+    let elapsed = (start as u64) - origin
+    if elapsed >= duration {
+        return Recording.{  }
+    }
+    duration -= elapsed
+    let limit = settings.PunchLength as u64
     if limit > 0 {
         // Round absolute boundaries like adjacent placements. At 44.1 kHz
         // a one-frame region can round to the same point at both ends.
-        let end = project_frame((schedule.TakeFrame(track) as u64) + limit, rate)
+        let end = project_frame((settings.At as u64) + limit, rate)
         var max_frames = 1u64
         if end > start as u64 {
             max_frames = end - (start as u64)
@@ -84,9 +94,14 @@ func take_recording(track: usize, rate: u32) -> Recording {
         if duration > max_frames {
             duration = max_frames
         }
-        let needed = (limit * (source as u64) + 47999) / 48000
-        if count > needed {
-            count = needed
+        // A new punch discards the capture after the requested duration.
+        // A comp must retain its donor's interpolation and filter context
+        // up to the original trim edges, even at the last selected frame.
+        if settings.CompEnd == 0 {
+            let needed = (limit * (source as u64) + 47999) / 48000
+            if count > needed {
+                count = needed
+            }
         }
     }
     // Slice the input before evaluating either interpolator. Even a
@@ -98,7 +113,7 @@ func take_recording(track: usize, rate: u32) -> Recording {
     if duration == 0 || stop > (4294967295u64 - 68) / 4 {
         return Recording.{  }
     }
-    return Recording.{ PCM: pcm, Rate: source, Start: start, Stop: stop as usize, Track: track }
+    return Recording.{ PCM: pcm, Rate: source, Origin: origin as usize, Start: start, Stop: stop as usize, Track: track }
 }
 
 func TakeStop(track: usize, rate: u32) -> usize {
@@ -112,6 +127,7 @@ func BindTakes() -> bool {
     punch_count = 0
     var stop = 0usize
     for i in 0..schedule.Tracks() {
+        punch_beds[i] = i
         if schedule.TakeHash(i) != "" {
             let clock = schedule.RenderRate()
             let t = take_recording(i, clock)
@@ -126,7 +142,9 @@ func BindTakes() -> bool {
             }
             let placement = schedule.TakeSettings(i)
             if placement.OverEnd != 0 {
-                punches[punch_count] = Punch.{ Lane: i, Target: placement.PunchTrack, Start: t.Start, Stop: t.Stop }
+                punch_beds[i] = punch_beds[placement.PunchTrack]
+                let fade = punch_fade(placement.Crossfade, t.Stop - t.Start, clock)
+                punches[punch_count] = Punch.{ Lane: i, Bed: punch_beds[i], Start: t.Start, Stop: t.Stop, Fade: fade }
                 punch_count += 1
             }
         }
@@ -164,7 +182,7 @@ func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: [
     }
     if t.Rate == rate as usize {
         for frame in start..stop {
-            let sample = take_sample(t.PCM, frame - t.Start) as f32
+            let sample = take_sample(t.PCM, frame - t.Origin) as f32
             left[frame - base] = sample
             right[frame - base] = sample
         }
@@ -172,7 +190,7 @@ func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: [
     }
     let step = t.Rate as u64
     let clock = rate as u64
-    var phase = ((start - t.Start) as u64) * step
+    var phase = ((start - t.Origin) as u64) * step
     for frame in start..stop {
         let n = (phase / clock) as usize
         let fraction = phase % clock

@@ -1,39 +1,127 @@
-// Punches replace a named recording's source only during the audible
-// part of a later take. Keep channel-strip history and effect tails live.
+// A later punch replaces the existing mix on the named recording. Keep
+// channel strips and effect tails running on both sides of the transition.
 pkg cicada.engine
 
 import cicada.schedule
 
 struct Punch {
     Lane: usize,
-    Target: usize,
+    Bed: usize,
     Start: usize,
     Stop: usize,
+    Fade: usize,
 }
 
 var punches: [32]Punch
 
 var punch_count: usize
 
-// The mix can change without reloading a score. Check the replacement's
-// effective mute (authored, session or solo) at playback, not at binding.
+// A punch over a previous punch belongs to the same bed. Other tracks,
+// including independent placements of the same WAV, keep their own bed.
+var punch_beds: [32]usize
+
+func punch_fade(project: usize, frames: usize, rate: u32) -> usize {
+    if project == 0 {
+        return 0
+    }
+    var width = project_frame(project as u64, rate)
+    let half = ((frames - 1) / 2) as u64
+    if width > half {
+        width = half
+    }
+    // With a nonzero fade both endpoints belong to the original, even
+    // when a one- or two-frame punch has no interior sample.
+    if width == 0 {
+        return 1
+    }
+    return width as usize
+}
+
+// Soloing a punch lets the listener hear the raw take. With the bed
+// muted, an earlier audible punch can still provide the other side.
+func has_underlay(index: usize, frame: usize) -> bool {
+    let bed = punches[index].Bed
+    if !schedule.Muted(bed) {
+        return true
+    }
+    for i in 0..index {
+        let p = &punches[i]
+        if p.Bed == bed && frame >= p.Start && frame < p.Stop && !schedule.Muted(p.Lane) {
+            return true
+        }
+    }
+    return false
+}
+
+// Each punch mixes over everything earlier on the same bed. Give its
+// lane the linear weight and every earlier lane the complement. The
+// resulting weights sum to one even when two transitions overlap.
 func mask_punches(track: usize, base: usize, left: []mut f32, right: []mut f32) {
     for i in 0..punch_count {
         let p = &punches[i]
-        if p.Target != track || p.Stop <= base || p.Start >= base + left.len || schedule.Muted(p.Lane) {
+        if p.Bed != punch_beds[track] || track > p.Lane || p.Stop <= base || p.Start >= base + left.len || schedule.Muted(p.Lane) {
             continue
         }
-        var start = 0usize
-        if p.Start > base {
-            start = p.Start - base
+        let incoming = track == p.Lane
+        if incoming && p.Fade == 0 {
+            continue
         }
-        var end = p.Stop - base
-        if end > left.len {
-            end = left.len
+        var start = base
+        if p.Start > start {
+            start = p.Start
         }
-        for j in start..end {
-            left[j] = 0.0
-            right[j] = 0.0
+        var end = base + left.len
+        if p.Stop < end {
+            end = p.Stop
+        }
+        // Whole blocks inside the replacement keep the hard-cut fast path.
+        if start - p.Start >= p.Fade && p.Stop - end >= p.Fade {
+            if !incoming {
+                for j in start - base..end - base {
+                    left[j] = 0.0
+                    right[j] = 0.0
+                }
+            }
+            continue
+        }
+        for frame in start..end {
+            let j = frame - base
+            var edge = frame - p.Start
+            let remaining = p.Stop - 1 - frame
+            if remaining < edge {
+                edge = remaining
+            }
+            if edge >= p.Fade {
+                if !incoming {
+                    left[j] = 0.0
+                    right[j] = 0.0
+                }
+                continue
+            }
+            if incoming {
+                if !has_underlay(i, frame) {
+                    continue
+                }
+            } else {
+                edge = p.Fade - edge
+            }
+            // Round the larger share first. Subtracting it from the
+            // sample gives an exact complement, so identical PCM sums
+            // back to the original even for non-binary fade fractions.
+            let smaller = edge < p.Fade - edge
+            if smaller {
+                edge = p.Fade - edge
+            }
+            let weight = (edge as f64) / (p.Fade as f64)
+            let l = ((left[j] as f64) * weight) as f32
+            let r = ((right[j] as f64) * weight) as f32
+            if smaller {
+                left[j] -= l
+                right[j] -= r
+            } else {
+                left[j] = l
+                right[j] = r
+            }
         }
     }
 }
