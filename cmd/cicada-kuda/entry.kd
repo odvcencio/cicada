@@ -69,7 +69,7 @@ func resolved_entry(spec: str, dst: []mut u8) -> !usize uses /fs:ro {
 }
 
 // args is the index of the first option, even when no path was given.
-func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses /fs:rw, /clock:ro, /net:rw, /io/stdout:wo, /io/stderr:wo {
+func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses /fs:rw, /clock:ro, /net:rw, /io/stdout:wo, /io/stderr:wo, /proc/fork:ctl {
     if command == "parse" {
         if args == os.argc() {
             return parse_score(data, path, false)

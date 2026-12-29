@@ -7,11 +7,13 @@ import (
     cicada.engine
     cicada.schedule
     request
+    x.web
 )
 
 struct PendingClient {
     Fd: i32,
     Queued: bool,
+    Audio: bool,
 }
 
 // Prime only between complete requests. A pending connection always
@@ -35,6 +37,10 @@ func NextClient(listener: &mut Listener) -> !i32 uses /net:rw {
     if listener.count == 0 {
         return net.accept(listener.Fd)?
     }
+    return pop_client(listener)
+}
+
+func pop_client(listener: &mut Listener) -> i32 {
     let fd = listener.waiting[0].Fd
     for i in 1..listener.count {
         listener.waiting[i - 1] = listener.waiting[i]
@@ -61,6 +67,10 @@ func try_asset(client: &mut PendingClient, origin: []u8, file: &ScoreFile, span:
     let live = file.Size != 0 && msg.state == 1 && req[msg.path..msg.end].as_str().starts_with("/api/v1/monitor?")
     if msg.state != 1 || msg.method != 1 || (!live && !monitor_asset(req[msg.path..msg.end].as_str())) {
         client.Queued = true
+        if file.Size != 0 && requestStatus(req, &msg, origin) == 200 {
+            let target = req[msg.path..msg.end]
+            client.Audio = audio_path(target[..web.Find(target, 0, 63)].as_str())
+        }
         return false
     }
     // Consume just the complete request we inspected. No other reader
@@ -128,40 +138,4 @@ func ServeMonitor(listener: &mut Listener, file: &ScoreFile, span: &ByteSpan, mi
         }
     }
     listener.count = keep
-}
-
-// Wait for a stalled WAV socket in short intervals. The nonblocking
-// write returns the exact prefix sent, so a retry never repeats samples.
-func SendAudio(fd: i32, data: []u8, listener: &mut Listener, file: &ScoreFile, span: &ByteSpan, mix: &schedule.Mix) -> bool uses /net:rw, /clock:ro {
-    let sockets: [1]i32 = [fd]
-    let write: [1]u16 = [4]
-    var ready: [1]u16
-    var pos = 0usize
-    var stalled = 0u64
-    while pos < data.len {
-        ServeMonitor(listener, file, span, mix)
-        let sent = net.try_write(fd, data[pos..])
-        if sent.err == 0 {
-            if sent.val == 0 || sent.val > data.len - pos {
-                return false
-            }
-            pos += sent.val
-            stalled = 0
-        } else {
-            if sent.err != 11 && sent.err != 4 {
-                return false
-            }
-            let now = clock.mono_ns() as u64
-            if stalled == 0 {
-                stalled = now
-            } else if now - stalled >= 2000000000u64 {
-                return false
-            }
-            let count = net.poll(sockets, write, ready, 2)
-            if count.err != 0 && count.err != 4 {
-                return false
-            }
-        }
-    }
-    return true
 }

@@ -448,6 +448,7 @@ struct Listener {
     Address: [32]u8,
     Size: usize,
     waiting: [8]PendingClient,
+    jobs: [2]i32,
     count: usize,
 }
 

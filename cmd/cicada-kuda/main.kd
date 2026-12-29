@@ -98,7 +98,8 @@ func basename(path: str) -> str {
     return str.slice(path, start, path.len)
 }
 
-func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw {
+@budget(threads = 1)
+func main() -> i32 uses /clock:ro, /io/stdout:wo, /io/stderr:wo, /fs:rw, /net:rw, /proc/fork:ctl {
     let argc = os.argc()
     if argc < 2 {
         return usage()

@@ -91,6 +91,10 @@ func revision_status(query: []u8) -> usize {
     return 200
 }
 
+func audio_path(path: str) -> bool {
+    return path == "/play.wav" || path == "/preview.wav" || path == "/export.wav" || path == "/cue.wav" || path == "/audition.wav"
+}
+
 // Only WAV responses have a nonempty span. The caller streams those
 // bytes directly from the current schedule after the headers are sent.
 func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreFile, name: str) -> ByteSpan uses /net:rw {
@@ -121,7 +125,7 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
         Problem(fd, 400, b"A cue mix requires the current revision and one level per track.\n")
         return ByteSpan.{  }
     }
-    let audio = audition || cue || text.Equal(path, b"/play.wav") || text.Equal(path, b"/preview.wav") || text.Equal(path, b"/export.wav")
+    let audio = audio_path(path.as_str())
     if mark < target.len {
         let query = target[mark + 1..]
         let split = web.Find(query, 0, 38)

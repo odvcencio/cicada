@@ -213,5 +213,11 @@ func main() -> !i32 uses /net:rw {
     if preview != 0 {
         return 20 + preview
     }
+    if !os.windows() {
+        let parallel = overlapping(host)?
+        if parallel != 0 {
+            return 30 + parallel
+        }
+    }
     return 0
 }

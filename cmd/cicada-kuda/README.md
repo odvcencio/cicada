@@ -221,9 +221,10 @@ monitor a passage of any length. Audio already queued, effects with
 lookahead and your output device all add delay.
 
 You can move the fader while Studio exports a WAV or renders a headphone
-mix. The download keeps the saved settings. After Play or a seek, Shimu
-aims to fetch audio about 53 ms ahead of playback. It then adjusts the
-queue between 40 and 64 ms. The saved mix plays until live audio is ready.
+mix. Fader moves stay out of the download. On Linux, you can also listen
+to a short selection while a longer WAV downloads. After Play or a seek,
+Shimu aims to fetch audio about 53 ms ahead of playback. It then adjusts
+the queue between 40 and 64 ms. The saved mix plays until live audio is ready.
 
 Only one live stream can run at a time. If another tab takes over,
 re-enable **Live monitor**. Use **Stop monitor** to return to the saved
@@ -746,8 +747,9 @@ number. Continue with `first=0` and the previous exclusive end as the
 next start. On seek or a displaced stream, start again with `first=1`.
 A stale revision or mismatched continuation returns 409. An export, cue
 preview or byte range request can run between pulls without restarting
-the stream. An edit or mixer change requires the current revision and a
-new first block.
+the stream. Overlapping WAV responses use the same saved revision. Each
+can have its own cue mix, audition gain and byte range. After an edit
+or mixer change, use the new revision and send a new first block.
 
 For a fixed reference, `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
 accepts a range up to 5,760,000 frames and a gain of 0, 100 or 200.
@@ -882,8 +884,13 @@ before exporting.
 
 Studio serves audio up to the RIFF file size limit. It checks for live
 monitor requests and audio assets between render steps of up to 2,048
-input frames and while a download waits for its reader. Other WAV requests
-and edits wait their turn. Large CLI exports stream in 65,536-frame blocks.
+input frames and while a download waits for its reader. On Linux the
+listener can start up to two independent WAV renders alongside the first.
+Each has its own playback position and effect history. Edits wait for
+the active renders to finish. On Windows, or when Linux cannot start a
+worker, Studio serves WAV requests in order. Live monitoring stays
+available on both platforms. A download that makes no progress for two
+seconds closes. Large CLI exports stream in 65,536-frame blocks.
 
 ### Seeking through long recordings
 
@@ -891,16 +898,25 @@ Studio can jump directly through silence and through dry recordings when
 the track and bus levels prove that the limiter stayed below its ceiling.
 This includes pre- and post-fader sends to groups without effects.
 
-For eligible recordings with gain curves, a master drive or a compressor,
-Studio saves effect and limiter history as it renders and while the listener
-is idle. It keeps up to 1,024 checkpoints spaced 8,192 frames apart, about
-175 seconds at 48 kHz. Changing the score, samples or mixer invalidates the
-history. Live fader moves and temporary headphone mixes never enter it.
+Studio saves checkpoints as it renders the saved mix and during idle
+time. On a seek it restores the nearest checkpoint at or before the
+requested frame and renders the remaining gap. For eligible recordings
+with gain curves, master drive or compression, it keeps up to 1,024
+checkpoints spaced 8,192 frames apart, about 175 seconds at 48 kHz.
 
-The first jump can take longer if the effect history is still being built.
-Synthesized instruments and routing with additional state may need to
-process the entire preceding passage. Studio keeps the original timing,
-effects and dither when it does this.
+More complex mixes can use up to 128 checkpoints. These preserve active
+notes, modulation, automation and effect tails, including delay, reverb
+and limiter history. Supported voices include FM, PolyKeys, electric
+piano, clavinet, organ, modal, wavetable, granular, acid and synthesized
+drums. Longer scores and larger effect buffers spread checkpoints farther
+apart.
+
+The first jump can take longer while Studio builds history. If a voice
+or routing needs state that Studio cannot save, or a checkpoint exceeds
+the fixed memory budget, Studio replays the preceding passage. Both
+paths preserve timing, effects and dither. Changing the score, samples
+or saved mix clears history. Live fader moves and temporary headphone
+mixes never enter it.
 
 ## Check playback
 

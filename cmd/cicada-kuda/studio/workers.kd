@@ -1,0 +1,191 @@
+// The listener keeps the first render and its reusable range cursor.
+// During that render, up to two other WAVs may use independent process
+// snapshots. The listener alone accepts connections and applies edits.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    request
+)
+
+// A render advances by at most one DSP turn and one nonblocking write.
+// Keep the unsent suffix when a client cannot drain a whole block.
+struct Transfer {
+    at: usize,
+    sent: usize,
+    ready: usize,
+    stalled: u64,
+}
+
+func audio_turn(fd: i32, span: &ByteSpan, opts: &engine.Options, t: &mut Transfer, mut buf: []mut u8) -> bool uses /net:rw, /clock:ro {
+    if t.sent == t.ready {
+        var count = span.end - t.at
+        if count > buf.len {
+            count = buf.len
+        }
+        let turn = engine.ReadTurn(opts, span.Start, span.Stop, span.Playback, t.at, buf[..count])
+        if turn.Pending {
+            return true
+        }
+        if turn.Size == 0 || turn.Size > count {
+            return false
+        }
+        t.sent = 0
+        t.ready = turn.Size
+    }
+    let sent = net.try_write(fd, buf[t.sent..t.ready])
+    if sent.err == 0 {
+        if sent.val == 0 || sent.val > t.ready - t.sent {
+            return false
+        }
+        t.sent += sent.val
+        t.at += sent.val
+        t.stalled = 0
+        return true
+    }
+    if sent.err != 11 && sent.err != 4 {
+        return false
+    }
+    let now = clock.mono_ns() as u64
+    if t.stalled == 0 {
+        t.stalled = now
+    } else if now - t.stalled >= 2000000000u64 {
+        return false
+    }
+    let sockets: [1]i32 = [fd]
+    let write: [1]u16 = [4]
+    var ready: [1]u16
+    let count = net.poll(sockets, write, ready, 2)
+    return count.err == 0 || count.err == 4
+}
+
+func preview(span: &ByteSpan) {
+    if span.Monitor.Cue {
+        schedule.SetMix(span.Monitor)
+    }
+    if span.Reference.Active {
+        schedule.SetAudition(span.Reference)
+    }
+    if span.Monitor.Cue || span.Reference.Active {
+        engine.ResetPlayback()
+    }
+}
+
+// Drop inherited sockets first. In particular, holding the listener or
+// another response open would defer EOF until this job exits.
+func worker(listener: &Listener, primary: i32, file: &ScoreFile, mix: &schedule.Mix) -> bool uses /net:rw, /clock:ro {
+    net.close(listener.Fd)
+    net.close(primary)
+    for i in 1..listener.count {
+        net.close(listener.waiting[i].Fd)
+    }
+    let fd = listener.waiting[0].Fd
+    defer net.close(fd)
+    // Fork copied the primary render, possibly mid-cue or audition.
+    // Restore the session mix before validating this independent request.
+    schedule.SetMix(*mix)
+    schedule.SetAudition(schedule.Audition.{  })
+    engine.ResetPlayback()
+    var buf: [16384]u8
+    let msg = request.Read(fd, buf[..], 2000)
+    if msg.state != 1 || msg.used > buf.len {
+        return false
+    }
+    let span = GetScore(fd, buf[..msg.used], &msg, listener.Address[..listener.Size], file, "")
+    preview(&span)
+    let opts = engine.Defaults()
+    var t = Transfer.{ at: span.first }
+    while t.at < span.end {
+        if !audio_turn(fd, &span, &opts, &mut t, buf[..]) {
+            return false
+        }
+    }
+    return true
+}
+
+func reap(listener: &mut Listener) -> bool uses /proc/fork:ctl {
+    var busy = false
+    for i in 0..listener.jobs.len {
+        let pid = listener.jobs[i]
+        if pid != 0 {
+            let done = proc.try_wait(pid)
+            if done.err == 11 || done.err == 4 {
+                busy = true
+            } else {
+                listener.jobs[i] = 0
+            }
+        }
+    }
+    return busy
+}
+
+// Only read the socket in the child after a successful fork. On platforms
+// without snapshots, or at a process limit, leave it in the ordinary queue.
+func dispatch(listener: &mut Listener, primary: i32, file: &ScoreFile, mix: &schedule.Mix) uses /net:rw, /clock:ro, /proc/fork:ctl {
+    reap(listener)
+    for i in 0..listener.jobs.len {
+        if listener.count == 0 || !listener.waiting[0].Audio {
+            break
+        }
+        if listener.jobs[i] != 0 {
+            continue
+        }
+        let child = proc.fork()
+        if child.err != 0 {
+            listener.waiting[0].Audio = false
+            break
+        }
+        if child.val == 0 {
+            if worker(listener, primary, file, mix) {
+                os.exit(0)
+            }
+            os.exit(1)
+        }
+        listener.jobs[i] = child.val
+        net.close(pop_client(listener))
+    }
+}
+
+func StreamScore(fd: i32, listener: &mut Listener, file: &ScoreFile, span: &ByteSpan) uses /net:rw, /clock:ro, /proc/fork:ctl {
+    let mix = schedule.CurrentMix()
+    preview(span)
+    let opts = engine.Defaults()
+    var buf: [16384]u8
+    var t = Transfer.{ at: span.first }
+    while t.at < span.end {
+        ServeMonitor(listener, file, span, &mix)
+        dispatch(listener, fd, file, &mix)
+        if !audio_turn(fd, span, &opts, &mut t, buf[..]) {
+            break
+        }
+    }
+    if span.Monitor.Cue || span.Reference.Active {
+        schedule.SetMix(mix)
+        schedule.SetAudition(schedule.Audition.{  })
+        engine.ResetPlayback()
+    }
+}
+
+// Close the primary response before waiting here. Continue to service
+// monitor pulls and assets, but never let an edit split the render group.
+func FinishRenders(listener: &mut Listener, file: &ScoreFile) uses /net:rw, /proc/fork:ctl {
+    if !reap(listener) {
+        return
+    }
+    let span = ByteSpan.{  }
+    let sockets: [1]i32 = [listener.Fd]
+    var read: [1]u16
+    var ready: [1]u16
+    while true {
+        ServeMonitor(listener, file, &span, &span.Monitor)
+        if !reap(listener) {
+            return
+        }
+        read[0] = 0
+        if listener.count < listener.waiting.len {
+            read[0] = 1
+        }
+        let _n = net.poll(sockets, read, ready, 2)
+    }
+}

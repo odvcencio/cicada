@@ -39,7 +39,7 @@ shimu = "github.com/odvcencio/shimu@0ce3fcae147f2159cc2609a0f41224832f149b94"
 shimu = "../../build/kuda-shimu"
 
 [capabilities]
-allow = ["/clock:ro", "/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw"]
+allow = ["/clock:ro", "/fs:rw", "/io/stdout:wo", "/io/stderr:wo", "/net:rw", "/proc/fork:ctl"]
 
 [targets]
 enabled = ["native", "bin"]

@@ -181,7 +181,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
     return studio.EditorPage(fd, basename(session.Path), draft, status, reason, session.Writable)
 }
 
-func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Session) uses /net:rw, /fs:rw, /clock:ro {
+func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Session) uses /net:rw, /fs:rw, /clock:ro, /proc/fork:ctl {
     let origin = listener.Address[..listener.Size]
     // The original is in editor history. Reuse the CLI's idle clip buffers
     // for a worst-case escaped CRLF form and its decoded text.
@@ -235,50 +235,12 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
         mix_page(fd, basename(session.Path))
         return
     }
-    // Temporary previews use the saved renderer. Always restore
-    // the mix and invalidate temporary renders even if a client disconnects.
-    let main_mix = schedule.CurrentMix()
-    if span.Monitor.Cue {
-        schedule.SetMix(span.Monitor)
-        engine.ResetPlayback()
-    }
-    if span.Reference.Active {
-        schedule.SetAudition(span.Reference)
-        engine.ResetPlayback()
-    }
-    defer finish_preview(span.Monitor.Cue, span.Reference.Active, main_mix)
-    let opts = engine.Defaults()
-    var at = span.first
-    while at < span.end {
-        var count = span.end - at
-        if count > result.len {
-            count = result.len
-        }
-        let turn = engine.ReadTurn(&opts, span.Start, span.Stop, span.Playback, at, result[..count])
-        if turn.Pending {
-            studio.ServeMonitor(listener, &session.File, &span, &main_mix)
-            continue
-        }
-        if turn.Size == 0 || !studio.SendAudio(fd, result[..turn.Size], listener, &session.File, &span, &main_mix) {
-            return
-        }
-        at += turn.Size
+    if span.first < span.end {
+        studio.StreamScore(fd, listener, &session.File, &span)
     }
 }
 
-func finish_preview(cue: bool, audition: bool, mix: schedule.Mix) {
-    if cue {
-        schedule.SetMix(mix)
-    }
-    if audition {
-        schedule.SetAudition(schedule.Audition.{  })
-    }
-    if cue || audition {
-        engine.ResetPlayback()
-    }
-}
-
-func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:rw, /io/stderr:wo, /fs:rw, /clock:ro {
+func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:rw, /io/stderr:wo, /fs:rw, /clock:ro, /proc/fork:ctl {
     if !editor.Begin(data) {
         eprintln("cicada: {}", editor.Error())
         return 1
@@ -302,6 +264,7 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
         }
         score_request(client.val, &mut listener, &mut session)
         net.close(client.val)
+        studio.FinishRenders(&mut listener, &session.File)
     }
     return 0
 }
