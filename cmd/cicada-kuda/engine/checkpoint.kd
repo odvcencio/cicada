@@ -53,6 +53,7 @@ var seek_rate: u32
 var seek_mutes: u32
 
 func clear_seek_cache() {
+    history_open = false
     seek_epoch += 1
     for i in 0..seek_frames.len {
         seek_frames[i] = 0
@@ -112,6 +113,9 @@ func plan_seek(opts: &Options) {
     }
     seek_plan.Epoch = seek_epoch
     seek_plan.Enabled = true
+    if history_open {
+        clean_history_bank()
+    }
 }
 
 func capture_seek(frame: usize) {
@@ -123,6 +127,11 @@ func capture_seek(frame: usize) {
     let existing = seek_frames[slot]
     if existing / seek_plan.Interval == key && existing <= frame {
         return
+    }
+    // A physical slot may previously have held a different score.
+    // Inactive master and keyboard fields are not overwritten by capture.
+    if history_open && existing == 0 {
+        seek_saved[slot] = SeekHistory.{  }
     }
     if seek_plan.Extended {
         move_deep(slot, true)

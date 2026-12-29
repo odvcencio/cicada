@@ -242,7 +242,7 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
     }
 }
 
-func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:rw, /io/stderr:wo, /fs:rw, /clock:ro, /proc/fork:ctl {
+func open_score(data: []u8, path: str, port: u16, write: bool, checkpoint: str) -> i32 uses /net:rw, /io/stderr:wo, /fs:rw, /clock:ro, /proc/fork:ctl {
     if !editor.Begin(data) {
         eprintln("cicada: {}", editor.Error())
         return 1
@@ -253,6 +253,7 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
     }
     disk_state(&mut session)
     studio.OpenCues(path, write)
+    studio.OpenCheckpoints(checkpoint, &session.File)
     var listener: studio.Listener
     let err = studio.Listen(port, &mut listener)
     if err != 0 {
@@ -264,9 +265,15 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
         if client.err != 0 {
             return client.err
         }
+        let previous = schedule.Generation()
         score_request(client.val, &mut listener, &mut session)
         net.close(client.val)
         studio.FinishRenders(&mut listener, &session.File)
+        // Only a writable session can make an edited score durable.
+        // Rebind after the edit has already reset playback.
+        if write && checkpoint != "" && previous != schedule.Generation() {
+            studio.OpenCheckpoints(checkpoint, &session.File)
+        }
     }
     return 0
 }

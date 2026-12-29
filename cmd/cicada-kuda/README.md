@@ -942,6 +942,35 @@ paths preserve timing, effects and dither. Changing the score, samples
 or saved mix clears history. Live fader moves and temporary headphone
 mixes never enter it.
 
+### Reuse seek positions after restarting Studio
+
+Choose a private cache path and use it again on the next launch.
+
+```sh
+"$app" studio main.cicada --checkpoint ./main.dsp
+```
+
+After a seek, pause long enough for Studio to print `checkpoint saved`
+on the first write. It waits for 120 ms without a pending request before
+writing. If you leave Studio idle, it can also save a position after it
+finishes preparing the score. At the next launch, `checkpoint restored`
+means the file passed validation. Studio keeps up to four positions in
+8 MiB. It can still replay the gap from the nearest earlier position.
+
+This option writes only the cache. Add `--write` separately to save score
+edits. Unsaved changes, session mutes and solos stay out of the cache.
+Studio checks the linked score, executable, mix, sample rate, effect
+layout and file checksum. A missing, stale or damaged cache falls back
+to ordinary playback. Delete the file while Studio is closed to start
+over. Without `--checkpoint`, history stays in memory.
+
+Use one writer and a trusted directory. The file contains synth and effect
+state, including recent samples in delay lines. Its checksum detects
+accidental damage. Never load a cache from someone else. The disk format
+supports stock drums, FM, PolyKeys and acid with compatible inserts such
+as drive, compression, chorus and reverb. Recordings, external samples,
+custom graphs and unsupported processors use the normal in-memory path.
+
 ## Check playback
 
 Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`

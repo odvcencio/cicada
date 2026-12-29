@@ -38,7 +38,7 @@ func show_help() -> i32 uses /io/stdout:wo {
     )
     println("       cicada-kuda inspect <input.wav> [--json]")
     println("       cicada-kuda render <input.wav> <output.wav> [edits] [--json]")
-    println("       cicada-kuda studio [score.cicada|project] [--port N] [--write]")
+    println("       cicada-kuda studio [score.cicada|project] [--port N] [--write] [--checkpoint FILE]")
     println("       cicada-kuda studio <input.wav> [--port N] [edits]")
     println("edits: --start N --end N --fade-in N --fade-out N --gain PERCENT --reverse")
     println("The default score is the project entry or main.cicada in the current directory.")

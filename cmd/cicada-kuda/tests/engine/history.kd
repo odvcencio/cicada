@@ -1,0 +1,167 @@
+// Reload real engine state into a fresh plan without reopening any file.
+// The Studio envelope and its integrity check are exercised separately.
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.voices
+    std.text
+)
+
+var record_a: [1572864]u8
+
+var record_b: [1572864]u8
+
+var test_key: [1]voices.KeyHistory
+
+func refuse_history(slot: usize, frame: usize, mut data: []mut u8) -> bool {
+    if engine.UnpackHistory(slot, frame, data[..data.len - 1]) || engine.UnpackHistory(slot + 1, frame, data) || engine.UnpackHistory(slot, frame + 1, data) {
+        return false
+    }
+    // Even an envelope whose checksum was recomputed must match the
+    // version, local shape and live queue bounds before publication.
+    data[0] ^= 1
+    if engine.UnpackHistory(slot, frame, data) {
+        return false
+    }
+    data[0] ^= 1
+    var header: [1]engine.HistoryHeader
+    let head = storage.unpack(header[..], data)
+    if head == 0 {
+        return false
+    }
+    header[0].Deep.Rings += 1
+    if storage.pack(data, header[..]) != head || engine.UnpackHistory(slot, frame, data) {
+        return false
+    }
+    header[0].Deep.Rings -= 1
+    if storage.pack(data, header[..]) != head {
+        return false
+    }
+    var row: [1]engine.SeekHistory
+    let size = storage.unpack(row[..], data[head..])
+    if size == 0 {
+        return false
+    }
+    let old = row[0].Limiter.Head
+    row[0].Limiter.Head = 145
+    if storage.pack(data[head..], row[..]) != size || engine.UnpackHistory(slot, frame, data) {
+        return false
+    }
+    row[0].Limiter.Head = old
+    if storage.pack(data[head..], row[..]) != size || engine.HistoryFrame(slot) != 0 {
+        return false
+    }
+    // This fixture ends in one keyboard record. Neither an out-of-range
+    // note nor an invalid sine-table cursor may be published.
+    let n = storage.packed_size(test_key[..])
+    if n > data.len || header[0].Deep.Keys != 1 || header[0].Deep.Acid != 0 {
+        return false
+    }
+    let at = data.len - n
+    if storage.unpack(test_key[..], data[at..]) != n {
+        return false
+    }
+    let original = test_key[0].FmVoices[0]
+    test_key[0].FmVoices[0].Active = true
+    test_key[0].FmVoices[0].Note = 20
+    if storage.pack(data[at..], test_key[..]) != n || engine.UnpackHistory(slot, frame, data) {
+        return false
+    }
+    test_key[0].FmVoices[0] = original
+    let phase = test_key[0].Poly.PwmPhase
+    test_key[0].Poly.PwmPhase = 1.5
+    if storage.pack(data[at..], test_key[..]) != n || engine.UnpackHistory(slot, frame, data) {
+        return false
+    }
+    test_key[0].Poly.PwmPhase = phase
+    return storage.pack(data[at..], test_key[..]) == n && engine.HistoryFrame(slot) == 0
+}
+
+func history_checks(src: []u8, opts: &engine.Options) -> bool {
+    if !engine.OpenHistory() || engine.HistoryInterval() == 0 {
+        return false
+    }
+    let size = engine.HistorySize()
+    let first = 65536 / engine.HistoryInterval()
+    let second = 2 * first
+    if first == 0 || second >= engine.HistorySlots() || size == 0 || size > record_a.len {
+        return false
+    }
+    for i in 0..96 {
+        if engine.HistoryFrame(second) != 0 {
+            break
+        }
+        if !engine.PrepareSeek() {
+            return false
+        }
+    }
+    let a = engine.HistoryFrame(first)
+    let b = engine.HistoryFrame(second)
+    if a == 0 || b <= a || engine.PackHistory(first, record_a[..]) != size || engine.PackHistory(second, record_b[..]) != size {
+        return false
+    }
+    if !compile_probe(src, opts.Rate) || engine.HistorySize() != 0 || !engine.OpenHistory() {
+        return false
+    }
+    if !refuse_history(second, b, record_b[..size]) || !engine.UnpackHistory(second, b, record_b[..size]) || engine.UnpackHistory(second, b, record_b[..size]) {
+        return false
+    }
+    if !engine.UnpackHistory(first, a, record_a[..size]) {
+        return false
+    }
+    // Six turns cannot replay even the nearer prefix. The two restores
+    // must land on the original bytes after a backwards seek as well.
+    if !bounded_seek(opts, 44 + (b + 353) * 8 + 5, 6) || !bounded_seek(opts, 44 + (a + 97) * 8 + 3, 6) {
+        return false
+    }
+    if !active_pull(b + 761, 799, true) || !active_pull(b + 1560, 225, false) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 1 })
+    if engine.HistorySlots() != 0 || !engine.OpenHistory() || engine.UnpackHistory(first, a, record_a[..size]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{  })
+    return compact_restart()
+}
+
+func compact_restart() -> bool {
+    let src = b"cicada 2 tempo 120 track mic audio {} scene blank {} song { blank }"
+    let opts = engine.Defaults()
+    if !compile_probe(src, opts.Rate) || !engine.OpenHistory() {
+        return false
+    }
+    let size = engine.HistorySize()
+    let slot = engine.PageFrames / engine.HistoryInterval()
+    if size == 0 || size > record_a.len || engine.Render(buffer[..], &opts) == 0 || engine.HistoryFrame(slot) != engine.PageFrames {
+        return false
+    }
+    record_a[0] = 233
+    if engine.PackHistory(slot, record_a[..size - 1]) != 0 || record_a[0] != 233 || engine.PackHistory(slot, record_a[..]) != size {
+        return false
+    }
+    if !engine.OpenHistory() || !engine.UnpackHistory(slot, engine.PageFrames, record_a[..size]) || engine.PackHistory(slot, record_b[..]) != size {
+        return false
+    }
+    if !text.Equal(record_a[..size], record_b[..size]) || !bounded_seek(&opts, 44 + (engine.PageFrames + 191) * 6 + 1, 6) {
+        return false
+    }
+    // Reuse the physical slot for an unrelated master chain, then
+    // recapture the original source. No dormant DSP fields may leak.
+    let other = b"cicada 2 tempo 120 fx d drive { mode = console gain = 6dB } fx c comp { character = opto } master { insert = d -> c } track mic audio {} scene blank {} song { blank }"
+    if !compile_probe(other, opts.Rate) || !engine.OpenHistory() || engine.UnpackHistory(slot, engine.PageFrames, record_a[..size]) {
+        return false
+    }
+    if engine.Render(buffer[..], &opts) == 0 || engine.PackHistory(slot, record_b[..]) != size {
+        return false
+    }
+    if !engine.OpenHistory() || !engine.UnpackHistory(slot, engine.PageFrames, record_b[..size]) {
+        return false
+    }
+    if !compile_probe(src, opts.Rate) || !engine.OpenHistory() || engine.Render(buffer[..], &opts) == 0 {
+        return false
+    }
+    return engine.PackHistory(slot, record_b[..]) == size && text.Equal(record_a[..size], record_b[..size])
+}

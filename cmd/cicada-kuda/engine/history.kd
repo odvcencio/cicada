@@ -1,0 +1,259 @@
+// Persistent records are local to one engine format and a verified,
+// fully linked score. The caller checks its project key and integrity
+// before loading. No record provides an allocation or slice length.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    cicada.voices
+    std.text
+)
+
+const history_version: u32 = 1
+
+const history_limit: usize = 8388608
+
+// A record starts with the shape recomputed by begin(). Generation
+// numbers, pointers, scratch and the currently selected bank stay local.
+struct HistoryHeader {
+    Version: u32,
+    Rate: u32,
+    Mutes: u32,
+    Seed: u64,
+    Frames: usize,
+    Interval: usize,
+    Slots: usize,
+    Intro: usize,
+    Drive: usize,
+    Comp: usize,
+    Extended: bool,
+    Deep: DeepPlan,
+    Tracks: usize,
+    TrackKinds: [32]u32,
+    TrackStages: [32]u8,
+    Groups: usize,
+    GroupStages: [8]u8,
+    Returns: usize,
+    Masters: usize,
+    StageKinds: [200]u8,
+    Echo: usize,
+    Room: usize,
+    Tanks: usize,
+    Alignment: usize,
+    MasterDelay: usize,
+    Size: usize,
+    Slot: usize,
+    Frame: usize,
+}
+
+var history_header: [1]HistoryHeader
+
+var history_bytes: [1024]u8
+
+var history_open: bool
+
+// Call after activating the linked score, before opening a reader.
+// Only intrinsic instruments and source-only tracks are eligible.
+// External samples, recordings and custom graphs require ordinary replay.
+func OpenHistory() -> bool {
+    if schedule.InCue() || schedule.InAudition() {
+        return false
+    }
+    ResetRange()
+    var opts = defaults_at(schedule.RenderRate())
+    let total = OutputFrames(&opts)
+    if total <= SeekInterval || schedule.Tracks() == 0 {
+        return false
+    }
+    for track in 0..schedule.Tracks() {
+        let kind = schedule.Kind(track)
+        if kind == schedule.AudioTrack {
+            if schedule.TakeHash(track) != "" {
+                return false
+            }
+        } else if kind == 1 {
+            if !schedule.CanSaveDrums(track) {
+                return false
+            }
+        } else if kind != 6 && !voices.IsFm(kind) && kind != 3 && (kind < 20 || kind > 22) {
+            return false
+        }
+    }
+    begin(&opts)
+    if !seek_plan.Enabled || gate_next != 0 || next_limiter != 0 || grain_count != 0 {
+        return false
+    }
+    history_header[0] = HistoryHeader.{ Version: history_version, Rate: opts.Rate, Mutes: seek_mutes, Seed: schedule.Seed(), Frames: total, Interval: seek_plan.Interval, Slots: seek_plan.Slots, Intro: seek_plan.Intro, Drive: seek_plan.Drive, Comp: seek_plan.Comp, Extended: seek_plan.Extended, Deep: seek_plan.Deep, Tracks: schedule.Tracks(), Groups: schedule.GroupCount(), Returns: schedule.ReturnCount(), Masters: schedule.MasterCount(), Echo: echo_next, Room: room_next, Tanks: studio_room_count, Alignment: latency_max, MasterDelay: master_latency }
+    let h = &mut history_header[0]
+    for track in 0..h.Tracks {
+        h.TrackKinds[track] = schedule.Kind(track)
+        h.TrackStages[track] = schedule.InsertCount(track) as u8
+    }
+    for i in 0..h.Groups {
+        h.GroupStages[i] = schedule.GroupCountStages(i) as u8
+    }
+    if !history_stages(0, true) {
+        return false
+    }
+    let n = history_transfer(0, b"", history_bytes[..0])
+    if n == 0 || n > history_limit || storage.packed_size(history_header[..]) > history_bytes.len {
+        return false
+    }
+    history_header[0].Size = n
+    history_open = true
+    clean_history_bank()
+    return true
+}
+
+func history_current() -> bool {
+    return history_open && rendered_generation == schedule.Generation() && !schedule.InCue() && !schedule.InAudition()
+}
+
+func HistorySize() -> usize {
+    if !history_current() {
+        return 0
+    }
+    return history_header[0].Size
+}
+
+func HistoryInterval() -> usize {
+    if !history_current() {
+        return 0
+    }
+    return history_header[0].Interval
+}
+
+func HistorySlots() -> usize {
+    if !history_current() {
+        return 0
+    }
+    return history_header[0].Slots
+}
+
+func history_position(slot: usize, frame: usize) -> bool {
+    if slot >= HistorySlots() {
+        return false
+    }
+    let h = &history_header[0]
+    return frame >= h.Interval && frame < h.Frames && (frame / h.Interval) % h.Slots == slot
+}
+
+func HistoryFrame(slot: usize) -> usize {
+    if slot >= HistorySlots() || !history_position(slot, seek_frames[slot]) {
+        return 0
+    }
+    return seek_frames[slot]
+}
+
+// The same walk measures, encodes and decodes a single slot. Every
+// slice uses the fresh pool dimensions, never the requested file image.
+struct HistoryTransfer {
+    Slot: usize,
+    Offset: usize,
+    Failed: bool,
+}
+
+func history_values<T>(t: &mut HistoryTransfer, mut pool: []mut T, count: usize, src: []u8, mut dst: []mut u8) {
+    if t.Failed || count == 0 {
+        return
+    }
+    if t.Slot >= pool.len / count {
+        t.Failed = true
+        return
+    }
+    let start = t.Slot * count
+    let n = storage.packed_size(pool[start..start + count])
+    if n == 0 || n > history_limit - t.Offset {
+        t.Failed = true
+        return
+    }
+    if src.len != 0 {
+        if t.Offset > src.len || storage.unpack(pool[start..start + count], src[t.Offset..]) != n {
+            t.Failed = true
+            return
+        }
+    } else if dst.len != 0 {
+        if t.Offset > dst.len || storage.pack(dst[t.Offset..], pool[start..start + count]) != n {
+            t.Failed = true
+            return
+        }
+    }
+    t.Offset += n
+}
+
+func history_transfer(slot: usize, src: []u8, mut dst: []mut u8) -> usize {
+    var t = HistoryTransfer.{ Slot: slot, Offset: storage.packed_size(history_header[..]) }
+    history_values(&mut t, seek_saved[..], 1, src, dst)
+    let h = &history_header[0]
+    if h.Extended {
+        history_values(&mut t, deep_history[..], 1, src, dst)
+        history_values(&mut t, deep_rings[..], h.Deep.Rings, src, dst)
+        history_values(&mut t, deep_stages[..], h.Deep.Stages, src, dst)
+        history_values(&mut t, deep_tanks[..], h.Tanks, src, dst)
+        history_values(&mut t, deep_sends[..], h.Tracks, src, dst)
+        history_values(&mut t, deep_alignment[..], h.Deep.Align, src, dst)
+        history_values(&mut t, deep_drums[..], h.Deep.Drums, src, dst)
+        history_values(&mut t, deep_keys[..], h.Deep.Keys, src, dst)
+        history_values(&mut t, deep_acid[..], h.Deep.Acid, src, dst)
+    }
+    if t.Failed {
+        return 0
+    }
+    return t.Offset
+}
+
+func history_label(slot: usize, frame: usize) -> usize {
+    history_header[0].Slot = slot
+    history_header[0].Frame = frame
+    return storage.pack(history_bytes[..], history_header[..])
+}
+
+func PackHistory(slot: usize, mut dst: []mut u8) -> usize {
+    let frame = HistoryFrame(slot)
+    let n = HistorySize()
+    if frame == 0 || n == 0 || dst.len < n {
+        return 0
+    }
+    let head = history_label(slot, frame)
+    if head == 0 || history_transfer(slot, b"", dst[..n]) != n {
+        return 0
+    }
+    storage.copy(dst[..head], history_bytes[..head])
+    return n
+}
+
+// Publish only after the entire slot and every restored cursor pass.
+// A bad or duplicate record can never replace a working checkpoint.
+func UnpackHistory(slot: usize, frame: usize, src: []u8) -> bool {
+    if !history_position(slot, frame) || seek_frames[slot] != 0 || src.len != HistorySize() {
+        return false
+    }
+    let head = history_label(slot, frame)
+    if head == 0 || head > src.len || !text.Equal(src[..head], history_bytes[..head]) {
+        return false
+    }
+    if history_transfer(slot, src, history_bytes[..0]) != src.len || !history_valid(slot, frame) {
+        return false
+    }
+    seek_frames[slot] = frame
+    return true
+}
+
+// begin() normally initializes only the active spans. Clear the unused
+// lanes too when a bank can feed a persistent record after a project swap.
+func clean_history_bank() {
+    var empty: schedule.ModHistory
+    schedule.RestoreModulation(&empty)
+    for i in 0..faders.len {
+        faders[i] = Fader.{  }
+        cursor[i] = 0
+        control_cursor[i] = 0
+        base_cutoff[i] = 0.0
+    }
+    for i in 0..ring_l.len {
+        ring_l[i] = 0.0
+        ring_r[i] = 0.0
+        times[i] = 0
+        peaks[i] = 0.0
+    }
+}

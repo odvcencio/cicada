@@ -141,27 +141,27 @@ func cue_decode(data: []u8) -> bool {
     return count > 0
 }
 
-func cue_parent() -> str {
-    var at = cue_path.len
-    while at > 0 && cue_path[at - 1] != 47 {
+func sidecar_parent(name: str) -> str {
+    var at = name.len
+    while at > 0 && name[at - 1] != 47 {
         at -= 1
     }
     if at == 0 {
         return "."
     }
-    return str.slice(cue_path, 0, at)
+    return str.slice(name, 0, at)
 }
 
 // fs.list returns the same directory records on each native target.
 // Require a regular entry, even when a symlink points to a valid file.
-func cue_regular() -> bool uses /fs:ro {
+func sidecar_regular(file: str) -> bool uses /fs:ro {
     var listing: [262144]u8
-    let folder = cue_parent()
+    let folder = sidecar_parent(file)
     var first = folder.len
     if folder == "." {
         first = 0
     }
-    let leaf = cue_path.bytes()[first..]
+    let leaf = file.bytes()[first..]
     let n = fs.list(folder, listing[..]) ?? 0
     var pos = 0usize
     while pos < n {
@@ -186,7 +186,7 @@ func open_cue_file() -> bool uses /fs:ro {
     if !fs.exists(cue_path) {
         return true
     }
-    if !cue_regular() {
+    if !sidecar_regular(cue_path) {
         return false
     }
     let opened = fs.open_ro(cue_path)
@@ -224,7 +224,7 @@ func OpenCues(score: str, write: bool) uses /fs:ro {
 
 func cue_publish(data: []u8) -> u32 uses /fs:rw, /clock:ro {
     if cue_size != 0 {
-        if !cue_regular() {
+        if !sidecar_regular(cue_path) {
             return fileedit.Conflict
         }
         return fileedit.Replace(cue_path, cue_source[..cue_size], data)
@@ -242,7 +242,7 @@ func cue_publish(data: []u8) -> u32 uses /fs:rw, /clock:ro {
     if (fs.pwrite(fd, 0, data) ?? 0usize) != data.len || fs.fsync(fd).err != 0 {
         return fileedit.Failed
     }
-    if fs.sync_dir(cue_parent()).err != 0 {
+    if fs.sync_dir(sidecar_parent(cue_path)).err != 0 {
         return fileedit.SyncFailed
     }
     return fileedit.Saved

@@ -85,6 +85,7 @@ func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses
     if command == "studio" {
         var port = 8461u16
         var write = false
+        var checkpoint = ""
         var seen_port = false
         var i = args
         while i < os.argc() {
@@ -92,6 +93,12 @@ func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses
             i += 1
             if opt == "--write" && !write {
                 write = true
+            } else if opt == "--checkpoint" && i < os.argc() && checkpoint == "" {
+                checkpoint = os.argv(i)
+                if checkpoint == "" || checkpoint.starts_with("--") {
+                    return usage()
+                }
+                i += 1
             } else if opt == "--port" && i < os.argc() && !seen_port {
                 seen_port = true
                 let arg = os.argv(i)
@@ -111,7 +118,7 @@ func score_options(args: usize, command: str, path: str, data: []u8) -> i32 uses
         if write && !text.Equal(assembled[..assembled_len], data) {
             return failure("project", "--write requires a single original score, not an assembled project", 1)
         }
-        return open_score(assembled[..assembled_len], path, port, write)
+        return open_score(assembled[..assembled_len], path, port, write, checkpoint)
     }
     if !link_score(path) {
         return failure("score", "invalid or unavailable library import", 1)

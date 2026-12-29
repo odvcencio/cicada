@@ -181,10 +181,12 @@ func move_effects(slot: usize, save: bool) {
         }
         // Lane registration belongs to the current bank. In particular
         // a live control can target a send with no authored automation.
-        let send = &mut deep_sends[slot * schedule.Tracks() + track]
+        let index = slot * schedule.Tracks() + track
         if save {
-            *send = send_states[track]
+            let current = &send_states[track]
+            deep_sends[index] = SendState.{ Faders: current.Faders, Frame: current.Frame, Next: current.Next }
         } else {
+            let send = &deep_sends[index]
             send_states[track].Faders = send.Faders
             send_states[track].Frame = send.Frame
             send_states[track].Next = send.Next
@@ -244,6 +246,9 @@ func move_deep(slot: usize, save: bool) {
             bass += 1
         } else if voices.CanSaveKeys(kind) {
             if save {
+                if history_open && seek_frames[slot] == 0 {
+                    deep_keys[keys] = voices.KeyHistory.{  }
+                }
                 voices.SaveKeys(track, &mut deep_keys[keys])
             } else {
                 voices.RestoreKeys(track, &deep_keys[keys])

@@ -93,6 +93,19 @@ func wave_parts(path: []u8, parts: [][]u8, requested: []u8, content_range: str) 
     return true
 }
 
+// Compare the same unaligned PCM24 window in three separate processes
+// against one uninterrupted render, including the dither stream.
+func checkpoint_seek(file: str) -> !i32 uses /net:rw, /fs:ro {
+    let song = fs.mmap_ro(file)?
+    defer fs.munmap(song)
+    let start = 44usize + 426193 * 6
+    let route = b"/preview.wav?r=1&start=426193&end=427217"
+    if song.len < start + 6144 || !wave_range(route, song[start + 5..start + 3202], b"49-3245", "bytes 49-3245/6188") {
+        return 61
+    }
+    return 0
+}
+
 // Fresh Studio instance, arbitrary score, no edits. Compare a nonzero seek
 // as well as the complete WAV, including the metadata and effects tail.
 func snapshot(file: str) -> !i32 uses /net:rw, /fs:ro {

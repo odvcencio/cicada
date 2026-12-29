@@ -1,0 +1,275 @@
+// One private, optional file for a single Studio listener. The browser
+// can ask for a position but cannot name a file or supply a checkpoint.
+// A cache miss always leaves ordinary exact replay available.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    fileedit
+    shimu.audio.wav
+    std.crypto
+    std.path
+    std.text
+    std.wire
+)
+
+struct Checkpoints {
+    Name: str,
+    Generation: u64,
+    Suspended: bool,
+    Frames: usize,
+    Width: usize,
+    Key: [64]u8,
+    Saved: [4]usize,
+    Wanted: usize,
+    Buffer: usize,
+    Size: usize,
+}
+
+var history: Checkpoints
+
+var history_name: [4096]u8
+
+// Keep the opened bytes for fileedit's conflict checks. No DSP history
+// or disk buffers are allocated on the audio stack.
+var history_files: [2][8388608]u8
+
+func checkpoint_magic() -> []u8 {
+    return b"Cicada.DSP.0001\n"
+}
+
+// The version, linked source (including imports), native image and row
+// size must match. The engine also checks its plan, rate and mix per row.
+func history_key(file: &ScoreFile) -> bool {
+    let key = history.Key[..]
+    let n = text.Put(key, 0, checkpoint_magic())
+    if n != 16 || !crypto.Sha256Into(file.Linked, key[16..48]) {
+        return false
+    }
+    var w = wire.NewByteWriter(key[48..])
+    return wire.WriteU64LE(&mut w, os.image_sum()) && wire.WriteU64LE(&mut w, history.Width as u64)
+}
+
+func read_history() -> bool uses /fs:ro {
+    let name = history.Name
+    if !fs.exists(name) {
+        return true
+    }
+    if !sidecar_regular(name) {
+        return false
+    }
+    let opened = fs.open_ro(name)
+    if opened.err != 0 {
+        return false
+    }
+    let fd = opened.val
+    defer fs.close(fd)
+    let n = (fs.fsize(fd) ?? 0u64) as usize
+    let buf = history_files[0][..]
+    let magic = checkpoint_magic()
+    if n < magic.len || n > buf.len || (fs.pread(fd, 0, buf[..n]) ?? 0usize) != n || !text.Equal(buf[..magic.len], magic) {
+        return false
+    }
+    history.Size = n
+    return true
+}
+
+// All lengths come from the freshly prepared score. Validate the entire
+// envelope before publishing even one slot. CRC covers keys and offsets.
+func restore_history(src: []u8) -> bool {
+    let first = history.Key.len
+    if src.len < first + history.Width + 4 || !text.Equal(src[..first], history.Key[..]) {
+        return false
+    }
+    let end = src.len - 4
+    let rows = (end - first) / history.Width
+    if rows > history.Saved.len || first + rows * history.Width != end {
+        return false
+    }
+    var crc = wire.NewByteReader(src[end..])
+    if wire.ReadU32LE(&mut crc) != crypto.Crc32cBytes(src[..end]) {
+        return false
+    }
+    for i in 0..rows {
+        let at = first + i * history.Width
+        var r = wire.NewByteReader(src[at..at + 8])
+        let frame = wire.ReadU64LE(&mut r) as usize
+        let slot = (frame / engine.HistoryInterval()) % engine.HistorySlots()
+        if frame == 0 || frame >= history.Frames || !engine.UnpackHistory(slot, frame, src[at + 8..at + history.Width]) {
+            engine.ResetRange()
+            engine.OpenHistory()
+            for j in 0..history.Saved.len {
+                history.Saved[j] = 0
+            }
+            return false
+        }
+        history.Saved[i] = frame
+    }
+    return true
+}
+
+func OpenCheckpoints(name: str, file: &ScoreFile) uses /fs:ro, /io/stderr:wo {
+    history = Checkpoints.{  }
+    if name == "" || file.Size == 0 || file.Linked.len == 0 {
+        return
+    }
+    let mix = schedule.CurrentMix()
+    if mix.Mutes != 0 || mix.Solos != 0 {
+        return
+    }
+    let normalized = path.ToSlash(name, history_name[..])
+    if normalized == "" || normalized.ends_with("/") || normalized.len >= history_name.len || !engine.OpenHistory() {
+        eprintln("cicada: checkpoint unavailable for this score or path")
+        return
+    }
+    let n = engine.HistorySize()
+    if n == 0 || n > history_files[0].len - history.Key.len - 12 || engine.HistoryInterval() == 0 || engine.HistorySlots() == 0 {
+        return
+    }
+    history.Width = n + 8
+    history.Suspended = file.Unsaved
+    history.Frames = file.Frames
+    history.Generation = schedule.Generation()
+    history.Name = normalized
+    if !history_key(file) || !read_history() {
+        history.Name = ""
+        eprintln("cicada: checkpoint unavailable, leaving file untouched")
+        return
+    }
+    if restore_history(history_files[0][..history.Size]) {
+        eprintln("cicada: checkpoint restored")
+    }
+}
+
+// Saving the exact revision resumes publication without resetting a
+// running monitor. A later edit or mix change also has to match its key.
+func CheckpointSaved() {
+    history.Suspended = false
+}
+
+// The compiled generation changes on edits and temporary mixer changes.
+// Never publish a different score's history under the original key.
+func checkpoint_current() -> bool {
+    return history.Name != "" && history.Generation == schedule.Generation() && engine.HistorySlots() != 0 && engine.HistoryInterval() != 0
+}
+
+func remember_seek(target: usize) {
+    if !checkpoint_current() || target < engine.HistoryInterval() {
+        return
+    }
+    var best = 0usize
+    for slot in 0..engine.HistorySlots() {
+        let frame = engine.HistoryFrame(slot)
+        if frame > best && frame <= target && frame < history.Frames {
+            best = frame
+        }
+    }
+    if best != 0 {
+        history.Wanted = best
+    }
+}
+
+func remember_range(span: &ByteSpan, file: &ScoreFile, opts: &engine.Options) {
+    if !checkpoint_current() {
+        return
+    }
+    let stride = (opts.Bits as usize) / 4
+    var header = wav.HeaderBytes
+    if span.Playback && span.Stop == 0 {
+        header = file.Size - file.Frames * stride
+    }
+    var frame = span.Start
+    if span.first > header {
+        frame += (span.first - header) / stride
+    }
+    remember_seek(frame)
+}
+
+func checkpoint_pending() -> bool {
+    if history.Suspended || !checkpoint_current() || history.Wanted == 0 {
+        return false
+    }
+    for frame in history.Saved {
+        if frame == history.Wanted {
+            history.Wanted = 0
+            return false
+        }
+    }
+    return true
+}
+
+// A session with no explicit seek can still seed the next launch after
+// the listener has finished priming. Never evict a requested position.
+func remember_idle() -> bool {
+    if !history.Suspended && checkpoint_current() && history.Saved[0] == 0 {
+        remember_seek(history.Frames * 3 / 4)
+        return checkpoint_pending()
+    }
+    return false
+}
+
+func write_history(data: []u8) -> bool uses /fs:rw, /clock:ro {
+    let name = history.Name
+    if history.Size != 0 {
+        let old = history_files[history.Buffer][..history.Size]
+        return sidecar_regular(name) && fileedit.Replace(name, old, data) == fileedit.Saved
+    }
+    // Exclusive creation protects an intervening file or dangling link.
+    // Interrupted writes are detected by length and checksum on reopen.
+    let opened = fs.open_new(name)
+    if opened.err != 0 {
+        return false
+    }
+    let fd = opened.val
+    defer fs.close(fd)
+    return (fs.pwrite(fd, 0, data) ?? 0usize) == data.len && fs.fsync(fd).err == 0
+}
+
+func save_checkpoint() uses /fs:rw, /clock:ro, /io/stderr:wo {
+    let frame = history.Wanted
+    history.Wanted = 0
+    let slot = (frame / engine.HistoryInterval()) % engine.HistorySlots()
+    if engine.HistoryFrame(slot) != frame {
+        return
+    }
+    let dst = history_files[1 - history.Buffer][..]
+    let width = history.Width
+    let first = text.Put(dst, 0, history.Key[..])
+    var pos = wire.NewByteWriter(dst[first..first + 8])
+    if !wire.WriteU64LE(&mut pos, frame as u64) || engine.PackHistory(slot, dst[first + 8..first + width]) != width - 8 {
+        history.Name = ""
+        return
+    }
+    // Retain the previous positions in order, dropping a superseded
+    // interval even if the renderer found an earlier boundary within it.
+    var saved: [4]usize
+    saved[0] = frame
+    var count = 1usize
+    var end = first + width
+    for i in 0..history.Saved.len {
+        let prior = history.Saved[i]
+        if prior == 0 || count == saved.len || end + width + 4 > dst.len {
+            break
+        }
+        if (prior / engine.HistoryInterval()) % engine.HistorySlots() != slot {
+            let at = first + i * width
+            storage.copy(dst[end..end + width], history_files[history.Buffer][at..at + width])
+            saved[count] = prior
+            count += 1
+            end += width
+        }
+    }
+    var crc = wire.NewByteWriter(dst[end..end + 4])
+    if !wire.WriteU32LE(&mut crc, crypto.Crc32cBytes(dst[..end])) || !write_history(dst[..end + 4]) {
+        history.Name = ""
+        eprintln("cicada: checkpoint save failed or file changed, keeping in-memory seeks")
+        return
+    }
+    if history.Size == 0 {
+        eprintln("cicada: checkpoint saved")
+    }
+    history.Buffer = 1 - history.Buffer
+    history.Size = end + 4
+    history.Saved = saved
+}

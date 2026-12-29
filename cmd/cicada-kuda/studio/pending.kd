@@ -18,14 +18,24 @@ struct PendingClient {
 
 // Prime only between complete requests. A pending connection always
 // takes priority over the next turn, including after an edit or seek.
-func ScoreClient(listener: &mut Listener, playable: bool) -> !i32 uses /net:rw {
+func ScoreClient(listener: &mut Listener, playable: bool) -> !i32 uses /net:rw, /fs:rw, /clock:ro, /io/stderr:wo {
     if playable && listener.count == 0 {
         let sockets: [1]i32 = [listener.Fd]
         let read: [1]u16 = [1]
         var ready: [1]u16
         while true {
             let n = net.poll(sockets, read, ready, 0)
-            if n.err != 0 || n.val != 0 || !engine.PrepareSeek() {
+            if n.err != 0 || n.val != 0 {
+                break
+            }
+            if checkpoint_pending() {
+                // Let a burst of real-time pulls finish before touching disk.
+                let incoming = net.poll(sockets, read, ready, 120)
+                if incoming.err != 0 || incoming.val != 0 {
+                    break
+                }
+                save_checkpoint()
+            } else if !engine.PrepareSeek() && !remember_idle() {
                 break
             }
         }

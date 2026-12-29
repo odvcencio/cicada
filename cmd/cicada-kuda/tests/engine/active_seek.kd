@@ -43,7 +43,7 @@ func active_seek() -> bool {
     if !active_pull(622800, 997, true) || !active_pull(623797, 203, false) || !active_pull(at, 961, true) {
         return false
     }
-    return active_advance() && active_rate(44100) && active_rate(96000)
+    return active_advance() && history_checks(src, &opts) && active_rate(44100) && active_rate(96000)
 }
 
 func active_pull(start: usize, frames: usize, first: bool) -> bool {

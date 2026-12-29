@@ -170,6 +170,9 @@ func StreamScore(fd: i32, listener: &mut Listener, file: &ScoreFile, span: &Byte
             break
         }
     }
+    if t.at == span.end && !span.Monitor.Cue && !span.Reference.Active {
+        remember_range(span, file, &opts)
+    }
     if span.Monitor.Cue || span.Reference.Active {
         schedule.SetMix(mix)
         schedule.SetAudition(schedule.Audition.{  })

@@ -1,0 +1,289 @@
+// Validate indices before publishing a decoded slot. The live engine's
+// freshly bound processors own the shape of every ring and timeline.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    lib.math
+)
+
+func valid_history_drive(d: &DriveStage) -> bool {
+    for i in 0..2 {
+        let c = &d.Channels[i]
+        if c.UpAt >= 43 || c.DownAt >= 43 || c.DryAt >= 21 {
+            return false
+        }
+    }
+    let s = &d.Studio
+    return s.Cursor < 21 && s.L.Up < 43 && s.L.Down < 43 && s.R.Up < 43 && s.R.Down < 43 && s.DownUsed <= 1
+}
+
+func valid_history_tank(t: &StudioTank, live: &StudioTank) -> bool {
+    if t.BankSize != live.BankSize || t.GrainSize != live.GrainSize || t.Params.PreSize != live.Params.PreSize || t.Params.EarlySize != live.Params.EarlySize {
+        return false
+    }
+    let s = &t.State
+    let p = &live.State
+    if s.Grain.Length != p.Grain.Length || s.Grain.Step != p.Grain.Step || t.Params.Depth != live.Params.Depth || t.Params.OldPre != live.Params.OldPre || t.Params.NewPre != live.Params.NewPre {
+        return false
+    }
+    for ch in 0..2 {
+        for j in 0..12 {
+            if t.Params.Taps[ch][j] != live.Params.Taps[ch][j] {
+                return false
+            }
+        }
+    }
+    if s.Pre >= t.Params.PreSize || s.Reflections >= t.Params.EarlySize || (s.Grain.Head as usize) >= t.GrainSize || !(s.Grain.Phase >= 0.0 && s.Grain.Phase < 1.0) {
+        return false
+    }
+    for i in 0..8 {
+        if !(s.Phase[i] >= 0.0 && s.Phase[i] < 2.0) || t.Params.Step[i] != live.Params.Step[i] || t.Params.NewLength[i] != live.Params.NewLength[i] || t.Params.OldLength[i] != live.Params.OldLength[i] {
+            return false
+        }
+        if s.Front[i].Base != p.Front[i].Base || s.Front[i].Size != p.Front[i].Size || s.Front[i].Pos >= s.Front[i].Size {
+            return false
+        }
+        if s.Extra[i].Base != p.Extra[i].Base || s.Extra[i].Size != p.Extra[i].Size || s.Extra[i].Pos >= s.Extra[i].Size {
+            return false
+        }
+        if s.Lines[i].Base != p.Lines[i].Base || s.Lines[i].Size != p.Lines[i].Size || s.Lines[i].Pos >= s.Lines[i].Size {
+            return false
+        }
+    }
+    return true
+}
+
+func valid_history_stage(s: &InsertState, live: &InsertState, frame: usize) -> bool {
+    if s.Kind != live.Kind || s.Studio != live.Studio || s.Active != live.Active || s.Channel != live.Channel || s.Sidechain != live.Sidechain {
+        return false
+    }
+    if s.Dynamic != live.Dynamic || s.Oversample != live.Oversample || s.Automatic != live.Automatic || s.AudioLen != live.AudioLen || s.DelayLen != live.DelayLen {
+        return false
+    }
+    if s.Buffer != live.Buffer || s.BankEnd != live.BankEnd || s.StudioRoom != live.StudioRoom || s.RmsLen != live.RmsLen {
+        return false
+    }
+    if s.Clock.Index != live.Clock.Index || s.ControlCount != live.ControlCount || s.Clock.NextEvent > s.ControlCount || s.Clock.NextTempo > schedule.TempoCount(0) || s.Clock.Frame > frame {
+        return false
+    }
+    if s.Kind == schedule.Drive {
+        return valid_history_drive(&s.Drive)
+    }
+    if s.Kind == schedule.Comp {
+        return s.RmsLen == 0 || (s.Detector.RmsIndex as usize) < s.RmsLen
+    }
+    if s.Kind == schedule.Delay {
+        let n = (s.BankEnd - s.Buffer) / 2
+        return (s.Delay.Index as usize) < n && s.Clock.Tempo != 0 && s.Echo.New >= 1.0 && s.Echo.New <= (n as f64) && s.Echo.Old >= 1.0 && s.Echo.Old <= (n as f64)
+    }
+    if s.Kind == schedule.Chorus {
+        let c = &s.Chorus
+        return c.Size == live.Chorus.Size && c.Voices == live.Chorus.Voices && c.Position < c.Size / 2 && c.Studio.Mode == live.Chorus.Studio.Mode && c.Studio.Active == live.Chorus.Studio.Active
+    }
+    if s.Kind == schedule.Reverb {
+        if s.Reverb.PreSize != live.Reverb.PreSize || s.Room.PreIndex >= s.Reverb.PreSize {
+            return false
+        }
+        if s.Reverb.NewPre != live.Reverb.NewPre || s.Reverb.OldPre != live.Reverb.OldPre || s.Reverb.PhaseStep != live.Reverb.PhaseStep || !(s.Room.Phase >= 0.0 && s.Room.Phase < 2.0) {
+            return false
+        }
+        for i in 0..8 {
+            if s.Reverb.OldLength[i] != live.Reverb.OldLength[i] || s.Reverb.NewLength[i] != live.Reverb.NewLength[i] {
+                return false
+            }
+            let d = &s.Room.Diffuser[i]
+            let a = &live.Room.Diffuser[i]
+            if d.Start != a.Start || d.Size != a.Size || d.Index >= d.Size {
+                return false
+            }
+            let l = &s.Room.Line[i]
+            let b = &live.Room.Line[i]
+            if l.Start != b.Start || l.Size != b.Size || (l.Size != 0 && l.Index >= l.Size) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+// Preserve move_effects' layout, including multiple instances of the
+// same declaration. Unsupported processors still use in-memory history.
+func history_stage(slot: usize, bind: bool, at: usize, s: &InsertState) -> bool {
+    let h = &mut history_header[0]
+    if at >= h.StageKinds.len {
+        return false
+    }
+    if bind {
+        let k = s.Kind
+        if k != schedule.Drive && k != schedule.Comp && k != schedule.Reverb && k != schedule.Chorus && k != schedule.Crush && k != schedule.Width && !(k == schedule.Delay && !s.Studio) {
+            return false
+        }
+        h.StageKinds[at] = k as u8
+        if s.Studio {
+            h.StageKinds[at] |= 128
+        }
+    } else {
+        if at >= h.Deep.Stages || !valid_history_stage(&deep_stages[slot * h.Deep.Stages + at], s, h.Frame) {
+            return false
+        }
+    }
+    return true
+}
+
+func history_chain(slot: usize, bind: bool, at: &mut usize, stages: []InsertState) -> bool {
+    for i in 0..stages.len {
+        if !history_stage(slot, bind, *at + i, &stages[i]) {
+            return false
+        }
+    }
+    * at += stages.len
+    return true
+}
+
+func history_stages(slot: usize, bind: bool) -> bool {
+    var at = 0usize
+    if !history_chain(slot, bind, &mut at, return_stages[..schedule.ReturnCount()]) || !history_chain(slot, bind, &mut at, master_stages[..schedule.MasterCount()]) {
+        return false
+    }
+    for i in 0..schedule.GroupCount() {
+        let base = i * 8
+        if !history_chain(slot, bind, &mut at, group_stages[base..base + schedule.GroupCountStages(i)]) {
+            return false
+        }
+    }
+    for i in 0..schedule.Tracks() {
+        let base = i * 8
+        if !history_chain(slot, bind, &mut at, inserts[base..base + schedule.InsertCount(i)]) {
+            return false
+        }
+    }
+    if music_stage.Kind != 0 {
+        if !history_stage(slot, bind, at, &music_stage) {
+            return false
+        }
+        at += 1
+    }
+    return !history_header[0].Extended || at == history_header[0].Deep.Stages
+}
+
+func unit_phase(value: f32) -> bool {
+    return value >= 0.0 && value < 1.0
+}
+
+func history_deep_valid(slot: usize, frame: usize) -> bool {
+    let h = &history_header[0]
+    let d = &h.Deep
+    let state = &deep_history[slot]
+    if state.MasterFrame > frame || state.MasterNext > schedule.MasterControlCount() || !history_stages(slot, false) {
+        return false
+    }
+    for i in 0..h.Tanks {
+        if !valid_history_tank(&deep_tanks[slot * h.Tanks + i], &studio_rooms[i]) {
+            return false
+        }
+    }
+    var offset = slot * d.Align
+    for i in 0..h.Tracks {
+        if state.Events[i] > schedule.Count(i) || state.Controls[i] > schedule.ControlCount(i) {
+            return false
+        }
+        let s = &deep_sends[slot * h.Tracks + i]
+        if s.Next > schedule.SendControlCount(i) || s.Frame > frame {
+            return false
+        }
+        if aligned[i].Latency < h.Alignment {
+            if offset >= (slot + 1) * d.Align {
+                return false
+            }
+            let a = &deep_alignment[offset]
+            if a.Latency != aligned[i].Latency || a.At >= h.Alignment - a.Latency {
+                return false
+            }
+            offset += 1
+        }
+    }
+    if offset != (slot + 1) * d.Align {
+        return false
+    }
+    for i in 0..d.Drums {
+        let kit = &deep_drums[slot * d.Drums + i]
+        if kit.hz != (h.Rate as f64) {
+            return false
+        }
+        for j in 0..kit.lanes.len {
+            let lane = &kit.lanes[j]
+            let hit = &lane.model.Hit
+            if lane.recipe >= 11 || lane.model.Binding.Kind > 2 || lane.model.Binding.Profile >= 17 || hit.Current.Count > 16 || hit.Old.Count > 16 || lane.remaining > (h.Rate as usize) / 1000 {
+                return false
+            }
+        }
+    }
+    for i in 0..d.Keys {
+        let k = &deep_keys[slot * d.Keys + i]
+        if k.Poly.Write >= 8192 || k.Fm.Index >= 128 || !unit_phase(k.Poly.PwmPhase) || !math.IsFiniteF32(k.Poly.Cutoff) {
+            return false
+        }
+        // FM indexes an 88-key table by note. Poly uses fractional
+        // phases to read the current and next sine table entries.
+        for j in 0..k.FmVoices.len {
+            let v = &k.FmVoices[j]
+            if v.Active && (v.Note < 21 || v.Note > 108) {
+                return false
+            }
+        }
+        for j in 0..k.Poly.Phases.len {
+            if !unit_phase(k.Poly.Phases[j]) {
+                return false
+            }
+        }
+        for j in 0..k.PolyVoices.len {
+            let v = &k.PolyVoices[j]
+            if !unit_phase(v.DriftPhase) || !(v.DriftRate >= 0.0 && v.DriftRate < 0.5) || !math.IsFiniteF32(v.Cutoff) || !math.IsFiniteF32(v.Amp) || !math.IsFiniteF32(v.Velocity) {
+                return false
+            }
+        }
+    }
+    for i in 0..d.Acid {
+        let a = &deep_acid[slot * d.Acid + i]
+        if a.v.Up >= 43 || a.v.Down >= 43 {
+            return false
+        }
+    }
+    return true
+}
+
+func history_valid(slot: usize, frame: usize) -> bool {
+    let h = &history_header[0]
+    let s = &seek_saved[slot]
+    let n = delay + 1
+    let head = s.Limiter.Head as usize
+    let count = s.Limiter.Length as usize
+    if s.Limiter.Position != (frame as i64) || head >= n || count == 0 || count > n || !math.IsFiniteF64(s.Limiter.Gain) {
+        return false
+    }
+    var previous = (frame - n) as i64
+    for i in 0..count {
+        let pos = (head + i) % n
+        if s.Times[pos] < previous || s.Times[pos] >= (frame as i64) {
+            return false
+        }
+        previous = s.Times[pos] + 1
+    }
+    if previous != (frame as i64) {
+        return false
+    }
+    if h.Extended {
+        return history_deep_valid(slot, frame)
+    }
+    if h.Drive != 0 && !valid_history_drive(&s.Drive) {
+        return false
+    }
+    if h.Comp != 0 {
+        let size = master_stages[h.Comp - 1].RmsLen
+        if size != 0 && (s.Compressor.RmsIndex as usize) >= size {
+            return false
+        }
+    }
+    return true
+}

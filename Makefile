@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := f1df358fb797bc9c4081e82f06040d761a6abbef
+KUDA_COMPILER_REV := c7d861fe7e3611a862956bcbf3ccc8c90983934c
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -344,7 +344,8 @@ define studio_functions
 stop_studio() { if [ -n "$$pid" ]; then kill "$$pid" 2>/dev/null || true; wait "$$pid" 2>/dev/null || true; pid=; fi; }; \
 start_studio() { \
 	: >"$$log"; \
-	"$$1" studio "$$2" --port "$(STUDIO_TEST_PORT)" $${3:+"$$3"} >"$$log" 2>&1 & pid=$$!; \
+	studio_app=$$1; studio_file=$$2; shift 2; \
+	"$$studio_app" studio "$$studio_file" --port "$(STUDIO_TEST_PORT)" "$$@" >"$$log" 2>&1 & pid=$$!; \
 	i=0; until grep -q 'Cicada Studio  http://' "$$log"; do \
 		if ! kill -0 "$$pid" 2>/dev/null || [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
 		i=$$((i+1)); sleep 0.05; \
@@ -444,7 +445,7 @@ test-kuda-studio: build-kuda
 	@set -eu; tmp=$$(mktemp -d); log="$$tmp/studio.log"; pid=; \
 	$(studio_functions); \
 	take="$$tmp/cicada-take-932b9068900234e559b366eaf9c2cc1cdfc437665b5d4ca526a78d14415e72f3.wav"; \
-	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada" "$$tmp/main.cicada.cues" "$$take" "$$tmp/session" "$$tmp/session.kdreceipt.json"; rmdir "$$tmp"' EXIT; \
+	trap 'stop_studio; rm -f "$$log" "$$tmp/main.cicada" "$$tmp/main.cicada.cues" "$$tmp/seek.wav" "$$tmp/seek.dsp" "$$take" "$$tmp/session" "$$tmp/session.kdreceipt.json"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" build --target=$(KUDA_TARGET) -o "$$tmp/session" cmd/cicada-kuda/tests/session; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/streaming -- "$(STUDIO_TEST_PORT)"; \
@@ -509,7 +510,22 @@ test-kuda-studio: build-kuda
 	stop_studio; \
 	start_studio ./build/cicada-kuda "$$tmp/main.cicada"; \
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --reopen-takes "$$tmp/main.cicada"; \
-	stop_studio
+	stop_studio; \
+	./build/cicada-kuda render examples/first-song/main.cicada -o "$$tmp/seek.wav" >/dev/null; \
+	for state in cold restored damaged; do \
+		start_studio ./build/cicada-kuda examples/first-song/main.cicada --checkpoint "$$tmp/seek.dsp"; \
+		if [ "$$state" = restored ]; then grep -q 'checkpoint restored' "$$log"; \
+		elif grep -q 'checkpoint restored' "$$log"; then exit 1; fi; \
+		"$$tmp/session" "$(STUDIO_TEST_PORT)" --seek "$$tmp/seek.wav"; \
+		if [ "$$state" = cold ]; then \
+			i=0; until grep -q 'checkpoint saved' "$$log"; do \
+				if [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
+				i=$$((i+1)); sleep 0.05; \
+			done; \
+		fi; \
+		stop_studio; \
+		if [ "$$state" = restored ]; then printf x >> "$$tmp/seek.dsp"; fi; \
+	done
 
 SCORE ?= examples/first-song/main.cicada
 bench-kuda-playback: kuda-dsp

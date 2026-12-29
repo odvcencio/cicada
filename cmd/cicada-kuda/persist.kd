@@ -51,6 +51,7 @@ func save_score(fd: i32, action: &studio.Action, session: &mut Session) -> bool 
         } else {
             remember_saved()
             disk_state(session)
+            studio.CheckpointSaved()
             if saved == fileedit.SyncFailed {
                 status = 500
                 reason = "score saved but the directory could not be synced"

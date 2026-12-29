@@ -65,6 +65,9 @@ func monitor_block(fd: i32, query: []u8) -> bool uses /net:rw {
     if status != 200 {
         return Problem(fd, status, b"Cannot render this monitor block.\n")
     }
+    if block.First {
+        remember_seek(block.Start)
+    }
     var head: [768]u8
     let pos = responseHead(head[..], 200)
     let size = (block.End - block.Start) * 8
