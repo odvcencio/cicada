@@ -120,6 +120,34 @@ AudioWorklet bindings and Cicada's placement controls. Gain, mute and metering r
 audio thread. Standard playback, the track mixer, range selection and
 export also work with scripts disabled.
 
+### Set a headphone mix
+
+1. Enable the monitor. Open **Headphone mix**, adjust each track from 0 to
+   100% or mute it, then press **Apply cue**. Listen to that balance during
+   playback, punch-in and loop recording. Choose **Use main mix** to return.
+2. If the browser offers **Choose output**, select your headphones. Otherwise
+   the monitor uses the system output. Reloading or leaving the page resets
+   both choices.
+
+The cue ignores mixer solos and mutes. Tracks muted in the score stay
+silent. The cue changes only the backing mix you hear in this tab. It
+leaves exports and other listeners alone and never feeds the live input
+back to the headphones.
+
+### Automate track gain
+
+In **Track gain automation**, enter a project frame and a whole percentage
+from 0 to 200. Press **Set point**. Set the same frame again to change it,
+or select it and press **Remove point**. Each edit has one undo step.
+
+For a one-second fade down and back up, put
+`gain_lane = "0:100 48000:0 96000:100"` inside the track. Use up to
+128 points in increasing frame order. The mixer interpolates linearly
+on the 48 kHz project clock, including at other render rates. It holds
+the nearest value before the first point and after the last. At 100%
+the track keeps its existing level. The curve applies after track effects
+and follows the score into playback, cue mixes and exports.
+
 ### Record one or more inputs
 
 1. Open Studio on the loopback address it prints. Expand **Record audio**
@@ -228,16 +256,20 @@ still includes everything outside the audible range.
 2. Open **Record audio**. After a successful [round-trip measurement](#measure-round-trip-latency),
    you can select **Use measured delay**. This changes which input frames
    you hear. The punch still starts at the first selected project frame.
-3. Press **Punch in**. Studio arms the input, plays the selection once and
+3. Set **Pre-roll (s)** to hear up to 10 seconds before the selection,
+   in tenths of a second. The default is zero. The lead-in starts no earlier
+   than the beginning of the score. A loop plays the lead-in only once.
+   The WAV keeps it, and placement skips it.
+4. Press **Punch in**. Studio arms the input, plays the selection once and
    stops recording automatically. **Stop** keeps the part recorded so far.
    **Cancel** abandons the take. Studio restores your loop setting.
-4. Review the original WAV. It includes the input lead-in and any extra
+5. Review the original WAV. It includes the input lead-in and any extra
    audio captured for delay compensation. Check the displayed punch range.
    For mono, choose **Layer with existing tracks** or replace an
    overlapping take and set the crossfade. **Place punch** sends the WAV
    to the local session. A multitrack punch layers new
    tracks unless you chose replacement destinations under **Input routing**.
-5. Mute a replacement to hear the earlier performance. The blend happens
+6. Mute a replacement to hear the earlier performance. The blend happens
    before effects, so a tail can still ring out. **Undo** removes the
    placement in one step.
 
@@ -266,6 +298,24 @@ the result before saving, especially after changing devices. Use
 The five-minute and 16-million-sample limits include all passes, tracks
 and lead-in. Choose a shorter range or fewer passes if the group cannot
 fit. For a loop, use the lane controls in place of trimming the full WAV.
+
+### Edit linked recordings together
+
+A multitrack upload links its recordings automatically. Open **Recorded takes**
+and expand **Group** on the first member. To create a group manually
+or add another track, open **Link recordings** on an independent take.
+Link up to eight recordings. **Unlink group** makes them independent again.
+
+- Move the first member to a project frame to shift the whole group by the
+  same amount. **Trim group** sets the same source range on each ordinary
+  take at the same sample rate. Loop and comp sections have separate controls.
+- Use **Mute group** or **Unmute group** to change score mutes together.
+- For a loop, choose **Use pass on group** to switch all members. Select a
+  range and choose **Comp group selection** to borrow a common inactive
+  pass. The new sections form a separate group and reuse the original WAVs.
+
+Group edits succeed or fail together. One **Undo** reverses the whole
+operation. Each member's own controls still edit that recording alone.
 
 ### Comp a performance from several takes
 
@@ -525,6 +575,28 @@ other score edits, `track` and `over` are **zero-based**.
 - `action=comp&revision=4&track=3&over=3&pass=1&start=96100&end=96200&fade=0`
   replaces just those 100 frames with pass 1, keeping pass 2 elsewhere.
 
+The timeline reports a linked recording's `take_group` number in its
+`take` object and a track's `gain_lane` as frame and gain pairs. Send
+the following actions to the same score endpoint with `track` and the
+current `revision`. A group action takes any member as its anchor.
+
+| Action | Extra fields |
+| --- | --- |
+| `link` | `over` names another track to join |
+| `unlink`, `group_park`, `group_return` | None |
+| `group_move` | `at` sets the anchor's project frame |
+| `group_trim` | `in` and exclusive `out` in source frames, optional `at` |
+| `group_lane` | `pass` starting at 1 |
+| `group_comp` | `pass`, `start`, exclusive `end`, optional `fade` in project frames |
+| `gain` | `frame` and `gain` in percent |
+| `remove_gain` | `frame` |
+
+For a separate cue render, request
+`/cue.wav?r=2&start=0&end=96000&levels=100,80,100&mutes=4` on a
+three-track score at revision 2. Supply one level per track in order.
+The decimal mute mask uses bit zero for track zero. This example mutes
+track two. Omit both range fields to hear the whole score.
+
 To comp, use `track` for the alternate and `over` for the main recording.
 Both recordings must cover the range from `start` up to but excluding
 `end`. This example takes a section from track 4 and places it over track 3.
@@ -658,10 +730,12 @@ punch tests check both sides of the cut, the replacement samples, the
 duration cap and restoration on mute. A group test checks 2, 4 and 8
 inputs, rejection of a malformed second WAV, atomic undo, comp selection
 and both edges of a crossfade. Loop tests cover routed channels, fractional
-pass lengths, same-track comps, incomplete passes and undo. Studio also
-tests rollback at 64 recordings
-and 32 tracks. Separate sessions check that a conflicting WAV survives
-a failed save and that a saved take reopens in place. These tests never
+pass lengths, same-track comps, incomplete passes and undo. Group edits
+check offsets, crossfades, rejection and rollback. Gain tests check the
+curve at multiple sample rates. Cue tests check isolation from the main
+mix. Studio also tests rollback at 64 recordings and 32 tracks. Separate
+sessions check that a conflicting WAV survives a failed save and that a
+saved take reopens in place. These tests never
 open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
