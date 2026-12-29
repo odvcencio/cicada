@@ -16,14 +16,46 @@ struct Recording {
     Track: usize,
 }
 
+// Half-open limits in the original mono recording, independent of the
+// project's output rate and the optional punch duration.
+struct TakeBounds {
+    First: usize,
+    End: usize,
+}
+
+func take_bounds(track: usize, frames: usize) -> TakeBounds {
+    let settings = schedule.TakeSettings(track)
+    var end = settings.TrimOut
+    if end == 0 {
+        end = frames
+    }
+    if settings.TrimIn >= end || end > frames {
+        return TakeBounds.{  }
+    }
+    return TakeBounds.{ First: settings.TrimIn, End: end }
+}
+
+func TakeIn(track: usize) -> usize {
+    let frames = takes.PCM(schedule.TakeHash(track)).len / 2
+    return take_bounds(track, frames).First
+}
+
+func TakeOut(track: usize) -> usize {
+    let frames = takes.PCM(schedule.TakeHash(track)).len / 2
+    return take_bounds(track, frames).End
+}
+
+func project_frame(frame: u64, rate: u32) -> u64 {
+    return (frame * (rate as u64) + 24000) / 48000
+}
+
 // Placement rounds once from the fixed 48 kHz project clock. Preserve each
 // source sample's full interval, including the last fractional output frame.
 func TakeStart(track: usize, rate: u32) -> usize {
     if schedule.TakeHash(track) == "" {
         return 0
     }
-    let frame = schedule.TakeFrame(track) as u64
-    return ((frame * (rate as u64) + 24000) / 48000) as usize
+    return project_frame(schedule.TakeFrame(track) as u64, rate) as usize
 }
 
 func take_recording(track: usize, rate: u32) -> Recording {
@@ -32,9 +64,34 @@ func take_recording(track: usize, rate: u32) -> Recording {
     if source == 0 || rate == 0 {
         return Recording.{  }
     }
-    let pcm = takes.PCM(hash)
+    let original = takes.PCM(hash)
+    let bounds = take_bounds(track, original.len / 2)
+    if bounds.End == 0 {
+        return Recording.{  }
+    }
     let start = TakeStart(track, rate)
-    let duration = (((pcm.len / 2) as u64) * (rate as u64) + (source as u64) - 1) / (source as u64)
+    var count = (bounds.End - bounds.First) as u64
+    var duration = (count * (rate as u64) + (source as u64) - 1) / (source as u64)
+    let limit = schedule.PunchLength(track) as u64
+    if limit > 0 {
+        // Round absolute boundaries like adjacent placements. At 44.1 kHz
+        // a one-frame region can round to the same point at both ends.
+        let end = project_frame((schedule.TakeFrame(track) as u64) + limit, rate)
+        var max_frames = 1u64
+        if end > start as u64 {
+            max_frames = end - (start as u64)
+        }
+        if duration > max_frames {
+            duration = max_frames
+        }
+        let needed = (limit * (source as u64) + 47999) / 48000
+        if count > needed {
+            count = needed
+        }
+    }
+    // Slice the input before evaluating either interpolator. Even a
+    // filter footprint spanning the entire take cannot see discarded PCM.
+    let pcm = original[2 * bounds.First..2 * (bounds.First + (count as usize))]
     // Even the smallest supported stereo file needs four bytes per frame,
     // a 44-byte header and a 24-byte cica chunk. Layout checks exact size.
     let stop = (start as u64) + duration
@@ -52,6 +109,7 @@ func TakeStop(track: usize, rate: u32) -> usize {
 // tracks so a mixer change never silently drops a missing recording.
 func BindTakes() -> bool {
     ResetRange()
+    punch_count = 0
     var stop = 0usize
     for i in 0..schedule.Tracks() {
         if schedule.TakeHash(i) != "" {
@@ -65,6 +123,11 @@ func BindTakes() -> bool {
             }
             if t.Rate > clock as usize {
                 prepare_filter(&mut take_filters[i], t.Rate, clock as usize)
+            }
+            let placement = schedule.TakeSettings(i)
+            if placement.OverEnd != 0 {
+                punches[punch_count] = Punch.{ Lane: i, Target: placement.PunchTrack, Start: t.Start, Stop: t.Stop }
+                punch_count += 1
             }
         }
     }

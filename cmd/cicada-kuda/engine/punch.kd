@@ -1,0 +1,39 @@
+// Punches replace a named recording's source only during the audible
+// part of a later take. Keep channel-strip history and effect tails live.
+pkg cicada.engine
+
+import cicada.schedule
+
+struct Punch {
+    Lane: usize,
+    Target: usize,
+    Start: usize,
+    Stop: usize,
+}
+
+var punches: [32]Punch
+
+var punch_count: usize
+
+// The mix can change without reloading a score. Check the replacement's
+// effective mute (authored, session or solo) at playback, not at binding.
+func mask_punches(track: usize, base: usize, left: []mut f32, right: []mut f32) {
+    for i in 0..punch_count {
+        let p = &punches[i]
+        if p.Target != track || p.Stop <= base || p.Start >= base + left.len || schedule.Muted(p.Lane) {
+            continue
+        }
+        var start = 0usize
+        if p.Start > base {
+            start = p.Start - base
+        }
+        var end = p.Stop - base
+        if end > left.len {
+            end = left.len
+        }
+        for j in start..end {
+            left[j] = 0.0
+            right[j] = 0.0
+        }
+    }
+}

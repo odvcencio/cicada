@@ -1,0 +1,134 @@
+pkg takeaudiotest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+func bad_trim() -> bool {
+    let hash = store(48000, 4)
+    let bad: [12]str = ["at = 0frames trim_in = 0frames", "at = 0frames trim_out = 3frames", "at = 0frames trim_in = 1frames trim_out = 1frames", "at = 0frames trim_in = 3frames trim_out = 2frames", "at = 0frames trim_in = -1frames trim_out = 2frames", "at = 0frames trim_in = 0frames trim_out = 2ms", "at = 0frames trim_in = 0frames trim_in = 1frames trim_out = 2frames", "at = 0frames punch_length = 0frames", "at = 0frames punch_length = 3frames punch_length = 2frames", "at = 0frames punch_over = \"bed\"", "at = 0frames punch_over = \"mic\"", "at = 0frames punch_over = \"missing\""]
+    for i in 0..bad.len {
+        if compile_take(hash, bad[i], 48000) {
+            return false
+        }
+    }
+    // The source length only becomes known after resolving the hash.
+    let opts = options(48000)
+    return compile_take(hash, "at = 0frames trim_in = 1frames trim_out = 5frames", 48000) && !engine.BindTakes() && engine.Layout(&opts) == 0
+}
+
+// Compare to a separate WAV containing only the retained frames. Loud
+// neighbors make both interpolation and filter bleed visible in the bytes.
+func trimmed(rate: u32, duration: usize) -> bool {
+    var cut: [340]u8
+    if !wav.Header(cut[..], 1, rate) || !wav.Sample(input[44..], 0, 30000) || !wav.Sample(input[44..], 149, -30000) {
+        return false
+    }
+    for i in 0..148 {
+        let x = ((i as i32) * 100 - 8192) as i16
+        if !wav.Sample(input[44..], i + 1, x) || !wav.Sample(cut[44..], i, x) {
+            return false
+        }
+    }
+    let original = store(rate, 150)
+    let cropped = takes.Store(cut[..])
+    let settings = "trim_out = 149frames at = 65534frames trim_in = 1frames pan = -1 level = 0dB"
+    if !compile_take(original, settings, 48000) || !engine.BindTakes() {
+        return false
+    }
+    if engine.TakeIn(1) != 1 || engine.TakeOut(1) != 149 || engine.TakeStart(1, 48000) != 65534 || engine.TakeStop(1, 48000) != 65534 + duration {
+        return false
+    }
+    let opts = options(48000)
+    var selected: [1312]u8
+    if engine.ReadWindow(&opts, 65533, 65697, 44, selected[..]) != selected.len {
+        return false
+    }
+    if !text.Equal(takes.File(original), input[..344]) {
+        return false
+    }
+    if !compile_take(cropped, "at = 65534frames pan = -1 level = 0dB", 48000) || !engine.BindTakes() {
+        return false
+    }
+    if engine.TakeIn(1) != 0 || engine.TakeOut(1) != 148 || engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    let at = 44 + 65533 * 8
+    return text.Equal(selected[..], rendered[at..at + selected.len])
+}
+
+func punch_mix(replaced: bool, other: bool) -> bool {
+    let opts = options(48000)
+    if engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 65530..65562 {
+        var left = 0.125f32
+        if replaced && i >= 65534 && i < 65539 {
+            left = -0.25
+        }
+        var right = 0.0f32
+        if other {
+            right = 0.125
+        }
+        if sample(i, 0) != left || sample(i, 1) != right {
+            return false
+        }
+    }
+    return true
+}
+
+// The original occupies lane zero. The right lane shares its WAV and
+// remains audible. A five-frame punch crosses a page boundary.
+func punch(muted: bool) -> bool {
+    for i in 0..32 {
+        if !wav.Sample(input[44..], i, 4096) {
+            return false
+        }
+    }
+    let original = store(48000, 32)
+    for i in 0..32 {
+        if !wav.Sample(input[44..], i, -8192) {
+            return false
+        }
+    }
+    let replacement = store(44100, 32)
+    var score: [1024]u8
+    var n = text.Put(score[..], 0, b"tempo 120\ntrack lead audio { out = sfx level = 0dB pan = -1 at = 65530frames take = \"")
+    n = text.Put(score[..], n, original.bytes())
+    n = text.Put(score[..], n, b"\" }\ntrack other audio { out = sfx level = 0dB pan = 1 at = 65530frames take = \"")
+    n = text.Put(score[..], n, original.bytes())
+    n = text.Put(score[..], n, b"\" }\nscene a { lead = off }\nsong { a }\ntrack punch audio { out = sfx level = 0dB pan = -1 take = \"")
+    n = text.Put(score[..], n, replacement.bytes())
+    n = text.Put(score[..], n, b"\" punch_over = \"lead\" trim_out = 20frames trim_in = 4frames at = 65534frames punch_length = 5frames")
+    if muted {
+        n = text.Put(score[..], n, b" mute = on")
+    }
+    n = text.Put(score[..], n, b" }")
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, score[..n])
+    if root == 0 || !schedule.Compile(score[..n], tables, root, 48000) || !engine.BindTakes() {
+        return false
+    }
+    let p = schedule.TakeSettings(2)
+    if p.Inherited || p.PunchTrack != 0 || schedule.PunchTarget(2) != "lead" || schedule.PunchLength(2) != 5 || schedule.PunchTarget(1) != "" || schedule.PunchLength(1) != 0 {
+        return false
+    }
+    if score[p.NameStart..p.NameEnd].as_str() != "punch" || score[p.HashStart + 1..p.HashEnd - 1].as_str() != replacement || score[p.AtStart..p.AtEnd].as_str() != "65534frames" || score[p.InStart..p.InEnd].as_str() != "4frames" || score[p.OutStart..p.OutEnd].as_str() != "20frames" || score[p.OverStart..p.OverEnd].as_str() != "\"lead\"" || score[p.LengthStart..p.LengthEnd].as_str() != "5frames" {
+        return false
+    }
+    if engine.TakeIn(2) != 4 || engine.TakeOut(2) != 20 || engine.TakeStop(2, 48000) != 65539 || !punch_mix(!muted, true) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 4 })
+    if !punch_mix(false, true) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Solos: 1 })
+    return punch_mix(false, false)
+}

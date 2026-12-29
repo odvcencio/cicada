@@ -282,5 +282,14 @@ func main() -> i32 {
     if !overlap() {
         return 8
     }
+    if !bad_trim() {
+        return 9
+    }
+    if !trimmed(44100, 162) || !trimmed(48000, 148) || !trimmed(96000, 74) {
+        return 10
+    }
+    if !punch(false) || !punch(true) {
+        return 11
+    }
     return 0
 }

@@ -10,21 +10,153 @@ var take_end: usize
 
 var excerpt: bool
 
-func take_position(value: str, t: &mut Track) -> bool {
+// All spans are half-open offsets in the compiled source. Setting spans
+// cover the complete value token, including quotes or the frames suffix.
+// An absent field has an empty span. Inherited settings may be shared.
+// At and PunchLength use project frames. TrimIn and TrimOut use the
+// original recording's clock, and TrimOut == 0 denotes no authored trim.
+struct TakePlacement {
+    At: usize,
+    TrimIn: usize,
+    TrimOut: usize,
+    PunchLength: usize,
+    PunchTrack: usize,
+    NameStart: usize,
+    NameEnd: usize,
+    HashStart: usize,
+    HashEnd: usize,
+    AtStart: usize,
+    AtEnd: usize,
+    InStart: usize,
+    InEnd: usize,
+    OutStart: usize,
+    OutEnd: usize,
+    LengthStart: usize,
+    LengthEnd: usize,
+    OverStart: usize,
+    OverEnd: usize,
+    Inherited: bool,
+}
+
+var take_placements: [32]TakePlacement
+
+func take_field(field: str) -> bool {
+    return field == "take" || field == "at" || field == "trim_in" || field == "trim_out" || field == "punch_length" || field == "punch_over"
+}
+
+func take_setting(t: &mut Track, p: &mut TakePlacement, field: str, node: usize, inherited: bool) -> bool {
+    if inherited {
+        p.Inherited = true
+    }
+    let start = tree[node].Start
+    let end = tree[node].End
+    if field == "take" {
+        if t.TakeNode != 0 || !manifest_pin(manifest_string(node)) {
+            return reject("take requires one quoted lowercase SHA-256 digest")
+        }
+        t.TakeNode = node
+        p.HashStart = start
+        p.HashEnd = end
+        return true
+    }
+    if field == "punch_over" {
+        let target = find_track(manifest_string(node))
+        if p.OverEnd != 0 || target >= track_count || tracks[target].TakeNode == 0 {
+            return reject("punch_over requires one quoted name of an earlier recorded track")
+        }
+        p.PunchTrack = target
+        p.OverStart = start
+        p.OverEnd = end
+        return true
+    }
+    let value = source_text(node)
+    let message = "take offsets require nonnegative whole frames, e.g. 48000frames"
     if value.len <= 6 || !value.ends_with("frames") {
-        return false
+        return reject(message)
     }
     let offset = match text.ParseUint(value.bytes()[..value.len - 6]) {
         Result.Ok(n) => n,
         _ => {
-            return false
+            return reject(message)
         },
     }
     if offset > 4294967295u64 {
-        return false
+        return reject("take frame offset exceeds 32 bits")
     }
-    t.TakeAt = offset as usize
+    if field == "at" {
+        if p.AtEnd != 0 {
+            return reject("repeated take position")
+        }
+        t.TakeAt = offset as usize
+        p.At = t.TakeAt
+        p.AtStart = start
+        p.AtEnd = end
+    } else if field == "trim_in" {
+        if p.InEnd != 0 {
+            return reject("repeated trim_in")
+        }
+        p.TrimIn = offset as usize
+        p.InStart = start
+        p.InEnd = end
+    } else if field == "trim_out" {
+        if p.OutEnd != 0 {
+            return reject("repeated trim_out")
+        }
+        p.TrimOut = offset as usize
+        p.OutStart = start
+        p.OutEnd = end
+    } else {
+        if p.LengthEnd != 0 || offset == 0 {
+            return reject("punch_length requires one positive frame count")
+        }
+        p.PunchLength = offset as usize
+        p.LengthStart = start
+        p.LengthEnd = end
+    }
     return true
+}
+
+func bind_placement(t: &Track, p: &mut TakePlacement) -> bool {
+    if (p.AtEnd != 0) != (t.TakeNode != 0) {
+        return reject("audio tracks require take and at together")
+    }
+    if p.InEnd != 0 || p.OutEnd != 0 {
+        if p.InEnd == 0 || p.OutEnd == 0 || p.TrimIn >= p.TrimOut {
+            return reject("trim_in and trim_out must describe a nonempty source frame range")
+        }
+    }
+    if t.TakeNode == 0 {
+        if p.OutEnd != 0 || p.LengthEnd != 0 || p.OverEnd != 0 {
+            return reject("trim and punch settings require a recorded take")
+        }
+        return true
+    }
+    p.NameStart = tree[t.NameNode].Start
+    p.NameEnd = tree[t.NameNode].End
+    take_placements[track_count] = *p
+    has_takes = true
+    return true
+}
+
+func TakeSettings(track: usize) -> TakePlacement {
+    if track >= Tracks() || tracks[track].TakeNode == 0 {
+        return TakePlacement.{  }
+    }
+    return take_placements[track]
+}
+
+func PunchTarget(track: usize) -> str {
+    if track >= Tracks() || tracks[track].TakeNode == 0 || take_placements[track].OverEnd == 0 {
+        return ""
+    }
+    return Name(take_placements[track].PunchTrack)
+}
+
+func PunchLength(track: usize) -> usize {
+    if track >= Tracks() || tracks[track].TakeNode == 0 {
+        return 0
+    }
+    return take_placements[track].PunchLength
 }
 
 func TakeHash(track: usize) -> str {

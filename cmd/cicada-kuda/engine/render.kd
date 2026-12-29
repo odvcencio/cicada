@@ -261,6 +261,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
                 if !studio_block(kind, track, left, right) { return false }
             } else if kind == schedule.AudioTrack {
                 take_block(&recording, rate, base + at, left, right)
+                if punch_count != 0 { mask_punches(track, base + at, left, right) }
             } else if kind == 34 || kind == 35 {
                 if !voices.TextureBlock(left, right) { return false }
             } else {

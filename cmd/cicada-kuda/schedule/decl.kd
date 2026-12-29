@@ -166,7 +166,7 @@ func add_track(node: usize) -> bool {
     var seen_level = false
     var seen_mute = false
     var seen_pan = false
-    var seen_at = false
+    var placement: TakePlacement
     var i = tree[voice].After
     var limit = tree[node].After
     var defaults = false
@@ -207,17 +207,8 @@ func add_track(node: usize) -> bool {
         if t.Kind == 42 && (field == "octave" || field == "voices") {
             return reject("sampler tracks accept mixer settings only")
         }
-        if t.Kind == AudioTrack && field == "take" {
-            let id = child(param, 1)
-            if t.TakeNode != 0 || !manifest_pin(manifest_string(id)) {
-                return reject("take requires one quoted lowercase SHA-256 digest")
-            }
-            t.TakeNode = id
-        } else if t.Kind == AudioTrack && field == "at" {
-            if seen_at || !take_position(value, &mut t) {
-                return reject("at requires one nonnegative whole frame offset, e.g. 48000frames")
-            }
-            seen_at = true
+        if t.Kind == AudioTrack && take_field(field) {
+            if !take_setting(&mut t, &mut placement, field, child(param, 1), defaults) { return false }
         } else if field == "octave" && !drum_pattern(t.Kind) && !seen {
             let n_opt = text.ParseU64(value.bytes())
             let number_error = "octave must be 0 to 6"
@@ -297,8 +288,7 @@ func add_track(node: usize) -> bool {
         }
         i = tree[i].After
     }
-    if seen_at != (t.TakeNode != 0) { return reject("audio tracks require take and at together") }
-    if seen_at { has_takes = true }
+    if t.Kind == AudioTrack && !bind_placement(&t, &mut placement) { return false }
     if StudioVoice(t.Kind) && !studio_valid(track_count, t.Kind) { return reject("invalid Studio instrument configuration") }
     if extra_patch(t.Kind) && !extra_valid(track_count) { return false }
     if fm_kind(t.Kind) && !fm_valid(track_count) { return false }
