@@ -1,0 +1,35 @@
+pkg cicada.schedule
+
+import cicada.drums
+
+// A same-length replacement can change every event. Keep a generation for
+// the score independently of any temporary cue or audition overlay.
+var generation: u64
+
+func Generation() -> u64 {
+    return generation
+}
+
+func CanSaveDrums(track: usize) -> bool {
+    return Kind(track) == 1 && drums.CanSaveLanes(&drum_settings[track], &kit_controls[track], kit_bound[track])
+}
+
+// A pending peak can span a page boundary. Preserve it alongside the
+// follower envelope and the values held between modulation ticks.
+struct ModHistory {
+    Levels: [32]i64,
+    Peaks: [32]f32,
+    Values: [32]f32,
+}
+
+func SaveModulation(out: &mut ModHistory) {
+    out.Levels = mod_levels
+    out.Peaks = mod_peaks
+    out.Values = mod_values
+}
+
+func RestoreModulation(src: &ModHistory) {
+    mod_levels = src.Levels
+    mod_peaks = src.Peaks
+    mod_values = src.Values
+}

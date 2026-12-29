@@ -26,6 +26,86 @@ struct keyboard_page {
 @banked
 var pages: [32]keyboard_page
 
+// A newly initialized track owns its tuning, patch and voice limit.
+// Only the moving state of the selected instrument crosses banks.
+struct KeyHistory {
+    Age: u64,
+    FmVoices: [8]voicesdsp.FmVoice,
+    Fm: voicesdsp.FmState,
+    HistoryL: [128]f32,
+    HistoryR: [128]f32,
+    PolyVoices: [8]voicesdsp.PolyVoice,
+    Poly: voicesdsp.PolyState,
+    Delay: [8192]f32,
+    EpVoices: [8]voicesdsp.EpVoice,
+    Ep: voicesdsp.EpState,
+    Clav: clav_track,
+    Organ: organ_track,
+    Modal: modal_track,
+    Wave: wave_track,
+    Cloud: cloud_track,
+}
+
+func CanSaveKeys(kind: u32) -> bool {
+    return IsFm(kind) || is_poly(kind) || is_ep(kind) || is_clav(kind) || is_organ(kind) || is_modal(kind) || kind == 34 || kind == 35
+}
+
+func SaveKeys(slot: usize, out: &mut KeyHistory) {
+    let p = &pages[slot]
+    out.Age = p.Age
+    if IsFm(p.Kind) {
+        out.FmVoices = p.FmVoices
+        out.Fm = p.Fm
+        out.HistoryL = p.HistoryL
+        out.HistoryR = p.HistoryR
+    } else if is_poly(p.Kind) {
+        out.PolyVoices = p.PolyVoices
+        out.Poly = p.Poly
+        out.Delay = p.Delay
+    } else if is_ep(p.Kind) {
+        out.EpVoices = ep_saved[slot].Voices
+        out.Ep = ep_saved[slot].State
+    } else if is_clav(p.Kind) {
+        out.Clav = clav_saved[slot]
+    } else if is_organ(p.Kind) {
+        out.Organ = organ_saved[slot]
+    } else if is_modal(p.Kind) {
+        out.Modal = modal_saved[slot]
+    } else if p.Kind == 34 {
+        out.Wave = wave_saved[slot]
+    } else if p.Kind == 35 {
+        out.Cloud = cloud_saved[slot]
+    }
+}
+
+func RestoreKeys(slot: usize, src: &KeyHistory) {
+    let p = &mut pages[slot]
+    p.Age = src.Age
+    if IsFm(p.Kind) {
+        p.FmVoices = src.FmVoices
+        p.Fm = src.Fm
+        p.HistoryL = src.HistoryL
+        p.HistoryR = src.HistoryR
+    } else if is_poly(p.Kind) {
+        p.PolyVoices = src.PolyVoices
+        p.Poly = src.Poly
+        p.Delay = src.Delay
+    } else if is_ep(p.Kind) {
+        ep_saved[slot].Voices = src.EpVoices
+        ep_saved[slot].State = src.Ep
+    } else if is_clav(p.Kind) {
+        clav_saved[slot] = src.Clav
+    } else if is_organ(p.Kind) {
+        organ_saved[slot] = src.Organ
+    } else if is_modal(p.Kind) {
+        modal_saved[slot] = src.Modal
+    } else if p.Kind == 34 {
+        wave_saved[slot] = src.Wave
+    } else if p.Kind == 35 {
+        cloud_saved[slot] = src.Cloud
+    }
+}
+
 @assert_fact(allocates == none)
 func Save(slot: usize) {
     if slot >= pages.len {

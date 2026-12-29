@@ -76,5 +76,6 @@ func ResumeNotes(frame: usize) -> bool {
         tracks[k].Count = written
     }
     total_frames -= frame
+    generation += 1
     return true
 }

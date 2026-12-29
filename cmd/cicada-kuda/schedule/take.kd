@@ -317,7 +317,10 @@ func SetTakeEnd(stop: usize) -> bool {
     if !ready || has_takes != (stop != 0) {
         return false
     }
-    take_end = stop
+    if take_end != stop {
+        generation += 1
+        take_end = stop
+    }
     return true
 }
 

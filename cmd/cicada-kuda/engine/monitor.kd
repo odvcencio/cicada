@@ -134,6 +134,7 @@ func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []m
 
 // A stale tab or an out-of-order retry cannot advance another stream.
 func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
+    sync_score()
     var opts = Defaults()
     let total = OutputFrames(&opts)
     if block.Stream == 0 || !schedule.CanAudition(block.Lane) || block.Gain > FollowLane || block.Start >= block.End || block.End > total || block.End - block.Start > 1024 || dst.len < (block.End - block.Start) * 8 {

@@ -38,6 +38,7 @@ func CompileLive(data: []u8) -> bool {
 
 // Bind each sampler bank after compilation, before starting the voices.
 func StartLive() -> bool {
+    sync_score()
     reset_live()
     live_options = Defaults()
     live_options.Tail = 0
@@ -59,6 +60,7 @@ func StartLive() -> bool {
 // keep all instrument/envelope/effect state across calls, and drain insert
 // and limiter latency at EOF before reporting completion.
 func LiveBlock(left: []mut f32, right: []mut f32) -> bool {
+    sync_score()
     if left.len == 0 || left.len != right.len || left.len > BlockSize || live_cursor >= live_length { return false }
     storage.select_bank(true)
     defer storage.select_bank(false)

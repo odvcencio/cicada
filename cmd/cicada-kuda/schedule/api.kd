@@ -420,12 +420,14 @@ func child(node: usize, index: usize) -> usize {
 
 // Invalidate the current schedule before releasing the backing source buffer.
 func Clear() {
+    generation += 1
     ready = false
     track_count = 0
     total_frames = 0
 }
 
 func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
+    generation += 1
     ready = false
     has_takes = false
     take_end = 0
@@ -434,7 +436,7 @@ func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
     problem_len = 0
     effect_count = 0
     reset_routes()
-    session_mix = Mix.{  }
+    SetMix(Mix.{  })
     track_count = 0
     pattern_count = 0
     scene_count = 0

@@ -1,0 +1,120 @@
+pkg enginetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    std.text
+)
+
+// One impulse and a held test interval exercise drum noise, polyphony,
+// modulation, delay compensation and a reverb tail without external samples.
+func deep_seek() -> bool {
+    let src = b"cicada 2 tempo 120 fx d drive { mode = console gain = 6dB } fx r reverb { mode = hall } track kit drums { send r = -12dB } track tone poly_keys { voices = 4 insert = d send r = -12dB } lfo wave { rate = 1/4 wave = triangle } envelope follow { source = kit attack = 5ms release = 167ms } mod wave -> tone.pan depth = 0.75 mod follow -> tone.level depth = 6dB pattern pulse drums steps=16 { sd: x...............; cy: x...............; } pattern probe notes steps=16 { [c4 e4] - - - - - - - - - - - - - - - } scene test { kit = pulse tone = probe } song { test }"
+    var opts = engine.Defaults()
+    opts.Bits = 32
+    opts.Dither = false
+    if !compile_probe(src, opts.Rate) {
+        return false
+    }
+    engine.ResetRange()
+    defer engine.ResetRange()
+    let size = engine.Render(buffer[..], &opts)
+    if size != 44 + 240000 * 8 + 24 {
+        return false
+    }
+    engine.ResetRange()
+    if !engine.PrepareSeek() {
+        return false
+    }
+    // A live block can arrive between any two preparation turns.
+    var data: [8192]u8
+    var b = engine.MonitorBlock.{ Stream: 12, Lane: 1, Start: 8191, End: 9215, Gain: 0, First: true }
+    if engine.PullMonitor(&b, data[..]) != 200 || text.Equal(data[..], buffer[44 + b.Start * 8..44 + b.End * 8]) {
+        return false
+    }
+    var turns = 1usize
+    while engine.PrepareSeek() {
+        turns += 1
+        if turns > 256 {
+            return false
+        }
+    }
+    // Replaying the prefix would need at least 56 turns of 2048 frames.
+    // Require a prepared seek to finish well before that, independent of CPU speed.
+    let pos = 44 + 116171 * 8 + 3
+    var turn = engine.ReadTurn(&opts, 0, 0, false, pos, data[..4919])
+    var retries = 0usize
+    while turn.Pending && retries < 24 {
+        retries += 1
+        turn = engine.ReadTurn(&opts, 0, 0, false, pos, data[..4919])
+    }
+    if turn.Pending || turn.Size != 4919 || !text.Equal(data[..4919], buffer[pos..pos + 4919]) {
+        return false
+    }
+    // The first live block crosses a page boundary. A second pull in
+    // the same stream must retain its state across a backward WAV read.
+    b = engine.MonitorBlock.{ Stream: 13, Lane: 1, Start: 65111, End: 66135, Gain: engine.FollowLane, First: true }
+    if engine.PullMonitor(&b, data[..]) != 200 || !text.Equal(data[..], buffer[44 + b.Start * 8..44 + b.End * 8]) {
+        return false
+    }
+    if !read_window(&opts, size, 44 + 12351 * 8 + 5, 3017) {
+        return false
+    }
+    b.Start = b.End
+    b.End += 1024
+    b.First = false
+    b.Gain = 0
+    if engine.PullMonitor(&b, data[..]) != 200 || text.Equal(data[..], buffer[44 + b.Start * 8..44 + b.End * 8]) {
+        return false
+    }
+    // A live override cannot alter the saved cursor, the effect tail or
+    // a later seek to the same position in the unmodified score.
+    if !read_window(&opts, size, 44 + 151801 * 8 + 1, 8193) {
+        return false
+    }
+    b.First = true
+    b.Gain = engine.FollowLane
+    let frames: [3]usize = [116171, 238976, 66135]
+    for at in frames {
+        b.Start = at
+        b.End = at + 1024
+        if engine.PullMonitor(&b, data[..]) != 200 || !text.Equal(data[..], buffer[44 + at * 8..44 + b.End * 8]) {
+            return false
+        }
+    }
+    // Both a new session mix and a new same-duration score must
+    // invalidate the active stream and the previously cached PCM.
+    let offset = 44 + b.Start * 8 + 1
+    if !read_window(&opts, size, offset, data.len) {
+        return false
+    }
+    let prior = schedule.CurrentMix()
+    schedule.SetMix(schedule.Mix.{ Mutes: 3 })
+    let muted = stale_seek(&opts, b)
+    schedule.SetMix(prior)
+    if !muted || !read_window(&opts, size, offset, data.len) {
+        return false
+    }
+    if engine.PullMonitor(&b, data[..]) != 200 || !text.Equal(data[..], buffer[44 + b.Start * 8..44 + b.End * 8]) {
+        return false
+    }
+    let quiet = b"tempo 120 track kit drums {} track tone poly_keys { voices = 4 } scene test { kit = off tone = off } song { test }"
+    return compile_probe(quiet, opts.Rate) && stale_seek(&opts, b)
+}
+
+func stale_seek(opts: &engine.Options, prior: engine.MonitorBlock) -> bool {
+    var data: [8192]u8
+    var silence: [8192]u8
+    var next = prior
+    next.First = false
+    next.Start = prior.End
+    next.End += 1024
+    if engine.PullMonitor(&next, data[..]) != 409 {
+        return false
+    }
+    let offset = 44 + prior.Start * 8 + 1
+    if engine.ReadRange(opts, offset, data[..]) != data.len || !text.Equal(data[..], silence[..]) {
+        return false
+    }
+    return engine.PullMonitor(&prior, data[..]) == 200 && text.Equal(data[..], silence[..])
+}

@@ -11,6 +11,40 @@ struct Snapshot {
 @banked
 var saved: [32]Snapshot
 
+// Recipe and modeled lanes need neither the Studio room nor battery
+// history. Sampler, graph and battery bindings have their own players.
+struct LaneHistory {
+    lanes: [11]Lane,
+    hz: f64,
+}
+
+func CanSaveLanes(settings: &Controls, kit: &Kit, bound: bool) -> bool {
+    if settings.studio_enabled {
+        return false
+    }
+    if bound {
+        for i in 0..kit.Bindings.len {
+            if kit.Bindings[i].Kind > 2 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func SaveLanes(slot: usize, out: &mut LaneHistory) {
+    out.lanes = saved[slot].lanes
+    out.hz = saved[slot].hz
+}
+
+func RestoreLanes(slot: usize, src: &LaneHistory) {
+    saved[slot].lanes = src.lanes
+    saved[slot].hz = src.hz
+    saved[slot].sampled = 0
+    saved[slot].studio.active = false
+    saved[slot].battery.Active = false
+}
+
 func Save(slot: usize) {
     if line.Active {
         saved[slot].battery = line

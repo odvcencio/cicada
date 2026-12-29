@@ -12,11 +12,22 @@ struct Mix {
 
 var session_mix: Mix
 
+var main_mix: u64
+
 func CurrentMix() -> Mix {
     return session_mix
 }
 
 func SetMix(value: Mix) {
+    // Switching back and forth for a cue request must preserve the
+    // independently running main mix and monitor.
+    if !value.Cue {
+        let key = ((value.Solos as u64) << 32) | (value.Mutes as u64)
+        if key != main_mix {
+            main_mix = key
+            generation += 1
+        }
+    }
     session_mix = value
 }
 

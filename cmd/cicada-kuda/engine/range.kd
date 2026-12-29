@@ -26,9 +26,18 @@ var range_pages: [4]EncodedPage
 
 var reader: RangeCursor
 
+var rendered_generation: u64
+
+func sync_score() {
+    if rendered_generation != schedule.Generation() {
+        ResetRange()
+    }
+}
+
 // Call after replacing the score or its sample banks, even if the new
 // score has the same duration. Invalidate spans without copying audio.
 func ResetRange() {
+    rendered_generation = schedule.Generation()
     reset_live()
     clear_seek_cache()
     prepared_score = false
@@ -164,6 +173,7 @@ func range_copy(dst: []mut u8, src: []u8) -> usize {
 // The result is clipped to EOF. Zero indicates EOF, an empty destination,
 // or a failure; discard the destination if rendering fails.
 func ReadRange(opts: &Options, offset: usize, dst: []mut u8) -> usize {
+    sync_score()
     let size = Layout(opts)
     if offset >= size || dst.len == 0 {
         return 0

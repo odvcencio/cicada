@@ -41,6 +41,7 @@ func fixture(path: str, frames: usize, expected: u64) -> !bool uses /fs:ro {
 
 func main() -> !i32 uses /fs:ro {
     if !bounds_checks() { return 21 }
+    if !deep_seek() { return 22 }
     if !return_checks() { return 19 }
     if !ampcab() { return 20 }
     if !inserts() { return 16 }

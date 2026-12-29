@@ -10,6 +10,7 @@ var prepared_input: usize
 var prepared_score: bool
 
 func PrepareSeek() -> bool {
+    sync_score()
     if prepared_score {
         return false
     }
@@ -18,7 +19,7 @@ func PrepareSeek() -> bool {
     if stop > SeekInterval * seek_frames.len {
         stop = SeekInterval * seek_frames.len
     }
-    if stop <= SeekInterval || schedule.Tracks() == 0 || schedule.Kind(0) != schedule.AudioTrack {
+    if stop <= SeekInterval || schedule.Tracks() == 0 {
         prepared_score = true
         return false
     }

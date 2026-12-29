@@ -13,6 +13,14 @@ struct Snapshot {
 @banked
 var saved: [32]Snapshot
 
+func Capture(slot: usize, out: &mut Snapshot) {
+    *out = saved[slot]
+}
+
+func Restore(slot: usize, src: &Snapshot) {
+    saved[slot] = *src
+}
+
 func Save(slot: usize) {
     saved[slot].patch = patch
     saved[slot].v = v

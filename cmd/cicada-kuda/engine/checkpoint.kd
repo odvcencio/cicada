@@ -1,6 +1,6 @@
-// Both render banks may reuse history from the unmodified score. Only
-// direct PCM tracks with fixed strip settings and absolute gain curves
-// have no extra channel state. Other signal paths use ordinary replay.
+// Both render banks may reuse history from the unmodified score. Direct
+// PCM mixes use the compact path. More complex mixes can add a complete
+// set of instrument and effect histories or fall back to ordinary replay.
 pkg cicada.engine
 
 import (
@@ -25,6 +25,10 @@ struct SeekHistory {
 }
 
 struct SeekPlan {
+    Deep: DeepPlan,
+    Extended: bool,
+    Interval: usize,
+    Slots: usize,
     Epoch: u64,
     Drive: usize,
     Comp: usize,
@@ -54,22 +58,17 @@ func clear_seek_cache() {
     }
 }
 
-func plan_seek(opts: &Options) {
-    seek_plan = SeekPlan.{  }
-    if fx_fault || schedule.InCue() || schedule.InAudition() || schedule.MasterCount() > 2 {
-        return
+func compact_history(opts: &Options) -> bool {
+    if schedule.MasterCount() > 2 {
+        return false
     }
     let prefix = seek_prefix(opts, 0)
     if !prefix.Supported {
-        return
+        return false
     }
-    var muted = 0u32
     for track in 0..schedule.Tracks() {
         if schedule.InsertCount(track) != 0 {
-            return
-        }
-        if schedule.Muted(track) {
-            muted |= 1u32 << (track as u32)
+            return false
         }
     }
     // One-based slots allow either order and either processor alone.
@@ -80,7 +79,28 @@ func plan_seek(opts: &Options) {
         } else if kind == schedule.Comp && seek_plan.Comp == 0 {
             seek_plan.Comp = i + 1
         } else {
+            return false
+        }
+    }
+    return true
+}
+
+func plan_seek(opts: &Options) {
+    seek_plan = SeekPlan.{ Interval: SeekInterval, Slots: seek_frames.len }
+    if fx_fault || schedule.InCue() || schedule.InAudition() {
+        return
+    }
+    if !compact_history(opts) {
+        seek_plan.Drive = 0
+        seek_plan.Comp = 0
+        if !plan_deep(&mut seek_plan, opts.Rate) {
             return
+        }
+    }
+    var muted = 0u32
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            muted |= 1u32 << (track as u32)
         }
     }
     if seek_rate != opts.Rate || seek_mutes != muted {
@@ -93,14 +113,17 @@ func plan_seek(opts: &Options) {
 }
 
 func capture_seek(frame: usize) {
-    if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch || monitor.active || frame < SeekInterval {
+    if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch || monitor.active || frame < seek_plan.Interval {
         return
     }
-    let key = frame / SeekInterval
-    let slot = key % seek_frames.len
+    let key = frame / seek_plan.Interval
+    let slot = key % seek_plan.Slots
     let existing = seek_frames[slot]
-    if existing / SeekInterval == key && existing <= frame {
+    if existing / seek_plan.Interval == key && existing <= frame {
         return
+    }
+    if seek_plan.Extended {
+        move_deep(slot, true)
     }
     let s = &mut seek_saved[slot]
     if seek_plan.Drive != 0 {
@@ -125,14 +148,14 @@ func capture_seek(frame: usize) {
 
 // Restore once per requested seek. PCM dither belongs to the destination
 // encoding, so the caller jumps those streams independently by distance.
-func restore_seek(at: usize, stop: usize) -> usize {
+func restore_seek(opts: &Options, at: usize, stop: usize) -> usize {
     if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch || seek_plan.Target == stop || monitor.active {
         return at
     }
     seek_plan.Target = stop
     var frame = at
     var slot = 0usize
-    for i in 0..seek_frames.len {
+    for i in 0..seek_plan.Slots {
         let candidate = seek_frames[i]
         if candidate > frame && candidate <= stop {
             frame = candidate
@@ -141,6 +164,14 @@ func restore_seek(at: usize, stop: usize) -> usize {
     }
     if frame == at {
         return at
+    }
+    if seek_plan.Extended {
+        // Begin normally in the destination bank so rate-dependent
+        // tuning tables and instrument bindings exist before loading.
+        if at == 0 && process_page(opts, 0, 1, false) != 1 {
+            return 0
+        }
+        move_deep(slot, false)
     }
     let s = &seek_saved[slot]
     if seek_plan.Drive != 0 {

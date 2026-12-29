@@ -249,7 +249,7 @@ func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
     if at >= stop || limit == 0 {
         return 0
     }
-    let saved = restore_seek(at, stop)
+    let saved = restore_seek(opts, at, stop)
     if saved > at {
         advance_noise(opts, at, saved)
         return saved
@@ -282,7 +282,7 @@ func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
         n = limit
     }
     if seek_plan.Enabled {
-        let interval = SeekInterval - at % SeekInterval
+        let interval = seek_plan.Interval - at % seek_plan.Interval
         if n > interval {
             n = interval
         }

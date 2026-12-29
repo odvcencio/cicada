@@ -1,0 +1,255 @@
+// Dense histories use only the voices and processors bound to this
+// score. Slots have a constant layout for the lifetime of a seek epoch.
+// Only value state crosses banks. Scratch, tables and pointers stay local.
+pkg cicada.engine
+
+import (
+    cicada.acid
+    cicada.drums
+    cicada.schedule
+    cicada.voices
+)
+
+struct DeepPlan {
+    Stages: usize,
+    Rings: usize,
+    Keys: usize,
+    Drums: usize,
+    Acid: usize,
+    Align: usize,
+}
+
+struct DeepHistory {
+    Events: [32]usize,
+    Controls: [32]usize,
+    Cutoff: [32]f32,
+    Modulation: schedule.ModHistory,
+    MasterGain: f32,
+    MasterTarget: f32,
+    MasterFrame: usize,
+    MasterNext: usize,
+}
+
+// Keep the combined pool below 60 MiB. Reserve no space per unused
+// track or effect within a slot. A large active set increases the distance
+// between saved positions. If even one position cannot fit, replay.
+var deep_history: [128]DeepHistory
+
+var deep_rings: [5250000]f64
+
+var deep_stages: [200]InsertState
+
+var deep_tanks: [128]StudioTank
+
+var deep_gates: [16]GateHistory
+
+var deep_limiters: [10]PeakLimiter
+
+var deep_sends: [256]SendState
+
+var deep_alignment: [128]Alignment
+
+var deep_drums: [48]drums.LaneHistory
+
+var deep_keys: [48]voices.KeyHistory
+
+var deep_acid: [128]acid.Snapshot
+
+func limit_slots(plan: &mut SeekPlan, size: usize, count: usize) {
+    if count != 0 && size / count < plan.Slots {
+        plan.Slots = size / count
+    }
+}
+
+func plan_deep(plan: &mut SeekPlan, rate: u32) -> bool {
+    // A keyed mix or a delayed group also owns input alignment lines.
+    if schedule.HasKeys() || (schedule.GroupCount() != 0 && latency_max != 0) {
+        return false
+    }
+    var d = DeepPlan.{ Rings: echo_next + room_next + 2 * grain_count * delay_grains[0].Left.len, Stages: schedule.ReturnCount() + schedule.MasterCount() }
+    if music_stage.Kind != 0 {
+        d.Stages += 1
+    }
+    for g in 0..schedule.GroupCount() {
+        d.Stages += schedule.GroupCountStages(g)
+    }
+    for track in 0..schedule.Tracks() {
+        d.Stages += schedule.InsertCount(track)
+        if aligned[track].Latency < latency_max {
+            d.Align += 1
+        }
+        if schedule.Muted(track) {
+            continue
+        }
+        let kind = schedule.Kind(track)
+        if kind == 1 && schedule.CanSaveDrums(track) {
+            d.Drums += 1
+        } else if voices.CanSaveKeys(kind) {
+            d.Keys += 1
+        } else if kind == 6 {
+            d.Acid += 1
+        } else if kind != schedule.AudioTrack {
+            return false
+        }
+    }
+    plan.Slots = deep_history.len
+    limit_slots(plan, deep_rings.len, d.Rings)
+    limit_slots(plan, deep_stages.len, d.Stages)
+    limit_slots(plan, deep_tanks.len, studio_room_count)
+    limit_slots(plan, deep_gates.len, gate_next)
+    limit_slots(plan, deep_limiters.len, next_limiter)
+    limit_slots(plan, deep_sends.len, schedule.Tracks())
+    limit_slots(plan, deep_alignment.len, d.Align)
+    limit_slots(plan, deep_drums.len, d.Drums)
+    limit_slots(plan, deep_keys.len, d.Keys)
+    limit_slots(plan, deep_acid.len, d.Acid)
+    if plan.Slots == 0 {
+        return false
+    }
+    // Use the same layout for saved playback, export and monitor options.
+    // Include Studio's default three-second tail. Round up to whole turns.
+    let length = schedule.Frames() + 3 * (rate as usize)
+    let span = plan.Slots * TurnFrames
+    let step = ((length + span - 1) / span) * TurnFrames
+    if step > plan.Interval {
+        plan.Interval = step
+    }
+    plan.Deep = d
+    plan.Extended = true
+    return true
+}
+
+// Walk the same typed layout in both directions. The capacities and
+// lengths were checked at begin(), before the first history is used.
+func move_ring(at: usize, live: []mut f64, save: bool) -> usize {
+    let end = at + live.len
+    if save {
+        storage.copy(deep_rings[at..end], live)
+    } else {
+        storage.copy(live, deep_rings[at..end])
+    }
+    return end
+}
+
+func move_stages(at: usize, live: []mut InsertState, save: bool) -> usize {
+    let end = at + live.len
+    if save {
+        storage.copy(deep_stages[at..end], live)
+    } else {
+        storage.copy(live, deep_stages[at..end])
+    }
+    return end
+}
+
+func move_effects(slot: usize, save: bool) {
+    let d = &seek_plan.Deep
+    var at = move_ring(slot * d.Rings, echo_data[..echo_next], save)
+    at = move_ring(at, room_data[..room_next], save)
+    for i in 0..grain_count {
+        at = move_ring(at, delay_grains[i].Left[..], save)
+        at = move_ring(at, delay_grains[i].Right[..], save)
+    }
+    let rooms = slot * studio_room_count
+    let gates = slot * gate_next
+    let limit = slot * next_limiter
+    if save {
+        storage.copy(deep_tanks[rooms..rooms + studio_room_count], studio_rooms[..studio_room_count])
+        storage.copy(deep_gates[gates..gates + gate_next], gate_data[..gate_next])
+        storage.copy(deep_limiters[limit..limit + next_limiter], limiters[..next_limiter])
+    } else {
+        storage.copy(studio_rooms[..studio_room_count], deep_tanks[rooms..rooms + studio_room_count])
+        storage.copy(gate_data[..gate_next], deep_gates[gates..gates + gate_next])
+        storage.copy(limiters[..next_limiter], deep_limiters[limit..limit + next_limiter])
+    }
+    at = move_stages(slot * d.Stages, return_stages[..schedule.ReturnCount()], save)
+    at = move_stages(at, master_stages[..schedule.MasterCount()], save)
+    for g in 0..schedule.GroupCount() {
+        let base = g * 8
+        at = move_stages(at, group_stages[base..base + schedule.GroupCountStages(g)], save)
+    }
+    var a = slot * d.Align
+    for track in 0..schedule.Tracks() {
+        let base = track * 8
+        at = move_stages(at, inserts[base..base + schedule.InsertCount(track)], save)
+        if aligned[track].Latency < latency_max {
+            if save {
+                deep_alignment[a] = aligned[track]
+            } else {
+                aligned[track] = deep_alignment[a]
+            }
+            a += 1
+        }
+        // Lane registration belongs to the current bank. In particular
+        // a live control can target a send with no authored automation.
+        let send = &mut deep_sends[slot * schedule.Tracks() + track]
+        if save {
+            *send = send_states[track]
+        } else {
+            send_states[track].Faders = send.Faders
+            send_states[track].Frame = send.Frame
+            send_states[track].Next = send.Next
+        }
+    }
+    if music_stage.Kind != 0 {
+        if save {
+            deep_stages[at] = music_stage
+        } else {
+            music_stage = deep_stages[at]
+        }
+    }
+}
+
+func move_deep(slot: usize, save: bool) {
+    let h = &mut deep_history[slot]
+    if save {
+        h.Events = cursor
+        h.Controls = control_cursor
+        h.Cutoff = base_cutoff
+        h.MasterGain = master_gain
+        h.MasterTarget = master_target
+        h.MasterFrame = master_frame
+        h.MasterNext = master_next
+        schedule.SaveModulation(&mut h.Modulation)
+    } else {
+        cursor = h.Events
+        control_cursor = h.Controls
+        base_cutoff = h.Cutoff
+        master_gain = h.MasterGain
+        master_target = h.MasterTarget
+        master_frame = h.MasterFrame
+        master_next = h.MasterNext
+        schedule.RestoreModulation(&h.Modulation)
+    }
+    var kit = slot * seek_plan.Deep.Drums
+    var keys = slot * seek_plan.Deep.Keys
+    var bass = slot * seek_plan.Deep.Acid
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            continue
+        }
+        let kind = schedule.Kind(track)
+        if kind == 1 {
+            if save {
+                drums.SaveLanes(track, &mut deep_drums[kit])
+            } else {
+                drums.RestoreLanes(track, &deep_drums[kit])
+            }
+            kit += 1
+        } else if kind == 6 {
+            if save {
+                acid.Capture(track, &mut deep_acid[bass])
+            } else {
+                acid.Restore(track, &deep_acid[bass])
+            }
+            bass += 1
+        } else if voices.CanSaveKeys(kind) {
+            if save {
+                voices.SaveKeys(track, &mut deep_keys[keys])
+            } else {
+                voices.RestoreKeys(track, &deep_keys[keys])
+            }
+            keys += 1
+        }
+    }
+    move_effects(slot, save)
+}

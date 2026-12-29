@@ -497,6 +497,7 @@ func Layout(opts: &Options) -> usize {
 var discarded: [524288]u8
 
 func lead_in(opts: &Options) -> usize {
+    sync_score()
     begin(opts)
     if opts.From == 0 {
         return 0
