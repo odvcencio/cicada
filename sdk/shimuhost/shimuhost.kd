@@ -83,6 +83,16 @@ const MAX_DIRECTOR_TRANSITIONS: usize = 32
 
 const MAX_SPATIAL_TRACKS: usize = 16
 
+const MAX_STATE_ID: u16 = 64u16
+
+const MAX_MACRO_ID: u16 = 16u16
+
+const MAX_STINGER_SLOT: u16 = 16u16
+
+const SPATIAL_POS_LIMIT: f32 = 10000.0f32
+
+const SPATIAL_ROT_LIMIT: f32 = 6.28318548f32
+
 const PACK_OK: i32 = 0
 
 const PACK_ERR_SHORT: i32 = -1
@@ -235,50 +245,18 @@ func shPutU64LE(mut b: []mut u8, off: usize, v: u64) {
     shPutU32LE(b, off + 4, ((v >> 32u64) & 0xffffffffu64) as u32)
 }
 
-// Pure-arithmetic IEEE-754 f32 -> u32 bit conversion (zero std.math dependency).
+// Import-free IEEE-754 f32 -> u32 bit conversion (preserves -0.0 and max finite f32).
 func shF32ToBits(v: f32) -> u32 {
-    if v == 0.0f32 {
-        return 0u32
-    }
-    var sign: u32 = 0u32
-    var x = v
-    if x < 0.0f32 {
-        sign = 0x80000000u32
-        x = -x
-    }
-    if x != x {
-        return 0x7fc00000u32
-    }
-    if x >= 3.4028235e38f32 {
-        return sign | 0x7f800000u32
-    }
-    var exp: i32 = 127
-    while x >= 2.0f32 && exp < 254 {
-        x *= 0.5f32
-        exp += 1
-    }
-    while x < 1.0f32 && exp > 0 {
-        x *= 2.0f32
-        exp -= 1
-    }
-    if exp <= 0 {
-        var sub = x * 4194304.0f32
-        var mant_sub = (sub + 0.5f32) as u32
-        if mant_sub > 0x007fffffu32 {
-            mant_sub = 0x007fffffu32
-        }
-        return sign | mant_sub
-    }
-    var frac = (x - 1.0f32) * 8388608.0f32
-    var mant = (frac + 0.5f32) as u32
-    if mant >= 0x00800000u32 {
-        mant = 0u32
-        exp += 1
-    }
-    if exp >= 255 {
-        return sign | 0x7f800000u32
-    }
-    return sign | ((exp as u32) << 23u32) | (mant & 0x007fffffu32)
+    return math.f32_bits(v)
+}
+
+func shValidSpatial(v: f32, limit: f32) -> bool {
+    return v == v && v >= -limit && v <= limit
+}
+
+// Matches kernel/cmd/command.go validDirectorQuantize.
+func shValidDirectorQuantize(value: u32) -> bool {
+    return value == 0u32 || value == 1u32 || value == 2u32 || (value >= 5u32 && value <= 20u32) || value == QUANT_PHRASE
 }
 
 func shClamp01(v: f32) -> f32 {
@@ -360,7 +338,8 @@ func ParsePackHeader(data: []u8, mut out: []mut PackHeader) -> i32 {
         }
         let at_off = PACK_HEADER_SIZE + manifest_len + image_len
         needs_count = shGetU32LE(data, at_off) as usize
-        if needs_count == 0 || rest != 4 + needs_count * NEED_ENTRY_SIZE {
+        let payload_rem = rest - 4
+        if needs_count == 0 || payload_rem % NEED_ENTRY_SIZE != 0 || needs_count != payload_rem / NEED_ENTRY_SIZE {
             return PACK_ERR_NEEDS
         }
         needs_off = at_off + 4
@@ -384,13 +363,14 @@ func ParsePackHeader(data: []u8, mut out: []mut PackHeader) -> i32 {
 
 // ParseNeedEntry reads one 17-byte sample asset need entry after ParsePackHeader succeeds.
 func ParseNeedEntry(data: []u8, hdr: PackHeader, idx: usize, mut out: []mut NeedEntry) -> bool {
-    if out.len < 1 || idx >= hdr.needs_count {
+    if out.len < 1 || idx >= hdr.needs_count || hdr.needs_off > data.len {
+        return false
+    }
+    let rem = data.len - hdr.needs_off
+    if rem < NEED_ENTRY_SIZE || idx > (rem - NEED_ENTRY_SIZE) / NEED_ENTRY_SIZE {
         return false
     }
     let off = hdr.needs_off + idx * NEED_ENTRY_SIZE
-    if off + NEED_ENTRY_SIZE > data.len {
-        return false
-    }
     var e: NeedEntry
     e.id = shGetU64LE(data, off)
     e.rate = shGetU32LE(data, off + 8)
@@ -411,7 +391,7 @@ func CheckPackCapabilities(required_caps: u32, host_caps: u32) -> bool {
 
 // EncodeCommand writes one exact 24-byte LE Cicada kernel command record at dst[off..off+24].
 func EncodeCommand(mut dst: []mut u8, off: usize, cmd: KernelCmd) -> bool {
-    if off + CMD_SIZE > dst.len {
+    if off > dst.len || dst.len - off < CMD_SIZE {
         return false
     }
     dst[off] = cmd.op
@@ -446,7 +426,7 @@ func EncodeSeek(mut dst: []mut u8, off: usize, target_tick: u64) -> bool {
 
 // DecodeMessage decodes one exact 16-byte LE Cicada kernel message record.
 func DecodeMessage(src: []u8, off: usize, mut out: []mut KernelMsg) -> bool {
-    if out.len < 1 || off + MSG_SIZE > src.len {
+    if out.len < 1 || off > src.len || src.len - off < MSG_SIZE {
         return false
     }
     var m: KernelMsg
@@ -466,10 +446,10 @@ func DirectorInit(mut d: []mut DirectorHost, tracks: u8, default_quantize: u32) 
     }
     var fresh: DirectorHost
     fresh.tracks = tracks
-    if default_quantize == 0u32 {
-        fresh.default_quantize = QUANT_BAR
-    } else {
+    if shValidDirectorQuantize(default_quantize) {
         fresh.default_quantize = default_quantize
+    } else {
+        fresh.default_quantize = QUANT_BAR
     }
     var t_bits: u32 = 0xffffffffu32
     if tracks < 32u8 {
@@ -481,7 +461,7 @@ func DirectorInit(mut d: []mut DirectorHost, tracks: u8, default_quantize: u32) 
 
 // DirectorRegisterState maps a state ID to a scene ID.
 func DirectorRegisterState(mut d: []mut DirectorHost, slot: usize, state_id: u16, scene_id: u16) -> bool {
-    if d.len < 1 || slot >= MAX_DIRECTOR_STATES {
+    if d.len < 1 || slot >= MAX_DIRECTOR_STATES || state_id >= MAX_STATE_ID {
         return false
     }
     d[0].states[slot] = StateEntry.{ id: state_id, scene: scene_id, active: 1u8 }
@@ -490,7 +470,7 @@ func DirectorRegisterState(mut d: []mut DirectorHost, slot: usize, state_id: u16
 
 // DirectorRegisterMacro registers a macro ID and its smoothing frames.
 func DirectorRegisterMacro(mut d: []mut DirectorHost, slot: usize, macro_id: u16, smooth_frames: u32, initial_value: f32) -> bool {
-    if d.len < 1 || slot >= MAX_DIRECTOR_MACROS {
+    if d.len < 1 || slot >= MAX_DIRECTOR_MACROS || macro_id >= MAX_MACRO_ID {
         return false
     }
     d[0].macros[slot] = MacroEntry.{ id: macro_id, smooth_frames: smooth_frames, value: shClamp01(initial_value), active: 1u8 }
@@ -499,7 +479,7 @@ func DirectorRegisterMacro(mut d: []mut DirectorHost, slot: usize, macro_id: u16
 
 // DirectorRegisterStinger registers a one-shot stinger cue on its dedicated track.
 func DirectorRegisterStinger(mut d: []mut DirectorHost, slot: usize, stinger_id: u16, track: u8, pat_slot: u16, quantize: u32, fade_frames: u32) -> bool {
-    if d.len < 1 || slot >= MAX_DIRECTOR_STINGERS {
+    if d.len < 1 || slot >= MAX_DIRECTOR_STINGERS || pat_slot >= MAX_STINGER_SLOT || track == TRACK_GLOBAL || track >= d[0].tracks || !shValidDirectorQuantize(quantize) {
         return false
     }
     d[0].stingers[slot] = StingerEntry.{ id: stinger_id, track: track, slot: pat_slot, quantize: quantize, fade_frames: fade_frames, active: 1u8 }
@@ -508,7 +488,7 @@ func DirectorRegisterStinger(mut d: []mut DirectorHost, slot: usize, stinger_id:
 
 // DirectorRegisterTransition defines a quantized crossfade rule from one state to another.
 func DirectorRegisterTransition(mut d: []mut DirectorHost, slot: usize, from_state: u16, to_state: u16, quantize: u32, fade_frames: u32) -> bool {
-    if d.len < 1 || slot >= MAX_DIRECTOR_TRANSITIONS {
+    if d.len < 1 || slot >= MAX_DIRECTOR_TRANSITIONS || from_state >= MAX_STATE_ID || to_state >= MAX_STATE_ID || !shValidDirectorQuantize(quantize) {
         return false
     }
     d[0].transitions[slot] = TransitionEntry.{ from_state: from_state, to_state: to_state, quantize: quantize, fade_frames: fade_frames, active: 1u8 }
@@ -532,7 +512,7 @@ func DirectorEncodeSetState(d: []DirectorHost, state_id: u16, tick: i64, mut dst
         }
         i += 1
     }
-    if !found {
+    if !found || state_id >= MAX_STATE_ID {
         return false
     }
     var q = d[0].default_quantize
@@ -549,22 +529,28 @@ func DirectorEncodeSetState(d: []DirectorHost, state_id: u16, tick: i64, mut dst
             ti += 1
         }
     }
+    if !shValidDirectorQuantize(q) {
+        return false
+    }
     let c = KernelCmd.{ op: OP_SET_STATE, track: TRACK_GLOBAL, index: state_id, arg0: (scene_id as u32) | (q << 16u32), arg1: fade, pad: 0u32, tick: tick }
     return EncodeCommand(dst, off, c)
 }
 
 // DirectorEncodeSetMacro emits OpSetMacro (18) with clamped [0..1] float32 bits and registered smooth frames.
 func DirectorEncodeSetMacro(mut d: []mut DirectorHost, macro_id: u16, value: f32, tick: i64, mut dst: []mut u8, off: usize) -> bool {
-    if d.len < 1 {
+    if d.len < 1 || macro_id >= MAX_MACRO_ID {
         return false
     }
     var i: usize = 0
     while i < MAX_DIRECTOR_MACROS {
         if d[0].macros[i].active != 0u8 && d[0].macros[i].id == macro_id {
             let v = shClamp01(value)
-            d[0].macros[i].value = v
             let c = KernelCmd.{ op: OP_SET_MACRO, track: TRACK_GLOBAL, index: macro_id, arg0: shF32ToBits(v), arg1: d[0].macros[i].smooth_frames, pad: 0u32, tick: tick }
-            return EncodeCommand(dst, off, c)
+            if !EncodeCommand(dst, off, c) {
+                return false
+            }
+            d[0].macros[i].value = v
+            return true
         }
         i += 1
     }
@@ -580,6 +566,9 @@ func DirectorEncodeTriggerStinger(d: []DirectorHost, stinger_id: u16, tick: i64,
     while i < MAX_DIRECTOR_STINGERS {
         let st = d[0].stingers[i]
         if st.active != 0u8 && st.id == stinger_id {
+            if st.slot >= MAX_STINGER_SLOT || st.track == TRACK_GLOBAL || st.track >= d[0].tracks || !shValidDirectorQuantize(st.quantize) {
+                return false
+            }
             let c = KernelCmd.{ op: OP_TRIGGER_STINGER, track: st.track, index: st.slot, arg0: st.quantize, arg1: st.fade_frames, pad: 0u32, tick: tick }
             return EncodeCommand(dst, off, c)
         }
@@ -614,9 +603,15 @@ func SpatialSetTrackPosition(mut s: []mut SpatialAudio, track: u8, x: f32, y: f3
     if s.len < 1 || (track as usize) >= MAX_SPATIAL_TRACKS {
         return false
     }
-    s[0].tracks[track as usize] = TrackSpatial.{ enabled: 1u8, x: x, y: y, z: z }
+    if !shValidSpatial(x, SPATIAL_POS_LIMIT) || !shValidSpatial(y, SPATIAL_POS_LIMIT) || !shValidSpatial(z, SPATIAL_POS_LIMIT) {
+        return false
+    }
     let c = KernelCmd.{ op: OP_SET_TRACK_POS, track: track, index: 1u16, arg0: shF32ToBits(x), arg1: shF32ToBits(y), pad: shF32ToBits(z), tick: tick }
-    return EncodeCommand(dst, off, c)
+    if !EncodeCommand(dst, off, c) {
+        return false
+    }
+    s[0].tracks[track as usize] = TrackSpatial.{ enabled: 1u8, x: x, y: y, z: z }
+    return true
 }
 
 // SpatialSetTrackStereo restores a track back to stereo (Index=0) and emits OpSetTrackPosition (26).
@@ -624,9 +619,12 @@ func SpatialSetTrackStereo(mut s: []mut SpatialAudio, track: u8, tick: i64, mut 
     if s.len < 1 || (track as usize) >= MAX_SPATIAL_TRACKS {
         return false
     }
-    s[0].tracks[track as usize].enabled = 0u8
     let c = KernelCmd.{ op: OP_SET_TRACK_POS, track: track, index: 0u16, arg0: 0u32, arg1: 0u32, pad: 0u32, tick: tick }
-    return EncodeCommand(dst, off, c)
+    if !EncodeCommand(dst, off, c) {
+        return false
+    }
+    s[0].tracks[track as usize].enabled = 0u8
+    return true
 }
 
 // SpatialSetListenerPosition emits OpSetListenerPosition (27).
@@ -634,11 +632,17 @@ func SpatialSetListenerPosition(mut s: []mut SpatialAudio, x: f32, y: f32, z: f3
     if s.len < 1 {
         return false
     }
+    if !shValidSpatial(x, SPATIAL_POS_LIMIT) || !shValidSpatial(y, SPATIAL_POS_LIMIT) || !shValidSpatial(z, SPATIAL_POS_LIMIT) {
+        return false
+    }
+    let c = KernelCmd.{ op: OP_SET_LISTENER_POS, track: TRACK_GLOBAL, index: 0u16, arg0: shF32ToBits(x), arg1: shF32ToBits(y), pad: shF32ToBits(z), tick: tick }
+    if !EncodeCommand(dst, off, c) {
+        return false
+    }
     s[0].listener_x = x
     s[0].listener_y = y
     s[0].listener_z = z
-    let c = KernelCmd.{ op: OP_SET_LISTENER_POS, track: TRACK_GLOBAL, index: 0u16, arg0: shF32ToBits(x), arg1: shF32ToBits(y), pad: shF32ToBits(z), tick: tick }
-    return EncodeCommand(dst, off, c)
+    return true
 }
 
 // SpatialSetListenerRotation emits OpSetListenerRotation (28) with yaw/pitch/roll radians.
@@ -646,9 +650,15 @@ func SpatialSetListenerRotation(mut s: []mut SpatialAudio, yaw: f32, pitch: f32,
     if s.len < 1 {
         return false
     }
+    if !shValidSpatial(yaw, SPATIAL_ROT_LIMIT) || !shValidSpatial(pitch, SPATIAL_ROT_LIMIT) || !shValidSpatial(roll, SPATIAL_ROT_LIMIT) {
+        return false
+    }
+    let c = KernelCmd.{ op: OP_SET_LISTENER_ROT, track: TRACK_GLOBAL, index: 0u16, arg0: shF32ToBits(yaw), arg1: shF32ToBits(pitch), pad: shF32ToBits(roll), tick: tick }
+    if !EncodeCommand(dst, off, c) {
+        return false
+    }
     s[0].yaw = yaw
     s[0].pitch = pitch
     s[0].roll = roll
-    let c = KernelCmd.{ op: OP_SET_LISTENER_ROT, track: TRACK_GLOBAL, index: 0u16, arg0: shF32ToBits(yaw), arg1: shF32ToBits(pitch), pad: shF32ToBits(roll), tick: tick }
-    return EncodeCommand(dst, off, c)
+    return true
 }

@@ -47,10 +47,36 @@ test "CICSCORE v1 header parsing and IEEE CRC-32 validation" {
     // Corrupt byte must fail CRC.
     pack[32] = 91u8
     assert(ParsePackHeader(pack[..42], hdr[..]) == PACK_ERR_CRC)
+    // Independent IEEE CRC-32 standard check vector: "123456789" -> 0xcbf43926.
+    var vec: [9]u8
+    for vi in 0..9 {
+        vec[vi] = 49u8 + (vi as u8)
+    }
+    assert(ComputeCRC32IEEE(vec[..], 9) == 0xcbf43926u32)
+    // wasm32 usize wrap guard: needs_count 0x0f0f0f10 would make 4 + count * 17 == 20.
+    var npack: [64]u8
+    for ni in 0..32 {
+        npack[ni] = pack[ni]
+    }
+    npack[11] = PACK_FLAG_NEEDS
+    shPutU32LE(npack[..], 24, 0u32)
+    shPutU32LE(npack[..], 28, 0u32)
+    shPutU32LE(npack[..], 32, 0x0f0f0f10u32)
+    shPutU32LE(npack[..], 52, ComputeCRC32IEEE(npack[..], 52))
+    assert(ParsePackHeader(npack[..56], hdr[..]) == PACK_ERR_NEEDS)
+    // off + size wrap guards in EncodeCommand and DecodeMessage.
+    var small: [24]u8
+    var msgOut: [1]KernelMsg
+    let playCmd = KernelCmd.{ op: OP_PLAY, track: TRACK_GLOBAL, index: 0u16, arg0: 0u32, arg1: 0u32, pad: 0u32, tick: 0i64 }
+    assert(!EncodeCommand(small[..], 0xfffffff0usize, playCmd))
+    assert(!DecodeMessage(small[..], 0xfffffff8usize, msgOut[..]))
 }
 
 test "DirectorHost state transitions, macros, stingers, and message handling" {
     var d: [1]DirectorHost
+    // QUANT_NOW (0) must be preserved instead of silently rewritten to QUANT_BAR.
+    DirectorInit(d[..], 11u8, QUANT_NOW)
+    assert(d[0].default_quantize == QUANT_NOW)
     DirectorInit(d[..], 11u8, QUANT_BAR)
     assert(DirectorRegisterState(d[..], 0, 0u16, 0u16))
     assert(DirectorRegisterState(d[..], 1, 1u16, 1u16))
@@ -58,6 +84,12 @@ test "DirectorHost state transitions, macros, stingers, and message handling" {
     assert(DirectorRegisterMacro(d[..], 0, 0u16, 19200u32, 0.35f32))
     assert(DirectorRegisterStinger(d[..], 0, 0u16, 6u8, 12u16, QUANT_BEAT, 240u32))
     assert(DirectorRegisterTransition(d[..], 0, 1u16, 2u16, QUANT_BEAT, 5760u32))
+    // Reject invalid stinger track/slot and invalid quantize / state / macro IDs.
+    assert(!DirectorRegisterStinger(d[..], 1, 1u16, 11u8, 0u16, QUANT_BEAT, 0u32))
+    assert(!DirectorRegisterStinger(d[..], 1, 1u16, 6u8, 16u16, QUANT_BEAT, 0u32))
+    assert(!DirectorRegisterStinger(d[..], 1, 1u16, 6u8, 0u16, 3u32, 0u32))
+    assert(!DirectorRegisterState(d[..], 3, 64u16, 0u16))
+    assert(!DirectorRegisterMacro(d[..], 1, 16u16, 0u32, 0.5f32))
     var buf: [96]u8
     // Report landed state = 1 (fight)
     let m = KernelMsg.{ kind: MSG_STATE_CHANGED, track: 255u8, a: 1u16, b: 1u32, tick: 3840i64 }
@@ -71,6 +103,10 @@ test "DirectorHost state transitions, macros, stingers, and message handling" {
     assert(shGetU16LE(buf[..], 2) == 2u16)
     assert(shGetU32LE(buf[..], 4) == (2u32 | (QUANT_BEAT << 16u32)))
     assert(shGetU32LE(buf[..], 8) == 5760u32)
+    // Failed macro write must leave stored macro value untouched.
+    var tiny: [8]u8
+    assert(!DirectorEncodeSetMacro(d[..], 0u16, 0.9f32, 0i64, tiny[..], 0))
+    assert(d[0].macros[0].value == 0.35f32)
     // Macro command clamps value & encodes IEEE-754 f32 bits (1.0f32 == 0x3f800000)
     assert(DirectorEncodeSetMacro(d[..], 0u16, 1.5f32, 0i64, buf[..], 24))
     assert(buf[24] == OP_SET_MACRO)
@@ -88,6 +124,9 @@ test "DirectorHost state transitions, macros, stingers, and message handling" {
 test "SpatialAudio 3D track position and listener encoding" {
     var sp: [1]SpatialAudio
     var buf: [72]u8
+    // Exact IEEE-754 bit conversion preserves -0.0 and max finite f32.
+    assert(shF32ToBits(-0.0f32) == 0x80000000u32)
+    assert(shF32ToBits(3.4028235e38f32) == 0x7f7fffffu32)
     assert(SpatialSetTrackPosition(sp[..], 4u8, 1.0f32, -2.0f32, 0.5f32, 0i64, buf[..], 0))
     assert(buf[0] == OP_SET_TRACK_POS)
     assert(buf[1] == 4u8)
@@ -95,9 +134,23 @@ test "SpatialAudio 3D track position and listener encoding" {
     assert(shGetU32LE(buf[..], 4) == 0x3f800000u32)
     assert(shGetU32LE(buf[..], 8) == 0xc0000000u32)
     assert(shGetU32LE(buf[..], 12) == 0x3f000000u32)
+    // Failed write (short buffer) and out-of-range/NaN/Inf coords must not mutate state.
+    var tiny: [8]u8
+    let nanVal = 0.0f32 / 0.0f32
+    let infVal = 1.0f32 / 0.0f32
+    assert(!SpatialSetTrackPosition(sp[..], 4u8, 9.0f32, 0.0f32, 0.0f32, 0i64, tiny[..], 0))
+    assert(!SpatialSetTrackPosition(sp[..], 4u8, nanVal, 0.0f32, 0.0f32, 0i64, buf[..], 0))
+    assert(!SpatialSetTrackPosition(sp[..], 4u8, infVal, 0.0f32, 0.0f32, 0i64, buf[..], 0))
+    assert(!SpatialSetTrackPosition(sp[..], 4u8, 10001.0f32, 0.0f32, 0.0f32, 0i64, buf[..], 0))
+    assert(sp[0].tracks[4].x == 1.0f32)
+    assert(!SpatialSetListenerRotation(sp[..], 7.0f32, 0.0f32, 0.0f32, 0i64, buf[..], 0))
+    assert(sp[0].yaw == 0.0f32)
+    assert(!SpatialSetTrackStereo(sp[..], 4u8, 0i64, tiny[..], 0))
+    assert(sp[0].tracks[4].enabled == 1u8)
     assert(SpatialSetTrackStereo(sp[..], 4u8, 0i64, buf[..], 24))
     assert(buf[24] == OP_SET_TRACK_POS)
     assert(shGetU16LE(buf[..], 26) == 0u16)
+    assert(sp[0].tracks[4].enabled == 0u8)
     assert(SpatialSetListenerPosition(sp[..], 0.0f32, 1.0f32, 2.0f32, 0i64, buf[..], 48))
     assert(buf[48] == OP_SET_LISTENER_POS)
     assert(shGetU32LE(buf[..], 52) == 0u32)
