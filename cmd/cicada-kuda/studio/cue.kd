@@ -12,9 +12,10 @@ func cue_panel(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw 
     let window = Selection.{ Start: start, Stop: end }
     w.Write(b"<details hidden id='cue-mix' class='cue' data-cue-src='/cue.wav?r=")
     selection_link(w, &window)
-    w.Write(b"'><summary>Headphone mix <span role='status' data-cue-state>Main mix</span></summary>")
-    w.Write(b"<p>Use a separate balance for listening, punch-in and loop recording. The cue ignores mixer solos and mutes. Tracks muted in the score stay silent. Export follows the main mix.</p>")
+    w.Write(b"'><summary>Headphone mixes <span role='status' data-cue-state>Main mix</span></summary>")
+    w.Write(b"<p>Edit A or B, then apply it to playback and recording. Both ignore mixer solos and mutes. Tracks muted in the score stay silent. Export follows the main mix.</p>")
     w.Write(b"<fieldset data-cue-controls aria-label='Headphone mix'>")
+    w.Write(b"<div class='cue-actions cue-bank' role='group' aria-label='Edit headphone mix'><strong>Edit mix</strong><button type='button' data-cue-bank='A' aria-pressed='true'>Cue A</button><button type='button' data-cue-bank='B' aria-pressed='false'>Cue B</button></div>")
     for track in 0..schedule.Tracks() {
         let name = schedule.Name(track)
         let silent = schedule.ScoreMuted(track)
@@ -36,14 +37,14 @@ func cue_panel(w: &mut http.ChunkWriter, start: usize, end: usize) uses /net:rw 
         }
         w.Write(b"</label></div>")
     }
-    w.Write(b"<div class='cue-actions'><button type='button' data-cue-apply>Apply cue</button><button type='button' data-cue-main>Use main mix</button></div>")
     w.Write(b"<div class='cue-actions'><strong>Output</strong><button type='button' hidden data-cue-output>Choose output</button><select aria-label='Headphone output' hidden data-cue-list><option value=''>Choose headphones</option></select><button type='button' hidden data-cue-default>Use system output</button>")
-    w.Write(b"<span role='status' data-cue-device>Enable the monitor to choose headphones where supported.</span></div></fieldset>")
-    w.Write(b"<p>Opening another page or reloading resets the cue and output.</p></details>")
+    w.Write(b"<span role='status' data-cue-device>Enable the monitor to choose headphones where supported.</span></div>")
+    w.Write(b"<div class='cue-actions'><button type='button' data-cue-apply>Use cue A</button><button type='button' hidden data-cue-both>Use both cues</button><button type='button' data-cue-main>Use main mix</button></div></fieldset>")
+    w.Write(b"<p>To hear both, enable the monitor and choose a different output for each cue in a supported browser. Main uses the system output. Reloading or opening another page resets both cues.</p></details>")
 }
 
 func cue_styles(w: &mut http.ChunkWriter) uses /net:rw {
     w.Write(b".cue{margin-top:14px;border-top:1px solid var(--line);padding:14px 0 0;accent-color:var(--mint)}.cue summary{color:var(--mint);font-size:15px;font-weight:650;cursor:pointer}.cue summary span{display:inline-block;color:var(--amber);font:13px var(--mono);margin-left:8px}.cue p{color:var(--dim);font-size:14px;margin:12px 0 0}.cue fieldset{margin:14px 0 0;min-width:0;padding:0;border:none}.cue fieldset:disabled{opacity:.75}\n")
     w.Write(b".cue-track{display:grid;grid-template-columns:minmax(110px,1fr) minmax(130px,3fr) 120px;align-items:center;gap:8px 18px;border-top:1px solid var(--line);padding:7px 0;font-size:15px}.cue-track strong,.cue-actions span{overflow-wrap:anywhere}.cue-track label{display:flex;align-items:center;gap:8px;min-width:0;margin:0;font-size:14px}.cue-track input[type=range]{min-width:0;width:100%;margin:0}.cue-track input[type=checkbox]{margin:0;width:18px;height:18px}.cue-track output{min-width:45px;text-align:right;color:var(--ink);font:13px var(--mono)}\n")
-    w.Write(b".cue-actions{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}.cue-actions button,.cue-actions select{max-width:100%;width:auto;min-height:42px;background:var(--bg);color:var(--mint);border:1px solid #526759;border-radius:8px;font-size:14px;padding:8px 12px}.cue-actions span{font-size:14px;color:var(--dim)}.cue [data-cue-apply]{background:var(--mint);color:var(--bg)}@media(max-width:600px){.cue-track{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}.cue-track strong,.cue-actions strong{grid-column:1/-1;flex-basis:100%}.cue-actions button{flex:1 1 auto}}\n")
+    w.Write(b".cue-actions{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}.cue-actions button,.cue-actions select{max-width:100%;width:auto;min-height:42px;background:var(--bg);color:var(--mint);border:1px solid #526759;border-radius:8px;font-size:14px;padding:8px 12px}.cue-bank{margin:0 0 12px}.cue-bank button[aria-pressed=true]{color:var(--bg);background:var(--mint)}.cue-actions span{font-size:14px;color:var(--dim)}.cue [data-cue-apply]{background:var(--mint);color:var(--bg)}@media(max-width:600px){.cue-track{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}.cue-track strong,.cue-actions strong{grid-column:1/-1;flex-basis:100%}.cue-actions button{flex:1 1 auto}}\n")
 }
