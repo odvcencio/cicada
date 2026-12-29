@@ -104,7 +104,13 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
     let path = target[..mark]
     var window: Selection
     let page = text.Equal(path, b"/")
-    let audio = text.Equal(path, b"/play.wav") || text.Equal(path, b"/preview.wav") || text.Equal(path, b"/export.wav")
+    var phones: schedule.Mix
+    let cue = text.Equal(path, b"/cue.wav")
+    if cue && mark == target.len {
+        Problem(fd, 400, b"A cue mix requires the current revision and one level per track.\n")
+        return ByteSpan.{  }
+    }
+    let audio = cue || text.Equal(path, b"/play.wav") || text.Equal(path, b"/preview.wav") || text.Equal(path, b"/export.wav")
     if mark < target.len {
         let query = target[mark + 1..]
         let split = web.Find(query, 0, 38)
@@ -113,7 +119,12 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
             Problem(fd, status, b"Invalid or stale revision. Reload the score.\n")
             return ByteSpan.{  }
         }
-        if split < query.len && ((!page && !audio) || !select_frames(query[split + 1..], file.Frames, page, &mut window)) {
+        if cue {
+            if split >= query.len || !cue_request(query[split + 1..], file.Frames, &mut window, &mut phones) {
+                Problem(fd, 400, b"Invalid cue selection, levels or mute mask.\n")
+                return ByteSpan.{  }
+            }
+        } else if split < query.len && ((!page && !audio) || !select_frames(query[split + 1..], file.Frames, page, &mut window)) {
             Problem(fd, 400, b"Invalid selection. Use an increasing frame range or whole bars within the score.\n")
             return ByteSpan.{  }
         }
@@ -152,7 +163,8 @@ func GetScore(fd: i32, req: []u8, msg: &web.Message, origin: []u8, file: &ScoreF
             var span = waveHeader(fd, size, download, web.Header(req, msg.headers, b"Range"), true)
             span.Start = window.Start
             span.Stop = window.Stop
-            span.Playback = playback
+            span.Playback = playback || cue
+            span.Monitor = phones
             return span
         }
         Problem(fd, 404, b"")

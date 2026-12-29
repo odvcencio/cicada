@@ -5,6 +5,8 @@ pkg cicada.schedule
 struct Mix {
     Mutes: u32,
     Solos: u32,
+    Cue: bool,
+    Levels: [32]u64,
 }
 
 var session_mix: Mix
@@ -15,6 +17,13 @@ func CurrentMix() -> Mix {
 
 func SetMix(value: Mix) {
     session_mix = value
+}
+
+func CueLevel(track: usize) -> f32 {
+    if !session_mix.Cue || track >= session_mix.Levels.len {
+        return 1.0
+    }
+    return (session_mix.Levels[track] as f32) / 100.0
 }
 
 func ScoreMuted(track: usize) -> bool {

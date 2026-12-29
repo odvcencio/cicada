@@ -30,7 +30,7 @@ func select_frames(query: []u8, frames: usize, page: bool, window: &mut Selectio
         }
         let name = query[pos..eq].as_str()
         let number = text.ParseU64(query[eq + 1..end])
-        if number.is_none() || number.val.val > frames as u64 {
+        if number.is_none() || number.val.consumed != end - eq - 1 || number.val.val > frames as u64 {
             return false
         }
         let n = number.val.val as usize

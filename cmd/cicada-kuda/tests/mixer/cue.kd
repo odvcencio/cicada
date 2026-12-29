@@ -1,0 +1,35 @@
+// A headphone mix is isolated from the current solo, export and history.
+pkg mixertest
+
+import std.text
+
+func cue_session(full: []u8, drums: []u8) -> i32 uses /net:rw {
+    let invalid: [10][]u8 = [b"/cue.wav", b"/cue.wav?r=2", b"/cue.wav?r=2&levels=1,2&mutes=0", b"/cue.wav?r=2&levels=1,2,3,4&mutes=0", b"/cue.wav?r=2&levels=100,,0&mutes=0", b"/cue.wav?r=2&levels=1,101,0&mutes=0", b"/cue.wav?r=2&levels=1,2,3&mutes=8", b"/cue.wav?r=2&levels=1,2,3&mutes=1&mutes=2", b"/cue.wav?r=2&start=0bad&end=128&levels=1,2,3&mutes=1", b"/export.wav?r=2&levels=1,2,3&mutes=1"]
+    for path in invalid {
+        if !send(path, b"", 400) {
+            return 41
+        }
+    }
+    if !send(b"/cue.wav?r=1&levels=100,100,100&mutes=0", b"", 409) {
+        return 42
+    }
+    if !wave(b"/cue.wav?r=2&start=1024&end=2048&levels=100,100,100&mutes=0") || !text.Equal(full, decoded[..used]) {
+        return 43
+    }
+    if !wave(b"/cue.wav?r=2&start=1024&end=2048&levels=100,100,100&mutes=6") || !text.Equal(drums, decoded[..used]) {
+        return 44
+    }
+    if !wave(b"/cue.wav?r=2&start=1024&end=2048&levels=0,100,100&mutes=6") || !quiet() {
+        return 45
+    }
+    if !wave(b"/cue.wav?r=2&start=1024&end=2048&levels=50,0,0&mutes=0") || quiet() || text.Equal(drums, decoded[..used]) {
+        return 46
+    }
+    if !wave(b"/export.wav?r=2&start=1024&end=2048") || !text.Equal(drums, decoded[..used]) {
+        return 47
+    }
+    if !send(b"/api/v1/score", b"", 200) || !contains("\"revision\":2") || !contains("\"solo\":true") || !contains("\"can_undo\":false") {
+        return 48
+    }
+    return 0
+}

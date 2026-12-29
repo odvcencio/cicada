@@ -3,6 +3,7 @@ pkg cicada.studio
 import (
     cicada.audio
     cicada.clip
+    cicada.schedule
     request
     std.http
     std.text
@@ -200,6 +201,7 @@ struct ByteSpan {
     Stop: usize,
     Playback: bool,
     Measure: bool,
+    Monitor: schedule.Mix,
 }
 
 func ByteRange(value: []u8, size: usize) -> ByteSpan {

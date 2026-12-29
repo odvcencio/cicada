@@ -218,6 +218,14 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
         mix_page(fd, basename(session.Path))
         return
     }
+    // The listener serves only immutable assets during a stream. Restore
+    // the main mix and invalidate cue pages even on a failed socket write.
+    let main_mix = schedule.CurrentMix()
+    if span.Monitor.Cue {
+        schedule.SetMix(span.Monitor)
+        engine.ResetRange()
+    }
+    defer finish_cue(span.Monitor.Cue, main_mix)
     let opts = engine.Defaults()
     var at = span.first
     while at < span.end {
@@ -243,6 +251,13 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
         if at < span.end {
             studio.ServeAssets(listener)
         }
+    }
+}
+
+func finish_cue(enabled: bool, mix: schedule.Mix) {
+    if enabled {
+        schedule.SetMix(mix)
+        engine.ResetRange()
     }
 }
 

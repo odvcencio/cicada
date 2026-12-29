@@ -1,0 +1,48 @@
+// Each request carries its own headphone mix. It has no editor state,
+// so a second tab cannot change the first tab's mix or the score export.
+pkg cicada.studio
+
+import (
+    cicada.schedule
+    std.text
+    x.web
+)
+
+func cue_request(query: []u8, frames: usize, window: &mut Selection, mix: &mut schedule.Mix) -> bool {
+    let tracks = schedule.Tracks()
+    if tracks == 0 || tracks > 32 {
+        return false
+    }
+    var pos = 0usize
+    if !query.as_str().starts_with("levels=") {
+        let middle = web.Find(query, 0, 38)
+        if middle >= query.len {
+            return false
+        }
+        let end = web.Find(query, middle + 1, 38)
+        if end >= query.len || !select_frames(query[..end], frames, false, window) {
+            return false
+        }
+        pos = end + 1
+    }
+    let end = web.Find(query, pos, 38)
+    if end >= query.len || !query[pos..end].as_str().starts_with("levels=") || !query[end + 1..].as_str().starts_with("mutes=") {
+        return false
+    }
+    let count = text.ParseUintList(query[pos + 7..end], 44, mix.Levels[..]) ?? 0
+    let muted = frame_number(query[end + 7..])
+    if muted.is_none() || count != tracks || (muted.val as u64) >= (1u64 << (tracks as u32)) {
+        return false
+    }
+    mix.Mutes = muted.val as u32
+    for track in 0..count {
+        if mix.Levels[track] > 100 {
+            return false
+        }
+        if mix.Levels[track] == 0 {
+            mix.Mutes |= 1u32 << (track as u32)
+        }
+    }
+    mix.Cue = true
+    return true
+}

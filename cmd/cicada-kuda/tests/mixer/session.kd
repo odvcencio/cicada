@@ -6,9 +6,9 @@ import (
     x.web
 )
 
-var reply: [32768]u8
+var reply: [65536]u8
 
-var decoded: [32768]u8
+var decoded: [65536]u8
 
 var message: web.Message
 
@@ -97,6 +97,10 @@ func session() -> i32 uses /net:rw {
     }
     if !post(b"revision=1&action=reset_mix", 409) || !send(b"/measure?r=1", b"", 409) || !send(b"/export.wav?r=1&start=1024&end=2048", b"", 409) {
         return 26
+    }
+    let cue = cue_session(full, drums)
+    if cue != 0 {
+        return cue
     }
     // A failed source transaction rebuilds the old schedule. Its mix survives.
     if !post(b"revision=2&action=apply&source=tempo+999", 422) || !contains("\"solo\":true") || !contains("\"can_undo\":false") || !wave(b"/preview.wav?r=2&start=1024&end=2048") || !text.Equal(drums[..], decoded[..used]) {
