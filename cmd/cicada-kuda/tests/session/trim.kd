@@ -1,0 +1,212 @@
+// PORT --trim uses a fresh, read-only Studio running First Song. Only the
+// synthetic takes are audible in the exported windows.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.json
+    std.text
+    x.web
+)
+
+func json_field(src: []u8, key: []u8) -> []u8 {
+    let span = json.Field(src, key) ?? json.JsonSpan.{  }
+    return src[span.start..span.end]
+}
+
+// Inspect the requested track's own take. An event or a different take
+// with the same start or end must not satisfy a timeline assertion.
+func clip_fields(path: []u8, rev: str, track: usize, start: str, end: str, first: str, last: str) -> bool uses /net:rw {
+    if !send(path, b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [16384]u8
+    let n = web.Unchunk(body(), page[..])
+    if n > page.len || json_field(page[..n], b"revision").as_str() != rev {
+        return false
+    }
+    let tracks = json_field(page[..n], b"tracks")
+    var pos = 1usize
+    for i in 0..track + 1 {
+        let span = json.ReadValue(tracks, pos) ?? json.JsonSpan.{  }
+        if span.end == 0 {
+            return false
+        }
+        if i == track {
+            let take = json_field(tracks[span.start..span.end], b"take")
+            if json_field(take, b"start").as_str() != start || json_field(take, b"end").as_str() != end || json_field(take, b"trim_in").as_str() != first || json_field(take, b"trim_out").as_str() != last {
+                return false
+            }
+            if track == 4 {
+                return json_field(take, b"punch_length").as_str() == "4800" && json_field(take, b"punch_over").as_str() == "\"take1\""
+            }
+            return json_field(take, b"punch_over").len == 0 && json_field(take, b"punch_length").len == 0
+        }
+        pos = json.SkipWs(tracks, span.end) + 1
+    }
+    return false
+}
+
+func trim_refusals() -> bool uses /net:rw {
+    let malformed: [5][]u8 = [b"action=trim&revision=2&track=3&out=8800", b"action=trim&revision=2&track=3&in=10", b"action=trim&revision=2&in=10&out=8800", b"action=trim&revision=2&track=3&in=10&in=11&out=8800", b"action=trim&revision=2&track=3&in=10&out=8800&at=1&at=2"]
+    for form in malformed {
+        if !send(b"/api/v1/score", form, 400) {
+            return false
+        }
+    }
+    let invalid: [4][]u8 = [b"action=trim&revision=2&track=1&in=10&out=8800", b"action=trim&revision=2&track=3&in=10&out=10", b"action=trim&revision=2&track=3&in=11&out=10", b"action=trim&revision=2&track=3&in=10&out=8821"]
+    for form in invalid {
+        if !state(form, 422, b"2", b"true", b"false") {
+            return false
+        }
+    }
+    return state(b"action=trim&revision=1&track=3&in=10&out=8800", 409, b"2", b"true", b"false")
+}
+
+func pcm24(pcm: []u8, i: usize) -> i32 {
+    let raw = (pcm[i] as i32) | ((pcm[i + 1] as i32) << 8) | ((pcm[i + 2] as i32) << 16)
+    if raw >= 8388608 {
+        return raw - 16777216
+    }
+    return raw
+}
+
+// Check signed stereo PCM24, allowing one step of dither on silence.
+func frame_sign(pcm: []u8, offset: usize, sign: i32) -> bool {
+    for channel in 0..2 {
+        let value = pcm24(pcm, offset + channel * 3)
+        if sign == 0 {
+            if value < -1 || value > 1 {
+                return false
+            }
+        } else if sign * value < 65536 {
+            return false
+        }
+    }
+    return true
+}
+
+func trim_edges() -> bool uses /net:rw {
+    if !send(b"/export.wav?r=6&start=96000&end=96002", b"", 200) || body().len != 56 || !frame_sign(body(), 44, 0) || !frame_sign(body(), 50, -1) {
+        return false
+    }
+    return send(b"/export.wav?r=6&start=105568&end=105570", b"", 200) && body().len == 56 && frame_sign(body(), 44, 1) && frame_sign(body(), 50, 0)
+}
+
+// Each slice has a 44-byte RIFF header and 4,802 stereo PCM24 frames.
+// Keep one guard frame on either side of [97000, 101800).
+func punch_session(original: []u8) -> i32 uses /net:rw {
+    var before: [28856]u8
+    var solo: [28856]u8
+    if !send(b"/export.wav?r=6&start=96999&end=101801", b"", 200) || text.Put(before, 0, body()) != before.len {
+        return 101
+    }
+    // A different recording. Negative guards expose either trim endpoint
+    // slipping into the constant positive interval during resampling.
+    var data: [17684]u8
+    if !wav.Header(data, 1, 44100) {
+        return 102
+    }
+    for i in 0..8820 {
+        var sample: i16 = -12000
+        if i >= 12 && i < 4422 {
+            sample = 12000
+        }
+        if !wav.Sample(data[44..], i, sample) {
+            return 102
+        }
+    }
+    let punch = b"/api/v1/takes?r=6&at=97000&in=12&out=4422&length=4800&over=3"
+    if !exchange(b"/api/v1/takes?r=6&at=97000&in=12&out=4422&length=4800&over=3&over=3", data, b"audio/wav", 400, true) {
+        return 103
+    }
+    // The target must be a recording, and touching its exclusive end
+    // is not overlap. Reject invalid placements before reading the body.
+    let invalid: [3][]u8 = [b"/api/v1/takes?r=6&at=97000&in=12&out=4422&length=0&over=3", b"/api/v1/takes?r=6&at=97000&in=12&out=4422&length=4800&over=1", b"/api/v1/takes?r=6&at=105569&in=12&out=4422&length=4800&over=3"]
+    for path in invalid {
+        if !exchange(path, data, b"audio/wav", 422, true) {
+            return 103
+        }
+    }
+    if !exchange(punch, data, b"audio/wav", 200, false) || !field(b"revision", b"7") || !exchange(punch, data, b"audio/wav", 409, true) || !original_take(7, original) {
+        return 104
+    }
+    if !clip_fields(b"/api/v1/timeline?r=7", "7", 4, "97000", "101800", "12", "4422") {
+        return 105
+    }
+    if !state(b"revision=7&action=solo&track=4", 200, b"8", b"true", b"false") || !send(b"/export.wav?r=8&start=96999&end=101801", b"", 200) || text.Put(solo, 0, body()) != solo.len {
+        return 106
+    }
+    let stop = solo.len - 6
+    if !frame_sign(solo, 44, 0) || !frame_sign(solo, stop, 0) {
+        return 107
+    }
+    // A constant source stays constant to within two dither steps. This
+    // detects even fractional interpolation past the exclusive out point.
+    let level = pcm24(solo, 50)
+    if level < 65536 {
+        return 108
+    }
+    for i in 0..9600 {
+        let sample = pcm24(solo, 50 + 3 * i)
+        if sample < level - 2 || sample > level + 2 {
+            return 108
+        }
+    }
+    // Solo both. Only the replacement should reach the mix in the window.
+    if !state(b"revision=8&action=solo&track=3", 200, b"9", b"true", b"false") || !send(b"/export.wav?r=9&start=96999&end=101801", b"", 200) || body().len != before.len {
+        return 109
+    }
+    let mix = body()
+    if !text.Equal(mix[44..50], before[44..50]) || !text.Equal(mix[50..stop], solo[50..stop]) || !text.Equal(mix[stop..], before[stop..]) {
+        return 110
+    }
+    if !state(b"revision=9&action=mute&track=4", 200, b"10", b"true", b"false") || !wave(b"/export.wav?r=10&start=96999&end=101801", before) {
+        return 111
+    }
+    // Extending the source range cannot extend the punch beyond its
+    // project-frame cap. The original must still be downloadable intact.
+    if !state(b"action=trim&revision=10&track=4&in=12&out=8800", 200, b"11", b"true", b"false") || !clip_fields(b"/api/v1/timeline?r=11", "11", 4, "97000", "101800", "12", "8800") || !original_take(11, original) {
+        return 112
+    }
+    if !state(b"revision=11&action=solo&track=4", 200, b"12", b"true", b"false") || !send(b"/export.wav?r=12&start=101799&end=101801", b"", 200) || body().len != 56 || !frame_sign(body(), 44, 1) || !frame_sign(body(), 50, 0) {
+        return 113
+    }
+    return 0
+}
+
+func trim_session(initial: []u8) -> i32 uses /net:rw {
+    if !field(b"writable", b"false") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), initial) {
+        return 87
+    }
+    var source: [17684]u8
+    if !take_fixture(source) || !exchange(b"/api/v1/takes?r=1&at=96000", source, b"audio/wav", 200, false) || !field(b"revision", b"2") {
+        return 88
+    }
+    if !clip_fields(b"/api/v1/timeline?r=2", "2", 3, "96000", "105600", "0", "8820") || !placed_score() {
+        return 89
+    }
+    var saved: [8192]u8
+    let n = text.Put(saved, 0, body())
+    if n > saved.len || !trim_refusals() || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), saved[..n]) {
+        return 90
+    }
+    if !state(b"action=trim&revision=2&track=3&at=96001&in=10&out=8800", 200, b"3", b"true", b"false") || !state(b"action=trim&revision=3&track=3&in=10&out=8800", 200, b"3", b"true", b"false") {
+        return 91
+    }
+    // 8,790 source frames at 44.1 kHz cover ceil(8790 * 160 / 147)
+    // project frames, ending just before 96001 + 9568 = 105569.
+    if !clip_fields(b"/api/v1/timeline?r=3", "3", 3, "96001", "105569", "10", "8800") || !original_take(3, source) {
+        return 92
+    }
+    if !state(b"revision=3&action=undo", 200, b"4", b"true", b"true") || !send(b"/score.cicada", b"", 200) || !text.Equal(body(), saved[..n]) || !original_take(4, source) {
+        return 93
+    }
+    if !state(b"revision=4&action=redo", 200, b"5", b"true", b"false") || !clip_fields(b"/api/v1/timeline?r=5", "5", 3, "96001", "105569", "10", "8800") || !original_take(5, source) {
+        return 94
+    }
+    if !state(b"revision=5&action=solo&track=3", 200, b"6", b"true", b"false") || !trim_edges() {
+        return 95
+    }
+    return punch_session(source)
+}

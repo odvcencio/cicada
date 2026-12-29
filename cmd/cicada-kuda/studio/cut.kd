@@ -1,0 +1,99 @@
+// Both a revisioned form edit and a new upload can select points on
+// the source clock. Only the timeline position uses the project clock.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    cicada.schedule
+    std.text
+    x.web
+)
+
+const AddTake: u32 = 11
+
+const TrimTake: u32 = 12
+
+struct Cut {
+    First: usize,
+    Last: usize,
+    At: usize,
+    HasFirst: bool,
+    HasLast: bool,
+    HasAt: bool,
+}
+
+func frame_number(value: []u8) -> ?usize {
+    let n = text.ParseU64(value)
+    if n.is_none() || n.val.consumed != value.len || n.val.val > 4294967295u64 {
+        return none
+    }
+    return some(n.val.val as usize)
+}
+
+func cut_field(cut: &mut Cut, key: str, n: usize) -> bool {
+    if key == "in" && !cut.HasFirst {
+        cut.First = n
+        cut.HasFirst = true
+        return true
+    }
+    if key == "out" && !cut.HasLast {
+        cut.Last = n
+        cut.HasLast = true
+        return true
+    }
+    if key == "at" && !cut.HasAt {
+        cut.At = n
+        cut.HasAt = true
+        return true
+    }
+    return false
+}
+
+func placement_fields(query: []u8, frames: usize) -> Placement {
+    let bad = Placement.{ Status: 400 }
+    let invalid = Placement.{ Status: 422 }
+    var place: Placement
+    var pos = 0usize
+    while pos < query.len {
+        let end = web.Find(query, pos, 38)
+        let eq = pos + web.Find(query[pos..end], 0, 61)
+        if eq >= end || end + 1 == query.len {
+            return bad
+        }
+        let key = query[pos..eq].as_str()
+        let n = frame_number(query[eq + 1..end])
+        if n.is_none() {
+            return bad
+        }
+        if key == "length" && place.Length == 0 {
+            if n.val == 0 {
+                return invalid
+            }
+            place.Length = n.val
+        } else if key == "over" && !place.Replace {
+            place.Replace = true
+            place.Target = n.val
+        } else if !cut_field(&mut place.Cut, key, n.val) {
+            return bad
+        }
+        pos = end + 1
+    }
+    if !place.Cut.HasAt || place.Cut.HasFirst != place.Cut.HasLast || (place.Length > 0 && !place.Cut.HasFirst) || (place.Replace && place.Length == 0) {
+        return bad
+    }
+    let at = place.Cut.At
+    if frames == 0 || at > frames || place.Length > frames - at {
+        return invalid
+    }
+    if place.Cut.HasFirst && (place.Cut.First >= place.Cut.Last || place.Cut.Last > 16000000) {
+        return invalid
+    }
+    if place.Replace {
+        let track = place.Target
+        if track >= schedule.Tracks() || schedule.TakeHash(track) == "" || engine.TakeStart(track, 48000) >= at + place.Length || engine.TakeStop(track, 48000) <= at {
+            return invalid
+        }
+    }
+    place.Status = 200
+    return place
+}

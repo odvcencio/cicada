@@ -11,7 +11,10 @@ import (
 
 struct Placement {
     Status: usize,
-    Frame: usize,
+    Cut: Cut,
+    Length: usize,
+    Target: usize,
+    Replace: bool,
 }
 
 func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> Placement {
@@ -70,14 +73,7 @@ func TakeRequest(req: []u8, head: &web.Message, origin: []u8, frames: usize) -> 
     if revision != 200 {
         return Placement.{ Status: revision }
     }
-    let at = text.ParseU64(path[split + 4..])
-    if at.is_none() || at.val.consumed != path.len - split - 4 {
-        return bad
-    }
-    if frames == 0 || at.val.val > (frames as u64) {
-        return Placement.{ Status: 422 }
-    }
-    return Placement.{ Status: 200, Frame: at.val.val as usize }
+    return placement_fields(path[split + 1..], frames)
 }
 
 // Expose original audio only while it is referenced by the active score.

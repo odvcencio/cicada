@@ -65,7 +65,7 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
             reason = "the score has changed. Download the take before reloading"
         }
         if place.Status == 422 {
-            reason = "choose a frame inside a playable score"
+            reason = "check the take range and choose an overlapping recorded track for punch-in"
         }
         if place.Status == 413 {
             reason = "recording exceeds 16 million frames"
@@ -84,9 +84,18 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
         return
     }
     let data = source[message.body..message.used]
-    if takes.InputRate(data) == 0 {
+    let rate = takes.InputRate(data)
+    if rate == 0 {
         studio.ScoreState(fd, &session.File, 422, "expected a mono 16-bit recorder WAV up to five minutes")
         return
+    }
+    if place.Cut.HasLast {
+        let width = place.Cut.Last - place.Cut.First
+        let available = ((width as u64) * 48000 + (rate as u64) - 1) / (rate as u64)
+        if place.Cut.Last > (data.len - 44) / 2 || available < (place.Length as u64) {
+            studio.ScoreState(fd, &session.File, 422, "recording does not cover the requested frames")
+            return
+        }
     }
     let mark = takes.Mark()
     let hash = takes.Store(data)
@@ -95,18 +104,34 @@ func place_take(fd: i32, head: &web.Message, origin: []u8, session: &mut Session
         return
     }
     var name: [16]u8
-    var extra: [256]u8
+    var extra: [4096]u8
     let len = new_lane(name[..])
     var n = text.Put(extra[..], 0, b"\ntrack ")
     n = text.Put(extra[..], n, name[..len])
     n = text.Put(extra[..], n, b" audio {\n  take = \"")
     n = text.Put(extra[..], n, hash.bytes())
     n = text.Put(extra[..], n, b"\"\n  at = ")
-    let digits = text.FormatU64(place.Frame as u64, extra[n..]) ?? b""
-    n += digits.len
-    n = text.Put(extra[..], n, b"frames\n  level = 0dB\n}\n")
+    n = frame_literal(extra[..], n, place.Cut.At)
+    if place.Cut.HasFirst {
+        n = trim_literals(extra[..], n, place.Cut.First, place.Cut.Last)
+    }
+    if place.Length > 0 {
+        n = text.Put(extra[..], n, b"\n  punch_length = ")
+        n = frame_literal(extra[..], n, place.Length)
+    }
+    if place.Replace {
+        n = text.Put(extra[..], n, b"\n  punch_over = \"")
+        n = text.Put(extra[..], n, schedule.Name(place.Target).bytes())
+        n = text.Put(extra[..], n, b"\"")
+    }
+    n = text.Put(extra[..], n, b"\n  level = 0dB\n}\n")
+    if n > extra.len {
+        takes.Rewind(mark)
+        studio.ScoreState(fd, &session.File, 413, "recording track name too long")
+        return
+    }
     let revision = editor.Revision()
-    let action = studio.Action.{ Op: 6, JSON: true, Revision: revision }
+    let action = studio.Action.{ Op: studio.AddTake, JSON: true, Revision: revision }
     change_score(fd, &action, extra[..n], session)
     if editor.Revision() == revision {
         takes.Rewind(mark)

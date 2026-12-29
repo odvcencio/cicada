@@ -1,0 +1,109 @@
+// Trim and move only the literal frame values on this track. Snapshot the
+// result once so the edit, including insertion of both bounds, has one undo.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    cicada.takes
+    std.text
+)
+
+func frame_literal(mut dst: []mut u8, at: usize, value: usize) -> usize {
+    if at > dst.len {
+        return at
+    }
+    let digits = text.FormatU64(value as u64, dst[at..]) ?? b""
+    if digits.len == 0 {
+        return dst.len + 1
+    }
+    return text.Put(dst, at + digits.len, b"frames")
+}
+
+func trim_literals(mut dst: []mut u8, at: usize, first: usize, last: usize) -> usize {
+    var n = text.Put(dst, at, b"\n  trim_in = ")
+    n = frame_literal(dst, n, first)
+    n = text.Put(dst, n, b"\n  trim_out = ")
+    return frame_literal(dst, n, last)
+}
+
+struct FrameEdit {
+    Start: usize,
+    End: usize,
+    Value: usize,
+}
+
+func prepare_trim(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if action.Revision != editor.Revision() {
+        return "stale revision"
+    }
+    let track = action.Track
+    if file.Size == 0 || track >= schedule.Tracks() || schedule.TakeHash(track) == "" {
+        return "choose a recorded track in a playable score"
+    }
+    let pos = schedule.TakeSettings(track)
+    let src = editor.Source()
+    if pos.Inherited || pos.NameEnd > src.len || pos.NameStart >= pos.NameEnd || src[pos.NameStart..pos.NameEnd].as_str() != schedule.Name(track) || pos.HashEnd > src.len {
+        return "edit this take in its defining score or preset"
+    }
+    let first = action.Cut.First
+    let last = action.Cut.Last
+    if first >= last || last > takes.PCM(schedule.TakeHash(track)).len / 2 {
+        return "the source range must be nonempty and inside the original recording"
+    }
+    var at = pos.At
+    if action.Cut.HasAt {
+        at = action.Cut.At
+        if at > file.Frames {
+            return "choose a start within the score"
+        }
+    }
+    // Settings can occur in any order with comments between them.
+    var fields: [3]FrameEdit
+    fields[0] = FrameEdit.{ Start: pos.AtStart, End: pos.AtEnd, Value: at }
+    var count = 1usize
+    let changed = first != engine.TakeIn(track) || last != engine.TakeOut(track)
+    if changed && pos.InEnd > 0 {
+        fields[1] = FrameEdit.{ Start: pos.InStart, End: pos.InEnd, Value: first }
+        fields[2] = FrameEdit.{ Start: pos.OutStart, End: pos.OutEnd, Value: last }
+        count = 3
+        for i in 1..count {
+            var j = i
+            while j > 0 && fields[j].Start < fields[j - 1].Start {
+                let old = fields[j - 1]
+                fields[j - 1] = fields[j]
+                fields[j] = old
+                j -= 1
+            }
+        }
+    }
+    if !changed && at == pos.At {
+        if !editor.Splice(action.Revision, 0, 0, b"") {
+            return editor.Error()
+        }
+        return ""
+    }
+    let begin = fields[0].Start
+    var cursor = begin
+    // The request has been decoded. Use the idle output buffer for the
+    // settings and all untouched bytes between the first and last change.
+    var n = 0usize
+    for i in 0..count {
+        let f = fields[i]
+        if f.Start < cursor || f.End <= f.Start || f.End > src.len {
+            return "recording settings are outside this score"
+        }
+        n = text.Put(result[..], n, src[cursor..f.Start])
+        n = frame_literal(result[..], n, f.Value)
+        cursor = f.End
+    }
+    if changed && pos.InEnd == 0 {
+        n = trim_literals(result[..], n, first, last)
+    }
+    if !editor.Splice(action.Revision, begin, cursor, result[..n]) {
+        return editor.Error()
+    }
+    return ""
+}

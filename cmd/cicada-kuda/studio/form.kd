@@ -13,6 +13,7 @@ struct Action {
     Size: usize,
     Track: usize,
     Window: Selection,
+    Cut: Cut,
     Op: u32,
     JSON: bool,
 }
@@ -129,13 +130,16 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"format") {
                     action.Op = 5
                 }
+                if text.Equal(digits[..n], b"trim") {
+                    action.Op = TrimTake
+                }
                 if action.Op == 0 { action.Op = mix_op(digits[..n].as_str()) }
                 if action.Op == 0 {
                     return 400
                 }
             } else if text.Equal(key[..k], b"track") && !have_track {
                 let track = text.ParseU64(digits[..n])
-                if track.is_none() || track.val.val >= 32 { return 400 }
+                if track.is_none() || track.val.consumed != n || track.val.val >= 32 { return 400 }
                 action.Track = track.val.val as usize
                 have_track = true
             } else if text.Equal(key[..k], b"revision") && action.Revision == 0 {
@@ -147,12 +151,20 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 }
                 action.Revision = num.val
             } else {
-                return 400
+                let frame = frame_number(digits[..n])
+                if frame.is_none() || !cut_field(&mut action.Cut, key[..k].as_str(), frame.val) {
+                    return 400
+                }
             }
         }
         pos = end + 1
     }
-    if have_track != (IsMixAction(action.Op) && action.Op != reset_mix) || (action.Window.Stop != 0 && !IsMixAction(action.Op)) {
+    let trim = action.Op == TrimTake
+    if trim != action.Cut.HasFirst || trim != action.Cut.HasLast || (action.Cut.HasAt && !trim) {
+        return 400
+    }
+    let needs_track = trim || (IsMixAction(action.Op) && action.Op != reset_mix)
+    if have_track != needs_track || (action.Window.Stop != 0 && !IsMixAction(action.Op)) {
         return 400
     }
     if action.Op == 0 || action.Revision == 0 || source != (action.Op == 1 || action.Op == 5) {

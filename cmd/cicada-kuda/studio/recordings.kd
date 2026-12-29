@@ -114,6 +114,18 @@ func take_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
     w.WriteU64(takes.Rate(hash) as u64)
     w.Write(b",\"source_frames\":")
     w.WriteU64((takes.PCM(hash).len / 2) as u64)
+    w.Write(b",\"trim_in\":")
+    w.WriteU64(engine.TakeIn(track) as u64)
+    w.Write(b",\"trim_out\":")
+    w.WriteU64(engine.TakeOut(track) as u64)
+    if schedule.PunchLength(track) != 0 {
+        w.Write(b",\"punch_length\":")
+        w.WriteU64(schedule.PunchLength(track) as u64)
+    }
+    if schedule.PunchTarget(track) != "" {
+        w.Write(b",\"punch_over\":")
+        timeline_string(w, schedule.PunchTarget(track))
+    }
     w.WriteByte(125)
 }
 
