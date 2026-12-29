@@ -131,10 +131,24 @@ export also work with scripts disabled.
    different devices, then press **Use both cues**. If output selection
    is unavailable, use one mix at a time on the system output.
 
-Both cues ignore mixer solos and mutes. Score mutes still apply. The
-settings belong to this page and reset on navigation. Exports and other
-listeners keep their own mixes. Studio never sends the live input to the
-headphones.
+Open Studio with `--write` to save both mixes automatically. For
+`main.cicada`, Studio stores track levels, mutes and send curves in
+`main.cicada.cues`. Wait for **Both cues saved** before leaving the page.
+**Reset cue A** or **Reset cue B** restores just that mix to 100% with
+no mutes or automation.
+
+Studio also loads saved cues in read-only sessions. Edits in those
+sessions last until navigation. Reordering tracks preserves their
+mixes. Studio matches the track name, instrument kind and take identity.
+New or renamed tracks start at the default level. A shorter score
+restores only points within its range. A conflicting file stops the save
+and leaves your changes on the page.
+
+Playback starts on the main mix. Choose outputs again after reopening.
+Device IDs and permissions stay out of the cue file. Both cues ignore
+mixer solos and mutes. Score mutes still apply. Cue changes leave the
+score, undo history and exports alone. Studio never sends the live input
+to the headphones.
 
 During a punch or loop, the two backing buffers share the recording
 clock. During ordinary playback the second stream follows the first
@@ -153,8 +167,7 @@ and frame 48,000 with 50%. Over the first second that performer hears
 the track fade from 80% to 40%. The other cue keeps its own curve.
 Apply the cue to hear changes. Each cue holds up to 128 points per
 track and 256 total. The curves follow the project clock through a
-selection and recording pre-roll. They stay in this tab until navigation
-and do not affect the main mix or exports.
+selection and recording pre-roll.
 
 ### Automate track gain
 
@@ -201,13 +214,19 @@ and `send_b`. Add `gain_lane` inside `master` to control the final mix.
 | Latch | The first move starts writing. The last level holds until you stop. This is the default. |
 | Write | Writing starts immediately at the displayed level, even if you never move the fader. |
 
-**Live monitor** prepares three main mixes of the selected passage with
-just this fader at 0%, 100% and 200%. It blends the two nearest renders
-in the browser while you write. Changes between these levels can sound
-different after applying a curve, especially through compression or
-distortion. Select up to two minutes at a time. **Stop monitor** releases
-the three buffers. Changing the playback source or starting an audio
-recording also clears them. This preview needs no microphone.
+**Live monitor** runs fader moves through Studio's native effects at
+normal playback speed. It renders up to 1,024 frames at a time, about
+21 ms at 48 kHz. Fader changes ramp over 64 input frames. You can
+monitor a passage of any length. Audio already queued, effects with
+lookahead and your output device all add delay.
+
+Playback uses the saved mix while the renderer catches up after a seek.
+Starting late in a score can take longer because Studio must rebuild
+the instrument and effect state. Only one live stream owns the renderer
+at a time. If another tab takes over, re-enable **Live monitor**. Use
+**Stop monitor** to return to the saved mix. Changing the playback
+source or starting an audio recording also stops live monitoring.
+Monitoring fader moves needs no microphone.
 
 The recorder uses the player's position plus the selection start.
 A pass accepts up to 2,048 fader readings. Studio simplifies each interval
@@ -715,11 +734,25 @@ vertical bar (`%7C`). For example,
 `points=0:100+24000:50%7C48000:50+72000:100` leaves the original
 curve between the two gestures. Each run needs at least one point.
 
-Studio uses `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
-to render a temporary reference. Read the lane ID from `data-lane` on
-the fader form. Specify the current revision, an explicit range up to
-5,760,000 project frames and a gain of 0, 100 or 200. This request
-leaves the score, undo history and normal playback mix intact.
+For realtime monitoring, request
+`/api/v1/monitor?r=2&lane=0&start=0&end=1024&gain=137&stream=7&first=1`.
+Use the current revision and the fader's `data-lane` ID. The response is
+raw 48 kHz stereo audio in interleaved little-endian float32 pairs.
+Each block contains 1 to 1,024 frames. Use 0 through 200 for a whole
+percentage or 201 for the saved curve. Choose a positive 32-bit stream
+number. Continue with `first=0` and the previous exclusive end as the
+next start. On seek or a displaced stream, start again with `first=1`.
+A stale revision or mismatched continuation returns 409.
+
+For a fixed reference, `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
+accepts a range up to 5,760,000 frames and a gain of 0, 100 or 200.
+
+To save headphone mixes, POST a same-origin form to `/api/v1/cues`
+in a writable Studio. Use `revision` and `version` from the cue panel,
+then `a` and `b` in that order. Each mix contains one comma-separated
+row per track. The row `80:0:0:100:48000:50` means an 80% level, mute
+off, and two frame and percentage pairs. Use the returned 64-character
+version for your next change. Reopen on 409 to load the latest settings.
 
 For a separate cue render, request
 `/cue.wav?r=2&start=0&end=96000&levels=100,80,100&mutes=4` on a
