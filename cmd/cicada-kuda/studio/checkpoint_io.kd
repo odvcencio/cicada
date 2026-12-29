@@ -1,0 +1,224 @@
+// Only the Studio listener publishes snapshots. A new client can interrupt
+// staging between chunks. The old file and the pending position then stay
+// intact until the next idle window.
+pkg cicada.studio
+
+import (
+    std.crypto
+    std.text
+    std.wire
+)
+
+struct CheckpointWrite {
+    Listener: i32,
+    Interrupted: bool,
+}
+
+var check_bytes: [131072]u8
+
+var check_words: [16384]u64
+
+var disk_words: [16384]u64
+
+// One immutable, sealed image may wait across a burst of requests. Only
+// the listener owns its exclusive temporary file and progress cursor.
+struct CheckpointStage {
+    Fd: i32,
+    Synced: bool,
+    Name: str,
+    Written: usize,
+    Size: usize,
+    Saved: [4]usize,
+}
+
+var staging: CheckpointStage
+
+var stage_name: [4096]u8
+
+func CloseCheckpoints() uses /fs:rw {
+    if staging.Name != "" {
+        if !staging.Synced {
+            fs.close(staging.Fd)
+        }
+        fs.unlink(staging.Name)
+    }
+    staging = CheckpointStage.{  }
+}
+
+func client_waiting(w: &mut CheckpointWrite) -> bool uses /net:rw {
+    let sockets: [1]i32 = [w.Listener]
+    let read: [1]u16 = [1]
+    var ready: [1]u16
+    let n = net.poll(sockets, read, ready, 0)
+    w.Interrupted = n.err != 0 || n.val != 0
+    return w.Interrupted
+}
+
+func chunk_end(pos: usize, length: usize) -> usize {
+    if length - pos > check_bytes.len {
+        return pos + check_bytes.len
+    }
+    return length
+}
+
+func seal_history(w: &mut CheckpointWrite, mut data: []mut u8) -> bool uses /net:rw {
+    let stop = data.len - 4
+    var crc = 0u32
+    var pos = 0usize
+    while pos < stop {
+        if client_waiting(w) {
+            return false
+        }
+        let end = chunk_end(pos, stop)
+        crc = crypto.Crc32cUpdate(crc, data[pos..end])
+        pos = end
+    }
+    var out = wire.NewByteWriter(data[stop..])
+    return wire.WriteU32LE(&mut out, crc)
+}
+
+func same_bytes(a: []u8, b: []u8) -> bool {
+    let n = a.len / 8
+    let left = check_words[..n]
+    let right = disk_words[..n]
+    if storage.unpack(left, a) != n * 8 || storage.unpack(right, b) != n * 8 {
+        return false
+    }
+    for i in 0..n {
+        if left[i] != right[i] {
+            return false
+        }
+    }
+    return text.Equal(a[n * 8..], b[n * 8..])
+}
+
+func zero_page(data: []u8) -> bool {
+    let words = check_words[..512]
+    if storage.unpack(words, data) != 4096 {
+        return false
+    }
+    for v in words {
+        if v != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Retain an exact comparison, including the final partial word. A matching
+// header or CRC alone would miss external edits to the previous file.
+func same_history(w: &mut CheckpointWrite, name: str, data: []u8) -> bool uses /fs:ro, /net:rw {
+    let fd = fs.open_ro(name) ?? - 1i32
+    if fd < 0 {
+        return false
+    }
+    defer fs.close(fd)
+    if (fs.fsize(fd) ?? 0u64) != data.len as u64 {
+        return false
+    }
+    var pos = 0usize
+    while pos < data.len {
+        if client_waiting(w) {
+            return false
+        }
+        let end = chunk_end(pos, data.len)
+        let buf = check_bytes[..end - pos]
+        if (fs.pread(fd, pos as u64, buf) ?? 0usize) != buf.len || !same_bytes(buf, data[pos..end]) {
+            return false
+        }
+        pos = end
+    }
+    return (fs.fsize(fd) ?? 0u64) == data.len as u64
+}
+
+// Skip runs of all-zero pages in this newly created file only. Readers
+// still see the same bytes, offsets and checksum on every platform.
+func stage_history(w: &mut CheckpointWrite, data: []u8) -> bool uses /fs:rw, /net:rw {
+    let fd = staging.Fd
+    var pos = staging.Written
+    while pos < data.len {
+        if client_waiting(w) {
+            return false
+        }
+        let end = chunk_end(pos, data.len)
+        var run = pos
+        while pos + 4096 <= end && pos + 4096 < data.len {
+            let next = pos + 4096
+            if zero_page(data[pos..next]) {
+                if pos != run && (fs.pwrite(fd, run as u64, data[run..pos]) ?? 0usize) != pos - run {
+                    return false
+                }
+                run = next
+            }
+            pos = next
+        }
+        if end != run && (fs.pwrite(fd, run as u64, data[run..end]) ?? 0usize) != end - run {
+            return false
+        }
+        pos = end
+        staging.Written = pos
+    }
+    if client_waiting(w) || fs.fsync(fd).err != 0 {
+        return false
+    }
+    fs.close(fd)
+    staging.Synced = true
+    return true
+}
+
+func start_stage(parent: str) -> bool uses /fs:rw, /clock:ro {
+    var prefix = 0usize
+    let scratch = stage_name[..]
+    if parent != "." {
+        prefix = text.Put(scratch, 0, parent.bytes())
+    }
+    if prefix + 44 > scratch.len {
+        return false
+    }
+    let at = text.Put(scratch, prefix, b".cicada-dsp-")
+    let a = text.FmtHexU64(clock.wall_ns() as u64, scratch[at..])
+    let b = text.FmtHexU64(clock.mono_ns() as u64, scratch[at + a..])
+    let name = scratch[..at + a + b].as_str()
+    let fd = fs.open_new(name) ?? - 1i32
+    if fd < 0 {
+        return false
+    }
+    staging.Name = name
+    staging.Fd = fd
+    return true
+}
+
+func write_history(w: &mut CheckpointWrite, data: []u8) -> bool uses /fs:rw, /clock:ro, /net:rw {
+    let name = history.Name
+    if client_waiting(w) {
+        return false
+    }
+    if history.Size == 0 {
+        // Create once, exclusively. Never rename over a new file or
+        // dangling link that appeared since the listener opened.
+        let fd = fs.open_new(name) ?? - 1i32
+        if fd < 0 {
+            return false
+        }
+        defer fs.close(fd)
+        return (fs.pwrite(fd, 0, data) ?? 0usize) == data.len && fs.fsync(fd).err == 0
+    }
+    let parent = sidecar_parent(name)
+    if staging.Name == "" && (!sidecar_regular(name) || !start_stage(parent)) {
+        return false
+    }
+    if !staging.Synced && !stage_history(w, data) {
+        return false
+    }
+    // Recheck both files from byte zero even if verification was
+    // interrupted. Reuse the completed writes but never a stale comparison.
+    let old = history_files[history.Buffer][..history.Size]
+    if !sidecar_regular(staging.Name) || !same_history(w, staging.Name, data) || !sidecar_regular(name) || !same_history(w, name, old) {
+        return false
+    }
+    if client_waiting(w) || fs.rename(staging.Name, name).err != 0 {
+        return false
+    }
+    staging.Name = ""
+    return fs.sync_dir(parent).err == 0
+}

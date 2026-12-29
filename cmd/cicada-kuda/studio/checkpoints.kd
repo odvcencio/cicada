@@ -6,7 +6,6 @@ pkg cicada.studio
 import (
     cicada.engine
     cicada.schedule
-    fileedit
     shimu.audio.wav
     std.crypto
     std.path
@@ -23,6 +22,7 @@ struct Checkpoints {
     Key: [64]u8,
     Saved: [4]usize,
     Wanted: usize,
+    Monitor: bool,
     Buffer: usize,
     Size: usize,
 }
@@ -31,7 +31,7 @@ var history: Checkpoints
 
 var history_name: [4096]u8
 
-// Keep the opened bytes for fileedit's conflict checks. No DSP history
+// Keep the opened bytes for exact conflict checks. No DSP history
 // or disk buffers are allocated on the audio stack.
 var history_files: [2][8388608]u8
 
@@ -109,7 +109,8 @@ func restore_history(src: []u8) -> bool {
     return true
 }
 
-func OpenCheckpoints(name: str, file: &ScoreFile) uses /fs:ro, /io/stderr:wo {
+func OpenCheckpoints(name: str, file: &ScoreFile) uses /fs:rw, /io/stderr:wo {
+    CloseCheckpoints()
     history = Checkpoints.{  }
     if name == "" || file.Size == 0 || file.Linked.len == 0 {
         return
@@ -154,8 +155,8 @@ func checkpoint_current() -> bool {
     return history.Name != "" && history.Generation == schedule.Generation() && engine.HistorySlots() != 0 && engine.HistoryInterval() != 0
 }
 
-func remember_seek(target: usize) {
-    if !checkpoint_current() || target < engine.HistoryInterval() {
+func remember_seek(target: usize, monitor: bool) {
+    if !checkpoint_current() || target < engine.HistoryInterval() || (!monitor && history.Monitor) {
         return
     }
     var best = 0usize
@@ -165,7 +166,15 @@ func remember_seek(target: usize) {
             best = frame
         }
     }
+    // A trailing range may finish after a monitor request was served
+    // between blocks. Preserve the explicit seek across that range.
+    for saved in history.Saved {
+        if saved != 0 && saved >= best && saved <= target {
+            return
+        }
+    }
     if best != 0 {
+        history.Monitor = monitor
         history.Wanted = best
     }
 }
@@ -183,54 +192,29 @@ func remember_range(span: &ByteSpan, file: &ScoreFile, opts: &engine.Options) {
     if span.first > header {
         frame += (span.first - header) / stride
     }
-    remember_seek(frame)
+    remember_seek(frame, false)
 }
 
 func checkpoint_pending() -> bool {
-    if history.Suspended || !checkpoint_current() || history.Wanted == 0 {
-        return false
-    }
-    for frame in history.Saved {
-        if frame == history.Wanted {
-            history.Wanted = 0
-            return false
-        }
-    }
-    return true
+    return history.Wanted != 0 && !history.Suspended && checkpoint_current()
 }
 
 // A session with no explicit seek can still seed the next launch after
 // the listener has finished priming. Never evict a requested position.
 func remember_idle() -> bool {
     if !history.Suspended && checkpoint_current() && history.Saved[0] == 0 {
-        remember_seek(history.Frames * 3 / 4)
+        remember_seek(history.Frames * 3 / 4, false)
         return checkpoint_pending()
     }
     return false
 }
 
-func write_history(data: []u8) -> bool uses /fs:rw, /clock:ro {
-    let name = history.Name
-    if history.Size != 0 {
-        let old = history_files[history.Buffer][..history.Size]
-        return sidecar_regular(name) && fileedit.Replace(name, old, data) == fileedit.Saved
-    }
-    // Exclusive creation protects an intervening file or dangling link.
-    // Interrupted writes are detected by length and checksum on reopen.
-    let opened = fs.open_new(name)
-    if opened.err != 0 {
-        return false
-    }
-    let fd = opened.val
-    defer fs.close(fd)
-    return (fs.pwrite(fd, 0, data) ?? 0usize) == data.len && fs.fsync(fd).err == 0
-}
-
-func save_checkpoint() uses /fs:rw, /clock:ro, /io/stderr:wo {
+func prepare_checkpoint(w: &mut CheckpointWrite) uses /net:rw {
     let frame = history.Wanted
-    history.Wanted = 0
     let slot = (frame / engine.HistoryInterval()) % engine.HistorySlots()
     if engine.HistoryFrame(slot) != frame {
+        history.Wanted = 0
+        history.Monitor = false
         return
     }
     let dst = history_files[1 - history.Buffer][..]
@@ -253,6 +237,9 @@ func save_checkpoint() uses /fs:rw, /clock:ro, /io/stderr:wo {
             break
         }
         if (prior / engine.HistoryInterval()) % engine.HistorySlots() != slot {
+            if client_waiting(w) {
+                return
+            }
             let at = first + i * width
             storage.copy(dst[end..end + width], history_files[history.Buffer][at..at + width])
             saved[count] = prior
@@ -260,8 +247,26 @@ func save_checkpoint() uses /fs:rw, /clock:ro, /io/stderr:wo {
             end += width
         }
     }
-    var crc = wire.NewByteWriter(dst[end..end + 4])
-    if !wire.WriteU32LE(&mut crc, crypto.Crc32cBytes(dst[..end])) || !write_history(dst[..end + 4]) {
+    if seal_history(w, dst[..end + 4]) {
+        staging.Size = end + 4
+        staging.Saved = saved
+    }
+}
+
+func save_checkpoint(listener: i32) uses /fs:rw, /clock:ro, /io/stderr:wo, /net:rw {
+    var w = CheckpointWrite.{ Listener: listener }
+    if staging.Size == 0 {
+        prepare_checkpoint(&mut w)
+        if staging.Size == 0 {
+            return
+        }
+    }
+    let dst = history_files[1 - history.Buffer][..staging.Size]
+    if !write_history(&mut w, dst) {
+        if w.Interrupted {
+            return
+        }
+        CloseCheckpoints()
         history.Name = ""
         eprintln("cicada: checkpoint save failed or file changed, keeping in-memory seeks")
         return
@@ -270,6 +275,9 @@ func save_checkpoint() uses /fs:rw, /clock:ro, /io/stderr:wo {
         eprintln("cicada: checkpoint saved")
     }
     history.Buffer = 1 - history.Buffer
-    history.Size = end + 4
-    history.Saved = saved
+    history.Size = staging.Size
+    history.Saved = staging.Saved
+    CloseCheckpoints()
+    history.Wanted = 0
+    history.Monitor = false
 }

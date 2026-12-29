@@ -254,6 +254,7 @@ func open_score(data: []u8, path: str, port: u16, write: bool, checkpoint: str) 
     disk_state(&mut session)
     studio.OpenCues(path, write)
     studio.OpenCheckpoints(checkpoint, &session.File)
+    defer studio.CloseCheckpoints()
     var listener: studio.Listener
     let err = studio.Listen(port, &mut listener)
     if err != 0 {

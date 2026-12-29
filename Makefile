@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := c7d861fe7e3611a862956bcbf3ccc8c90983934c
+KUDA_COMPILER_REV := 0032f14e6a7bda07226d5bb0b4bca764db742663
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -512,19 +512,28 @@ test-kuda-studio: build-kuda
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --reopen-takes "$$tmp/main.cicada"; \
 	stop_studio; \
 	./build/cicada-kuda render examples/first-song/main.cicada -o "$$tmp/seek.wav" >/dev/null; \
-	for state in cold restored damaged; do \
+	for state in cold restored extended damaged; do \
 		start_studio ./build/cicada-kuda examples/first-song/main.cicada --checkpoint "$$tmp/seek.dsp"; \
-		if [ "$$state" = restored ]; then grep -q 'checkpoint restored' "$$log"; \
+		if [ "$$state" = restored ] || [ "$$state" = extended ]; then grep -q 'checkpoint restored' "$$log"; \
 		elif grep -q 'checkpoint restored' "$$log"; then exit 1; fi; \
 		"$$tmp/session" "$(STUDIO_TEST_PORT)" --seek "$$tmp/seek.wav"; \
-		if [ "$$state" = cold ]; then \
+		if [ "$$state" = restored ]; then \
+			size=$$(wc -c < "$$tmp/seek.dsp"); \
+			"$$tmp/session" "$(STUDIO_TEST_PORT)" --seek-back "$$tmp/seek.wav"; \
+			i=0; while [ "$$(wc -c < "$$tmp/seek.dsp")" -le "$$size" ]; do \
+				if [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
+				i=$$((i+1)); sleep 0.05; \
+			done; \
+		elif [ "$$state" = extended ]; then \
+			"$$tmp/session" "$(STUDIO_TEST_PORT)" --seek-back "$$tmp/seek.wav"; \
+		elif [ "$$state" = cold ]; then \
 			i=0; until grep -q 'checkpoint saved' "$$log"; do \
 				if [ "$$i" -ge 100 ]; then cat "$$log" >&2; exit 1; fi; \
 				i=$$((i+1)); sleep 0.05; \
 			done; \
 		fi; \
 		stop_studio; \
-		if [ "$$state" = restored ]; then printf x >> "$$tmp/seek.dsp"; fi; \
+		if [ "$$state" = extended ]; then printf x >> "$$tmp/seek.dsp"; fi; \
 	done
 
 SCORE ?= examples/first-song/main.cicada
