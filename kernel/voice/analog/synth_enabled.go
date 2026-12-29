@@ -11,6 +11,7 @@ package analog
 
 import (
 	"math"
+	"sync"
 
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/dsp/fastmath"
@@ -158,7 +159,12 @@ var (
 	}
 )
 
-func init() {
+// prepareTables fills the tables above when the first synthesizer is made.
+// They take milliseconds to compute, and the package is linked into every
+// cicada command, so an init function would delay each one.
+var prepareTables = sync.OnceFunc(buildTables)
+
+func buildTables() {
 	const twoPi = 2.0 * math.Pi
 	for i := 0; i < waveTableSize; i++ {
 		ang := twoPi * float64(i) / float64(waveTableSize)
@@ -677,6 +683,7 @@ func New(sampleRate int, seed uint32, p Params) (*Synth, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
+	prepareTables()
 	s := &Synth{
 		sr:       sampleRate,
 		fs:       float64(sampleRate),

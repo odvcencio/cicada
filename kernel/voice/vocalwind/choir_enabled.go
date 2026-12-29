@@ -4,6 +4,7 @@ package vocalwind
 
 import (
 	"math"
+	"sync"
 
 	"m31labs.dev/cicada/kernel/dsp/detmath"
 	"m31labs.dev/cicada/kernel/dsp/fastmath"
@@ -159,7 +160,12 @@ var (
 	lfBandMaxK   = [lfBandCount]int{64, 45, 32, 22, 16, 11, 8, 5, 3, 2}
 )
 
-func init() {
+// prepareTables fills the tables above when the first choir or woodwind is
+// made. They take milliseconds to compute, and the package is linked into every
+// cicada command, so an init function would delay each one.
+var prepareTables = sync.OnceFunc(buildTables)
+
+func buildTables() {
 	const twoPi = 2 * math.Pi
 	for i := 0; i < waveTableSize; i++ {
 		ang := twoPi * float64(i) / float64(waveTableSize)
@@ -672,6 +678,7 @@ func NewChoir(sampleRate int, seed uint32, p ChoirParams) (*Choir, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
+	prepareTables()
 	fs := float64(sampleRate)
 	c := &Choir{
 		sampleRate:    fs,

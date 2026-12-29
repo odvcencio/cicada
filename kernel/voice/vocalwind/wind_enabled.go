@@ -277,6 +277,7 @@ func NewWind(sampleRate int, seed uint32, p WindParams) (*Wind, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
+	prepareTables()
 	fs := float64(sampleRate)
 	delaySamp := int(0.00075 * fs)
 	if delaySamp < 8 {

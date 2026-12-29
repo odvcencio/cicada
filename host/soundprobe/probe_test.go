@@ -14,11 +14,13 @@ const tablePath = "../../internal/controls/directions.json"
 
 // sample is the set CI probes on every run: every operator level of the FM
 // bass (the agent task steers by them), a keyboard patch of each other
-// family, a built-in voice and a library patch.
+// family, a built-in voice and a library patch. The piano's studio engine runs
+// only when a studio setting leaves its default, so one such setting is here.
 var sample = []string{
 	"fm_bass.op1_level", "fm_bass.op2_level", "fm_bass.op3_level", "fm_bass.op4_level", "fm_bass.op5_level", "fm_bass.op6_level",
 	"fm_bass.gain", "tine_ep.hammer_felt", "clav.string_mute", "tonewheel_organ.drawbar3", "poly_keys.cutoff",
 	"string_machine.attack", "acid.cutoff", "drums.bd_decay", "drums.cb_decay", "drums.ch_decay", "drums.cp_decay", "drums.cy_decay", "drums.ht_decay", "drums.lt_decay", "drums.mt_decay", "drums.oh_decay", "drums.rs_decay", "drums.sd_decay", "round-bass.brightness",
+	"piano.brightness",
 }
 
 // sampleIDs is what every pull request probes: the sample above and one

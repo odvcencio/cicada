@@ -27,6 +27,11 @@ import (
 // test run. With CICADA_RENDER_IDENTITY_SWEEP=1 it checks every example score
 // the repository can render, in full; the nightly CI job runs that sweep on
 // amd64 and arm64 (make test-render-identity).
+//
+// A score that moves the master level while it plays is the exception: the
+// stored mix lies ahead of that level, so a replay would lose the moves, and
+// the renderer must synthesize every pass (render's configMovesMasterLevel).
+// For such a score the checks require that nothing was replayed.
 
 // identityTargets are the loudness targets checked: one that most example
 // scores reach and one that most cannot reach below their true-peak ceiling.
@@ -54,6 +59,9 @@ func identitySubset() []identityScore {
 		// engine, and its master chain ends in a limiter.
 		{name: "scheduled-song-limiter-chain", path: filepath.Join(root, "examples", "songs", "anywhere-you-are.cicada"), bars: 2},
 		{name: "scheduled-no-chain", path: filepath.Join(root, "examples", "arrangement-tempo.cicada"), bars: 4},
+		// A lane fades the master level, so every pass synthesizes the song. Six
+		// bars reach into the fade, which starts at bar 5.
+		{name: "scheduled-master-fade", path: filepath.Join(root, "examples", "fx", "master-fade.cicada"), bars: 6},
 		{name: "scheduled-chain", path: filepath.Join(loudness, "punchy-nolimiter.cicada"), bars: 2, replacements: []string{"track bass acid {", scheduledInsert}},
 		{name: "scheduled-limiter-chain", path: filepath.Join(loudness, "punchy-limiter.cicada"), bars: 2, replacements: []string{"track bass acid {", scheduledInsert}},
 	}
@@ -181,8 +189,27 @@ func mustRender(t *testing.T, score *notation.Score, opts render.Options) ([]byt
 	return wav, report
 }
 
-// checkPlainRenderIdentity captures and then replays the render that gave want
-// without a cache.
+// movesMasterLevel reports whether an automate lane or a scene setting moves
+// the master level while the song plays.
+func movesMasterLevel(score *notation.Score) bool {
+	moves := slices.ContainsFunc(score.Automation, func(lane notation.Automation) bool { return lane.Path == "master.level" })
+	for _, scene := range score.Scenes {
+		moves = moves || slices.ContainsFunc(scene.Settings, func(setting notation.SceneSetting) bool { return setting.Path == "master.level" })
+	}
+	return moves
+}
+
+// wantReplays is how often a cache replays the second of two renders: once,
+// or never for a score that moves the master level.
+func wantReplays(score *notation.Score) int {
+	if movesMasterLevel(score) {
+		return 0
+	}
+	return 1
+}
+
+// checkPlainRenderIdentity renders twice with a cache, a capture and then its
+// replay, and compares both with want, the render without a cache.
 func checkPlainRenderIdentity(t *testing.T, score *notation.Score, opts render.Options, want []byte, wantReport render.Report) {
 	t.Helper()
 	cache, err := render.NewMasterCache(t.TempDir())
@@ -200,8 +227,8 @@ func checkPlainRenderIdentity(t *testing.T, score *notation.Score, opts render.O
 			t.Fatalf("plain render, %s: report differs:\n got %+v\nwant %+v", step, gotReport, wantReport)
 		}
 	}
-	if cache.Replays() != 1 {
-		t.Fatalf("plain render: %d replays, want 1", cache.Replays())
+	if want := wantReplays(score); cache.Replays() != want {
+		t.Fatalf("plain render: %d replays, want %d", cache.Replays(), want)
 	}
 }
 
@@ -221,8 +248,8 @@ func checkNormalizeIdentity(t *testing.T, score *notation.Score, opts render.Opt
 	if !bytes.Equal(got, want) || !reflect.DeepEqual(gotReport, wantReport) {
 		t.Fatalf("normalized render with the cache differs:\n got %+v\nwant %+v", gotReport, wantReport)
 	}
-	if cache.Replays() != 1 {
-		t.Fatalf("normalized render: %d replays, want 1", cache.Replays())
+	if want := wantReplays(score); cache.Replays() != want {
+		t.Fatalf("normalized render: %d replays, want %d", cache.Replays(), want)
 	}
 }
 
@@ -259,6 +286,12 @@ func checkLoudnessSearchIdentity(t *testing.T, score *notation.Score, opts rende
 	}
 	if full.Syntheses != full.Passes || full.Replays != 0 || full.Repeats != 0 {
 		t.Fatalf("target %g LUFS: search without reuse reports %d syntheses, %d replays and %d repeats in %d passes", target.LoudnessTarget, full.Syntheses, full.Replays, full.Repeats, full.Passes)
+	}
+	if movesMasterLevel(score) {
+		if cached.Replays != 0 || cached.Syntheses+cached.Repeats != cached.Passes {
+			t.Fatalf("target %g LUFS: search over a moving master level synthesized %d times, replayed %d times and repeated %d passes of %d, want no replay", target.LoudnessTarget, cached.Syntheses, cached.Replays, cached.Repeats, cached.Passes)
+		}
+		return
 	}
 	if cached.Syntheses != 1 || cached.Replays+cached.Repeats != cached.Passes-1 {
 		t.Fatalf("target %g LUFS: search with the cache synthesized %d times, replayed %d times and repeated %d passes of %d, want 1 synthesis", target.LoudnessTarget, cached.Syntheses, cached.Replays, cached.Repeats, cached.Passes)
