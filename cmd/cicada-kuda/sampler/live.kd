@@ -4,6 +4,8 @@
 pkg cicada.sampler
 
 func live_sample(bytes: []u8, frame: usize) -> f32 {
+    // Validate a complete PCM16 frame before doubling its index.
+    if frame >= bytes.len / 2 { return 0.0 }
     let i = 2 * frame
     let word = (bytes[i] as u16) | ((bytes[i + 1] as u16) << 8)
     return ((word as i16) as f32) * 0.000030517578125

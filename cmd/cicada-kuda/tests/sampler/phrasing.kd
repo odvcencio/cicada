@@ -2,9 +2,50 @@ pkg samplertest
 
 import cicada.sampler
 
+// All three paths finish on frame 254. The hold fade contributes 95
+// more samples after the final PCM frame. A gate instead uses the full
+// 96-frame release envelope, unless a release recording outlasts it.
+func phrase_end(key_up: usize, recorded: bool) -> bool {
+    sampler.ResetBanks()
+    let c = config()
+    var pcm: [512]f32
+    for i in 0..pcm.len { pcm[i] = 0.5 }
+    var z: [2]sampler.Zone
+    z[0] = region(0, 160)
+    if key_up != 0 { z[0] = region(0, pcm.len) }
+    var count = 1usize
+    if recorded {
+        z[1] = region(0, 128)
+        z[1].Release = true
+        count = 2
+    }
+    let id = sampler.AddPCM(&c, z[..count], pcm[..], pcm[..0])
+    var l: [512]f32
+    var r: [512]f32
+    var reference: [512]f32
+    for pass in 0..2 {
+        if !sampler.Begin(0, id, 48000, 0) || !sampler.SetPhrasing(0, 0.0, 0.6, 0.0) || !sampler.NoteOn(0, 60, 127) { return false }
+        if key_up != 0 {
+            if !sampler.Block(0, l[..key_up], r[..key_up]) { return false }
+            sampler.NoteOff(0, 60)
+        }
+        if pass == 0 {
+            if !sampler.Block(0, l[key_up..], r[key_up..]) || l[254] <= 0.0 { return false }
+            reference = l
+        } else {
+            if !sampler.Block(0, l[key_up..255], r[key_up..255]) || !sampler.Block(0, l[255..], r[255..]) { return false }
+        }
+        for i in 0..l.len {
+            if l[i] != reference[i] || r[i] != reference[i] || (i >= 255 && l[i] != 0.0) { return false }
+        }
+    }
+    return true
+}
+
 // The middle take has opposite polarity. A two-layer blend cannot pass
 // this test. A later gesture must bring up the loudest take smoothly.
 func phrasing() -> bool {
+    if !phrase_end(0, false) || !phrase_end(159, false) || !phrase_end(32, true) { return false }
     sampler.ResetBanks()
     var c = config()
     var pcm: [3072]f32

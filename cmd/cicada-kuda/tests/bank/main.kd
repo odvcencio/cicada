@@ -33,7 +33,9 @@ func pulse(path: str, file: str) -> !i32 uses /fs:rw {
     let ext = b".pcm"
     for i in 0..4 { dest[path.len + i] = ext[i] }
     let cache = dest[..path.len + 4].as_str()
-    if !sampler.CacheBank(path, expected, cache) || sampler.CacheBank(path, expected, cache) { return 18 }
+    if !sampler.CacheBank(path, expected, cache) { return 18 }
+    defer fs.unlink(cache)
+    if sampler.CacheBank(path, expected, cache) { return 18 }
     let mapped = fs.mmap_ro(cache)?
     defer fs.munmap(mapped)
     defer sampler.ResetBanks()

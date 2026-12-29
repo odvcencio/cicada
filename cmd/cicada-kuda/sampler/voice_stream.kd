@@ -111,8 +111,9 @@ func direct(s: &mut stream, z: &Zone, total: usize, left: []mut f32, right: []mu
 }
 
 // Advance to the next wrap, end of source, or output limit. The final
-// sample already counts as the first frame of the hold fade.
-func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32) {
+// sample already counts as the first frame of the hold fade. Return the
+// number of source and fade frames, excluding the zero-filled suffix.
+func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32) -> usize {
     var pos: usize = 0
     while s.Active && pos < left.len {
         var available = left.len - pos
@@ -199,4 +200,5 @@ func read_stream(s: &mut stream, total: usize, left: []mut f32, right: []mut f32
         left[i] = 0.0
         right[i] = 0.0
     }
+    return pos
 }

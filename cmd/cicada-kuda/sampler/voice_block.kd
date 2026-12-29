@@ -40,13 +40,15 @@ func envelope(p: &shape, v: &mut slot) -> f64 {
 
 // Interleave attacks and release recordings in layer order. Add a stolen
 // note's declick ramp before rounding the combined slot to binary32.
-func mix_tail(v: &mut slot, total: usize, skip: usize, attack: []stereo, amp: []f64, l: []mut f64, r: []mut f64) {
+func mix_tail(v: &mut slot, total: usize, skip: usize, attack_end: usize, attack: []stereo, amp: []f64, l: []mut f64, r: []mut f64) {
     var release: [2]stereo
     let n = l.len
+    var end = attack_end
     let releasing = v.Release[0].Active || v.Release[1].Active
     if releasing {
         for j in 0..2 {
-            read_stream(&mut v.Release[j], total, release[j].L[..n], release[j].R[..n])
+            let frames = read_stream(&mut v.Release[j], total, release[j].L[..n], release[j].R[..n])
+            if frames > end { end = frames }
         }
     }
     var out: stereo
@@ -62,7 +64,10 @@ func mix_tail(v: &mut slot, total: usize, skip: usize, attack: []stereo, amp: []
             fade = math.min(1.0, (v.ReleaseAge as f64) / (total as f64))
         }
         var level = amp[i]
-        if v.Phrase.Active && i >= skip { level *= phrase_gain(v) }
+        // A finished voice cannot ring through the host's zero padding.
+        // Real silent samples inside the recording still feed the filter.
+        let phrased = v.Phrase.Active && i >= skip && i < end
+        if phrased { level *= phrase_gain(v) }
         var lo = 0usize
         var blend = v.Pressure
         var layers = 2usize
@@ -88,7 +93,7 @@ func mix_tail(v: &mut slot, total: usize, skip: usize, attack: []stereo, amp: []
                 right += (release[j].R[i] as f64) * v.Release[j].Gain * fade
             }
         }
-        if v.Phrase.Active && i >= skip {
+        if phrased {
             let f = &mut v.Phrase
             f.LowL += (left - f.LowL) * 0.18
             f.LowR += (right - f.LowR) * 0.18
@@ -116,14 +121,17 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
     var amp: [128]f64
     var attack: [3]stereo
     var skip = n
+    var attack_end = 0usize
     if v.Active {
         skip = v.Delay
         if skip > n {
             skip = n
         }
         v.Delay -= skip
+        var envelope_end = n
         for i in skip..n {
             amp[i] = envelope(p, v)
+            if v.Off && amp[i] == 0.0 && envelope_end == n { envelope_end = i + 1 }
         }
         var pos = skip
         while pos < n {
@@ -133,18 +141,24 @@ func mix_slot(p: &shape, v: &mut slot, l: []mut f64, r: []mut f64) {
                 if f.Until == 0 { retune(f, v.Attack[..]) }
                 if f.Until < n - pos { stop = pos + f.Until }
                 f.Until -= stop - pos
-                f.Phase += f.Rate * f.Speed * f.Scale * ((stop - pos) as f64)
-                if f.Phase >= 1.0 { f.Phase -= 1.0 }
+                // Use the same rounding sequence across arbitrary block splits.
+                let step = f.Rate * f.Speed * f.Scale
+                for frame in pos..stop {
+                    f.Phase += step
+                    if f.Phase >= 1.0 { f.Phase -= 1.0 }
+                }
             }
             for i in 0..v.Attack.len {
                 if i == 2 && v.Middle == 0.0 { break }
-                read_stream(&mut v.Attack[i], p.Fade, attack[i].L[pos..stop], attack[i].R[pos..stop])
+                let frames = read_stream(&mut v.Attack[i], p.Fade, attack[i].L[pos..stop], attack[i].R[pos..stop])
+                if frames != 0 && pos + frames > attack_end { attack_end = pos + frames }
             }
             pos = stop
         }
+        if attack_end > envelope_end { attack_end = envelope_end }
     }
     if v.Phrase.Active || v.Alpha > 0.0 || v.Tail != 0 || v.Release[0].Active || v.Release[1].Active {
-        mix_tail(v, p.Fade, skip, attack[..], amp[..n], l, r)
+        mix_tail(v, p.Fade, skip, attack_end, attack[..], amp[..n], l, r)
     } else {
         var state: [4]f64
         var second: usize = 0
