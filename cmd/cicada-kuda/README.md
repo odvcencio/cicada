@@ -221,12 +221,14 @@ monitor a passage of any length. Audio already queued, effects with
 lookahead and your output device all add delay.
 
 You can move the fader while Studio exports a WAV or renders a headphone
-mix. The download keeps the saved settings. Shimu targets 32 to 64 ms of
-queued audio and keeps the saved mix available while live playback catches
-up after a seek. Only one live stream can run at a time. If another tab
-takes over, re-enable **Live monitor**. Use **Stop monitor** to return to
-the saved mix. Changing the playback source or starting an audio recording
-also stops live monitoring. Monitoring fader moves needs no microphone.
+mix. The download keeps the saved settings. After Play or a seek, Shimu
+aims to fetch audio about 53 ms ahead of playback. It then adjusts the
+queue between 40 and 64 ms. The saved mix plays until live audio is ready.
+
+Only one live stream can run at a time. If another tab takes over,
+re-enable **Live monitor**. Use **Stop monitor** to return to the saved
+mix. Changing the playback source or starting an audio recording also
+stops live monitoring. Monitoring fader moves needs no microphone.
 
 The recorder uses the player's position plus the selection start.
 A pass accepts up to 2,048 fader readings. Studio simplifies each interval
