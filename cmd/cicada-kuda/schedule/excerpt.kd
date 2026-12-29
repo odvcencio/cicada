@@ -15,6 +15,8 @@ func EndAtBars(end: u32) -> bool {
     if !ready || end == 0 || end > bars {
         return false
     }
+    // An explicit selection stops takes even at the final musical bar.
+    excerpt = true
     if end == bars {
         return true
     }

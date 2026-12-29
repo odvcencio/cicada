@@ -1,0 +1,95 @@
+// Low-pass before decimation. Cache one bank of fractional delays per
+// track. Repeated seeks and page reads only evaluate the dot products.
+pkg cicada.engine
+
+import lib.math
+
+struct TakeFilter {
+    Input: usize,
+    Output: usize,
+    Phases: usize,
+    Width: usize,
+    // 161 phases including the endpoint, at most 280 taps at 384k -> 44.1k.
+    Weights: [45080]f32,
+}
+
+var take_filters: [32]TakeFilter
+
+// Blackman-windowed sinc at 90% of output Nyquist, supported on 16
+// output intervals either side of the sample. Normalize each phase at DC.
+func coefficient(x: f64) -> f64 {
+    if x <= -16.0 || x >= 16.0 {
+        return 0.0
+    }
+    if x == 0.0 {
+        return 1.0
+    }
+    let c = math.SinPiF64(0.5 + x / 16.0)
+    let window = 0.42 + 0.5 * c + 0.08 * (2.0 * c * c - 1.0)
+    let z = 0.9 * x
+    return window * math.SinPiF64(z) / (3.141592653589793 * z)
+}
+
+func prepare_filter(f: &mut TakeFilter, input: usize, output: usize) {
+    if f.Input == input && f.Output == output {
+        return
+    }
+    f.Input = input
+    f.Output = output
+    var a = input
+    var b = output
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    // Standard audio rates need at most 160 distinct fractional delays.
+    // Interpolate adjacent rows for other ratios with longer periods.
+    f.Phases = output / a
+    if f.Phases > 160 {
+        f.Phases = 160
+    }
+    let radius = (16 * input + output - 1) / output
+    f.Width = 2 * radius
+    var row: [280]f64
+    for p in 0..f.Phases + 1 {
+        let shift = (p as f64) / (f.Phases as f64)
+        var sum = 0.0
+        for i in 0..f.Width {
+            let distance = (i as f64) + 1.0 - (radius as f64) - shift
+            let c = coefficient(distance * (output as f64) / (input as f64))
+            row[i] = c
+            sum += c
+        }
+        for i in 0..f.Width {
+            f.Weights[p * f.Width + i] = (row[i] / sum) as f32
+        }
+    }
+}
+
+// Extend the edge samples inside the filter footprint only. The caller
+// enforces silence outside the take, including for a one-sample input.
+func filtered(f: &TakeFilter, pcm: []u8, n: usize, fraction: usize) -> f64 {
+    let phase = fraction * f.Phases
+    let offset = (phase / f.Output) * f.Width
+    let blend = ((phase % f.Output) as f64) / (f.Output as f64)
+    let radius = f.Width / 2
+    var value = 0.0
+    for i in 0..f.Width {
+        let pos = n + i + 1
+        var index = 0usize
+        if pos > radius {
+            index = pos - radius
+        }
+        if index >= pcm.len / 2 {
+            index = pcm.len / 2 - 1
+        }
+        var weight = f.Weights[offset + i] as f64
+        if blend != 0.0 {
+            let other = f.Weights[offset + f.Width + i] as f64
+            weight += (other - weight) * blend
+        }
+        value += weight * take_sample(pcm, index)
+    }
+    return value
+}

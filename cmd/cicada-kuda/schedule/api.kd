@@ -27,6 +27,8 @@ struct Event {
 
 struct Track {
     NameNode: usize,
+    TakeNode: usize,
+    TakeAt: usize,
     Count: usize,
     Voices: usize,
     Gate: usize,
@@ -140,6 +142,7 @@ func Seed() -> u64 {
 
 func Frames() -> usize {
     if !ready { return 0 }
+    if !excerpt && take_end > total_frames { return take_end }
     return total_frames
 }
 
@@ -417,6 +420,9 @@ func child(node: usize, index: usize) -> usize {
 
 func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
     ready = false
+    has_takes = false
+    take_end = 0
+    excerpt = false
     mod_count = 0
     problem_len = 0
     effect_count = 0

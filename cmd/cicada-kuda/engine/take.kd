@@ -1,0 +1,130 @@
+// Recorded takes enter the ordinary audio channel strip before inserts,
+// faders, sends and bus processing. The source belongs to the take store.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    cicada.takes
+    lib.sci
+)
+
+struct Recording {
+    PCM: []u8,
+    Rate: usize,
+    Start: usize,
+    Stop: usize,
+    Track: usize,
+}
+
+// Placement rounds once from the fixed 48 kHz project clock. Preserve each
+// source sample's full interval, including the last fractional output frame.
+func TakeStart(track: usize, rate: u32) -> usize {
+    if schedule.TakeHash(track) == "" {
+        return 0
+    }
+    let frame = schedule.TakeFrame(track) as u64
+    return ((frame * (rate as u64) + 24000) / 48000) as usize
+}
+
+func take_recording(track: usize, rate: u32) -> Recording {
+    let hash = schedule.TakeHash(track)
+    let source = takes.Rate(hash) as usize
+    if source == 0 || rate == 0 {
+        return Recording.{  }
+    }
+    let pcm = takes.PCM(hash)
+    let start = TakeStart(track, rate)
+    let duration = (((pcm.len / 2) as u64) * (rate as u64) + (source as u64) - 1) / (source as u64)
+    // Even the smallest supported stereo file needs four bytes per frame,
+    // a 44-byte header and a 24-byte cica chunk. Layout checks exact size.
+    let stop = (start as u64) + duration
+    if duration == 0 || stop > (4294967295u64 - 68) / 4 {
+        return Recording.{  }
+    }
+    return Recording.{ PCM: pcm, Rate: source, Start: start, Stop: stop as usize, Track: track }
+}
+
+func TakeStop(track: usize, rate: u32) -> usize {
+    return take_recording(track, rate).Stop
+}
+
+// Call after loading the compiled score's take files. Check even muted
+// tracks so a mixer change never silently drops a missing recording.
+func BindTakes() -> bool {
+    ResetRange()
+    var stop = 0usize
+    for i in 0..schedule.Tracks() {
+        if schedule.TakeHash(i) != "" {
+            let clock = schedule.RenderRate()
+            let t = take_recording(i, clock)
+            if t.Stop == 0 {
+                return false
+            }
+            if t.Stop > stop {
+                stop = t.Stop
+            }
+            if t.Rate > clock as usize {
+                prepare_filter(&mut take_filters[i], t.Rate, clock as usize)
+            }
+        }
+    }
+    return schedule.SetTakeEnd(stop)
+}
+
+func take_sample(pcm: []u8, index: usize) -> f64 {
+    let pos = 2 * index
+    let word = (pcm[pos] as u16) | ((pcm[pos + 1] as u16) << 8)
+    return ((word as i16) as f64) / 32768.0
+}
+
+// Reconstruct the exact fractional source position from the absolute output
+// frame. Neither a block split nor a seek can change the interpolation phase.
+@assert_fact(allocates == none)
+func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: []mut f32) {
+    for i in 0..left.len {
+        left[i] = 0.0
+        right[i] = 0.0
+    }
+    var start = base
+    if start < t.Start {
+        start = t.Start
+    }
+    var stop = base + left.len
+    if stop > t.Stop {
+        stop = t.Stop
+    }
+    if stop > schedule.Frames() {
+        stop = schedule.Frames()
+    }
+    if start >= stop {
+        return
+    }
+    if t.Rate == rate as usize {
+        for frame in start..stop {
+            let sample = take_sample(t.PCM, frame - t.Start) as f32
+            left[frame - base] = sample
+            right[frame - base] = sample
+        }
+        return
+    }
+    let step = t.Rate as u64
+    let clock = rate as u64
+    var phase = ((start - t.Start) as u64) * step
+    for frame in start..stop {
+        let n = (phase / clock) as usize
+        let fraction = phase % clock
+        var sample: f64
+        if step > clock {
+            sample = filtered(&take_filters[t.Track], t.PCM, n, fraction as usize)
+        } else {
+            sample = take_sample(t.PCM, n)
+            if fraction != 0 && n + 1 < t.PCM.len / 2 {
+                let next = take_sample(t.PCM, n + 1)
+                sample = sci.LerpF64(sample, next, (fraction as f64) / (clock as f64))
+            }
+        }
+        left[frame - base] = sample as f32
+        right[frame - base] = sample as f32
+        phase += step
+    }
+}

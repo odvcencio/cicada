@@ -60,6 +60,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
         return true
     }
     let kind = schedule.Kind(track)
+    var recording: Recording
     if kind == 41 {
         if !prepare_graph(track, rate, base == 0) { return false }
     } else if kind == 42 {
@@ -77,8 +78,12 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
     } else if schedule.StudioVoice(kind) {
         if base == 0 && !schedule.BeginStudio(track, rate) { return false }
     } else if kind == schedule.AudioTrack {
-        // Unrecorded take lanes still feed their inserts, sends and sidechains.
+        // Empty lanes still feed their inserts, sends and sidechains.
         if schedule.Count(track) != 0 { return false }
+        if schedule.TakeHash(track) != "" {
+            recording = take_recording(track, rate)
+            if recording.Stop == 0 { return false }
+        }
     } else if base != 0 {
         if kind == 1 {
             drums.Load(track)
@@ -135,7 +140,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             end = frames
         }
         if schedule.StudioVoice(kind) {
-            let stop = schedule.Frames()
+            let stop = schedule.MusicFrames()
             if base + at < stop && base + end > stop { end = stop - base }
             if base + at == stop {
                 studio_end(kind, track)
@@ -255,10 +260,7 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
             } else if schedule.StudioVoice(kind) {
                 if !studio_block(kind, track, left, right) { return false }
             } else if kind == schedule.AudioTrack {
-                for j in 0..left.len {
-                    left[j] = 0.0
-                    right[j] = 0.0
-                }
+                take_block(&recording, rate, base + at, left, right)
             } else if kind == 34 || kind == 35 {
                 if !voices.TextureBlock(left, right) { return false }
             } else {
@@ -405,7 +407,7 @@ func metadata(dst: []mut u8, opts: &Options) {
     word(dst, 8, 1)
     word(dst, 12, schedule.TempoMilli())
     word(dst, 16, schedule.Bars() - opts.From)
-    word(dst, 20, opts.Tail as u32)
+    word(dst, 20, (schedule.Frames() - schedule.MusicFrames() + opts.Tail) as u32)
     let count = schedule.TempoCount(opts.From)
     var pos = 24usize
     if schedule.HasMeter() {
@@ -424,6 +426,7 @@ func metadata(dst: []mut u8, opts: &Options) {
 }
 
 func Layout(opts: &Options) -> usize {
+    if !schedule.TakesReady(opts.Rate) { return 0 }
     if opts.Rate != 44100 && opts.Rate != 48000 && opts.Rate != 96000 {
         return 0
     }

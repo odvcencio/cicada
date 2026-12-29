@@ -1,0 +1,286 @@
+// Synthetic PCM only. All expectations come from the source samples or
+// rational frame counts, independently of the recorder and its clock.
+pkg takeaudiotest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+var rendered: [1600100]u8
+
+var input: [140044]u8
+
+func store(rate: u32, count: usize) -> str {
+    let data = input[..44 + 2 * count]
+    if !wav.Header(data, 1, rate) {
+        return ""
+    }
+    return takes.Store(data)
+}
+
+func compile_take(hash: str, settings: str, rate: u32) -> bool {
+    var score: [512]u8
+    // Measure exact samples on the unity SFX bus. The music bus has
+    // its own -3 dB headroom, exercised independently below.
+    let head = b"tempo 120\ntrack bed audio {}\nscene one { bed = off }\nsong { one }\ntrack mic audio { out = sfx take = \""
+    var at = text.Put(score[..], 0, head)
+    at = text.Put(score[..], at, hash.bytes())
+    at = text.Put(score[..], at, b"\" ")
+    at = text.Put(score[..], at, settings.bytes())
+    at = text.Put(score[..], at, b" }")
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, score[..at])
+    return root != 0 && schedule.Compile(score[..at], tables, root, rate)
+}
+
+func options(rate: u32) -> engine.Options {
+    return engine.Options.{ Rate: rate, Bits: 32 }
+}
+
+func sample(frame: usize, channel: usize) -> f32 {
+    let pos = 44 + 8 * frame + 4 * channel
+    var bits = 0u32
+    for i in 0..4 {
+        bits |= (rendered[pos + i] as u32) << (8 * (i as u32))
+    }
+    return math.f32_from_bits(bits)
+}
+
+func invalid() -> bool {
+    let hash = "0000000000000000000000000000000000000000000000000000000000000000"
+    if compile_take("bad", "at = 1frames", 48000) || compile_take(hash, "", 48000) || compile_take(hash, "at = -1frames", 48000) || compile_take(hash, "at = 1.5frames", 48000) || compile_take(hash, "at = 1ms", 48000) || compile_take(hash, "at = 1frames at = 2frames", 48000) {
+        return false
+    }
+    let opts = options(48000)
+    return compile_take(hash, "mute = on at = 0frames", 48000) && !engine.BindTakes() && engine.Layout(&opts) == 0
+}
+
+// A nonperiodic integer ramp crosses a block and a render page. Reading a
+// window backwards must preserve every byte, even within a stereo frame.
+func direct() -> bool {
+    for i in 0..70000 {
+        if !wav.Sample(input[44..], i, ((i % 30001) as i32 - 15000) as i16) {
+            return false
+        }
+    }
+    let hash = store(48000, 70000)
+    if !compile_take(hash, "at = 3frames pan = -1 level = 0dB", 48000) || !engine.BindTakes() {
+        return false
+    }
+    if schedule.TakeHash(0) != "" || schedule.TakeHash(1) != hash || schedule.TakeFrame(1) != 3 || engine.TakeStart(1, 48000) != 3 || engine.TakeStop(1, 48000) != 70003 {
+        return false
+    }
+    let opts = options(48000)
+    if engine.Render(rendered[..], &opts) != 768068 {
+        return false
+    }
+    for frame in 0..96000 {
+        var expected = 0.0f32
+        if frame >= 3 && frame < 70003 {
+            expected = ((((frame - 3) % 30001) as i32 - 15000) as f32) / 32768.0
+        }
+        if sample(frame, 0) != expected || sample(frame, 1) != 0.0 {
+            return false
+        }
+    }
+    var bytes: [2051]u8
+    for k in 0..2 {
+        let first = 65400usize - k * 61440
+        let at = 44 + 8 * first + 3
+        if engine.ReadWindow(&opts, first, first + 300, 47, bytes[..]) != bytes.len || !text.Equal(bytes[..], rendered[at..at + bytes.len]) {
+            return false
+        }
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 2 })
+    if engine.Render(rendered[..], &opts) == 0 || sample(3, 0) != 0.0 {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Solos: 1 })
+    return engine.Render(rendered[..], &opts) != 0 && sample(3, 0) == 0.0
+}
+
+func converted() -> bool {
+    for i in 0..147 {
+        if !wav.Sample(input[44..], i, (i * 100) as i16) {
+            return false
+        }
+    }
+    let hash = store(44100, 147)
+    if !compile_take(hash, "at = 65530frames pan = -1 level = 0dB", 48000) || !engine.BindTakes() {
+        return false
+    }
+    let opts = options(48000)
+    if engine.TakeStop(1, 48000) != 65690 || engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 0..160 {
+        var source = (i as f64) * 147.0 / 160.0
+        if source > 146.0 {
+            source = 146.0
+        }
+        let want = (source * 100.0 / 32768.0) as f32
+        if sample(65530 + i, 0) != want {
+            return false
+        }
+    }
+    if sample(65690, 0) != 0.0 {
+        return false
+    }
+    var window: [1400]u8
+    let at = 44 + 65525 * 8
+    return engine.ReadWindow(&opts, 65525, 65700, 44, window[..]) == window.len && text.Equal(window[..], rendered[at..at + window.len])
+}
+
+func extended() -> bool {
+    if !wav.Sample(input[44..], 0, -8192) {
+        return false
+    }
+    let hash = store(44100, 1)
+    if !compile_take(hash, "at = 95999frames pan = -1 level = -6dB", 48000) || !engine.BindTakes() {
+        return false
+    }
+    var opts = options(48000)
+    opts.Tail = 17
+    if schedule.BarFrame(1) != 96000 || schedule.Frames() != 96001 || engine.Render(rendered[..], &opts) != 68 + 96018 * 8 {
+        return false
+    }
+    let gain = sample(95999, 0)
+    if gain < -0.12530 || gain > -0.12529 || sample(96000, 0) != gain || sample(96001, 0) != 0.0 || rendered[44 + 96018 * 8 + 20] != 18 {
+        return false
+    }
+    if !schedule.EndAtBars(1) || schedule.Frames() != 96000 || engine.Render(rendered[..], &opts) != 68 + 96017 * 8 {
+        return false
+    }
+    if sample(95999, 0) != gain || sample(96000, 0) != 0.0 {
+        return false
+    }
+    if !compile_take(hash, "at = 24001frames pan = -1 level = 0dB", 96000) || !engine.BindTakes() {
+        return false
+    }
+    return engine.TakeStart(1, 96000) == 48002 && engine.TakeStop(1, 96000) == 48005
+}
+
+// The 12 kHz and 36 kHz inputs give the same samples when decimated 2:1
+// without filtering. Check both the passband and stopband away from edges.
+func decimate(high: bool) -> bool {
+    let cycle: [8]i16 = [16384, 11585, 0, -11585, -16384, -11585, 0, 11585]
+    var step = 1usize
+    if high {
+        step = 3
+    }
+    for i in 0..1024 {
+        if !wav.Sample(input[44..], i, cycle[(step * i) % 8]) {
+            return false
+        }
+    }
+    let hash = store(96000, 1024)
+    if !compile_take(hash, "at = 0frames pan = -1 level = 0dB", 48000) || !engine.BindTakes() {
+        return false
+    }
+    let opts = options(48000)
+    if engine.Render(rendered[..], &opts) == 0 || engine.TakeStop(1, 48000) != 512 {
+        return false
+    }
+    for i in 32..480 {
+        var expected = 0.0f32
+        if !high {
+            expected = (cycle[(2 * i) % 8] as f32) / 32768.0
+        }
+        if math.abs(sample(i, 0) - expected) > 0.0001 {
+            return false
+        }
+    }
+    return sample(512, 0) == 0.0
+}
+
+func fractional() -> bool {
+    // 71,329 project frames round to 65,534 output frames at 44.1 kHz.
+    // The ramp crosses the page boundary after two samples.
+    for i in 0..1600 {
+        if !wav.Sample(input[44..], i, (i * 10) as i16) {
+            return false
+        }
+    }
+    let hash = store(48000, 1600)
+    if !compile_take(hash, "at = 71329frames pan = -1 level = 0dB", 44100) || !engine.BindTakes() {
+        return false
+    }
+    let opts = options(44100)
+    if engine.TakeStart(1, 44100) != 65534 || engine.TakeStop(1, 44100) != 67004 || engine.Render(rendered[..], &opts) == 0 {
+        return false
+    }
+    for i in 32..1440 {
+        let want = ((i as f64) * 1600.0 / 147.0 / 32768.0) as f32
+        if math.abs(sample(65534 + i, 0) - want) > 0.000005 {
+            return false
+        }
+    }
+    var window: [12000]u8
+    let at = 44 + 65530 * 8
+    if engine.ReadWindow(&opts, 65530, 67030, 44, window[..]) != window.len || !text.Equal(window[..], rendered[at..at + window.len]) {
+        return false
+    }
+    return sample(65533, 0) == 0.0 && sample(67004, 0) == 0.0
+}
+
+// Reuse the same two samples in overlapping lanes on the default bus.
+// Their placements, pan and mute states must remain independent.
+func overlap() -> bool {
+    if !wav.Sample(input[44..], 0, 8192) || !wav.Sample(input[44..], 1, -4096) {
+        return false
+    }
+    let hash = store(48000, 2)
+    var score: [512]u8
+    let head = b"tempo 120\ntrack first audio { level = 0dB pan = -1 at = 10frames take = \""
+    let second = b"\" }\ntrack second audio { level = 0dB pan = 1 at = 11frames take = \""
+    var n = text.Put(score[..], 0, head)
+    n = text.Put(score[..], n, hash.bytes())
+    n = text.Put(score[..], n, second)
+    n = text.Put(score[..], n, hash.bytes())
+    n = text.Put(score[..], n, b"\" }\nscene one { first = off }\nsong { one }")
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, score[..n])
+    if root == 0 || !schedule.Compile(score[..n], tables, root, 48000) || !engine.BindTakes() {
+        return false
+    }
+    let opts = options(48000)
+    let trim = 0.7079457843841379f32
+    if engine.Render(rendered[..], &opts) == 0 || sample(10, 0) != 0.25 * trim || sample(11, 0) != -0.125 * trim || sample(11, 1) != 0.25 * trim || sample(12, 1) != -0.125 * trim || sample(13, 1) != 0.0 {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 1 })
+    return engine.Render(rendered[..], &opts) != 0 && math.abs(sample(11, 0)) < 1.0e-8 && sample(11, 1) == 0.25 * trim
+}
+
+func main() -> i32 {
+    if !invalid() {
+        return 1
+    }
+    if !direct() {
+        return 2
+    }
+    if !converted() {
+        return 3
+    }
+    if !extended() {
+        return 4
+    }
+    if !decimate(false) {
+        return 5
+    }
+    if !decimate(true) {
+        return 6
+    }
+    if !fractional() {
+        return 7
+    }
+    if !overlap() {
+        return 8
+    }
+    return 0
+}
