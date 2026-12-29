@@ -264,7 +264,7 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     }
     let split = IsSplitEdit(action.Op)
     let single = (gain_edit && !recording) || split
-    if single != have_frame || have_gain != (action.Op == SetGain || action.Op == SetPartGain) {
+    if single != have_frame || have_gain != (action.Op == SetGain || action.Op == SetPartGain || action.Op == SetGroupPartGain) {
         return 400
     }
     let needs_track = split || (gain_edit && !action.HasBus) || IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)

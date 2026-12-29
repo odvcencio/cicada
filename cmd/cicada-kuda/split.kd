@@ -26,7 +26,14 @@ func trim_keeps_parts(track: usize, first: usize, end: usize) -> bool {
     return (parts[parts.len - 1].Frame as u64) < duration
 }
 
-func clear_parts(rev: u64, src: []u8, p: &schedule.TakePlacement) -> str {
+func part_patch(draft: &mut GroupDraft, start: usize, end: usize, value: []u8) -> str {
+    if !group_patch(draft, start, end, value) {
+        return "the combined part settings are too long"
+    }
+    return ""
+}
+
+func clear_parts(draft: &mut GroupDraft, src: []u8, p: &schedule.TakePlacement) -> str {
     var begin = p.PartsField
     let end = p.PartsEnd
     if src[begin..p.PartsStart].as_str().contains("//") {
@@ -43,53 +50,69 @@ func clear_parts(rev: u64, src: []u8, p: &schedule.TakePlacement) -> str {
             begin -= 1
         }
     }
-    return gain_patch(rev, begin, end, b"")
+    return part_patch(draft, begin, end, b"")
 }
 
 func prepare_split(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if studio.IsGroupPartEdit(action.Op) {
+        return prepare_group(action, file)
+    }
     if action.Revision != editor.Revision() {
         return "stale revision"
     }
     let track = action.Track
-    let src = editor.Source()
-    if file.Size == 0 || track >= schedule.Tracks() || !direct_take(track) || !schedule.EditableGain(track, src) {
+    if file.Size == 0 || track >= schedule.Tracks() || !direct_take(track) || action.Window.Stop > file.Frames {
         return "choose an editable recording in this score"
     }
+    var draft: GroupDraft
+    let reason = draft_part(&mut draft, track, action)
+    if reason != "" {
+        return reason
+    }
+    return apply_group(&mut draft, action.Revision)
+}
+
+// Individual and linked edits use the same validation and serialization.
+// Every member resolves the project frame against its own trim and start.
+func draft_part(draft: &mut GroupDraft, track: usize, action: &studio.Action) -> str {
+    let src = editor.Source()
+    if !schedule.EditableGain(track, src) {
+        return "choose a recording defined in this score"
+    }
     let p = schedule.TakeSettings(track)
-    if action.Frame < p.At || action.Frame >= engine.TakeStop(track, 48000) || action.Window.Stop > file.Frames {
-        return "choose a frame inside this recording"
+    if action.Frame < p.At || action.Frame >= engine.TakeStop(track, 48000) {
+        return "choose a frame inside every selected recording"
     }
     let offset = action.Frame - p.At
     let parts = schedule.ClipParts(track)
-    var pos = 0usize
-    while pos < parts.len && (parts[pos].Frame as usize) < offset {
-        pos += 1
-    }
-    let found = pos < parts.len && (parts[pos].Frame as usize) == offset
-    let split = action.Op == studio.SplitTake
-    let join = action.Op == studio.JoinTake
+    let part = studio.PartAt(track, action.Frame)
+    let pos = part.Index
+    let split = action.Op == studio.SplitTake || action.Op == studio.SplitGroup
+    let join = action.Op == studio.JoinTake || action.Op == studio.JoinGroup
     if split {
-        if found || offset == 0 {
-            return "choose a new boundary inside a part"
+        if part.End != 0 || offset == 0 {
+            return "choose a new boundary inside a part on every selected recording"
         }
         if parts.len == schedule.MaxParts {
             return "join a pair first. A recording can have at most 32 parts"
         }
-    } else if !found {
-        return "no part starts at this frame"
+    } else if part.End == 0 {
+        return "a part must start at this frame on every selected recording"
     } else if join {
-        if pos == 0 || parts[pos - 1].Value != parts[pos].Value {
-            return "join at a boundary between two parts with equal gain"
+        if !part.Join {
+            return "match the two adjacent gains on each recording before joining"
         }
         if parts.len == 2 && parts[0].Value == 100 {
-            return clear_parts(action.Revision, src, &p)
+            return clear_parts(draft, src, &p)
         }
+    } else if action.Op == studio.SetGroupPartGain && part.End != studio.PartAt(action.Track, action.Frame).End {
+        return "group gain requires matching part starts and ends. Split at both edges of a shared range first"
     } else if action.Gain > 200 {
         return "choose a part gain from 0 to 200 percent"
     } else if action.Gain == parts[pos].Value as usize {
-        return gain_patch(action.Revision, 0, 0, b"")
+        return ""
     } else if parts.len == 1 && action.Gain == 100 {
-        return clear_parts(action.Revision, src, &p)
+        return clear_parts(draft, src, &p)
     }
     // A split inherits its left neighbour's level. A joined clip whose
     // level differs from unity retains its one remaining level.
@@ -128,7 +151,7 @@ func prepare_split(action: &studio.Action, file: &studio.ScoreFile) -> str {
         if size > setting.len {
             return "split is too long"
         }
-        return gain_patch(action.Revision, p.AtEnd, p.AtEnd, setting[..size])
+        return part_patch(draft, p.AtEnd, p.AtEnd, setting[..size])
     }
-    return gain_patch(action.Revision, p.PartsStart, p.PartsEnd, value[..n])
+    return part_patch(draft, p.PartsStart, p.PartsEnd, value[..n])
 }

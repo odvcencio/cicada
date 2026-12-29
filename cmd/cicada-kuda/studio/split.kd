@@ -4,6 +4,7 @@ pkg cicada.studio
 
 import (
     cicada.editor
+    cicada.engine
     cicada.schedule
     std.http
 )
@@ -14,8 +15,18 @@ const JoinTake: u32 = 31
 
 const SetPartGain: u32 = 32
 
+const SplitGroup: u32 = 33
+
+const JoinGroup: u32 = 34
+
+const SetGroupPartGain: u32 = 35
+
+func IsGroupPartEdit(op: u32) -> bool {
+    return op == SplitGroup || op == JoinGroup || op == SetGroupPartGain
+}
+
 func IsSplitEdit(op: u32) -> bool {
-    return op == SplitTake || op == JoinTake || op == SetPartGain
+    return op == SplitTake || op == JoinTake || op == SetPartGain || IsGroupPartEdit(op)
 }
 
 func split_op(name: str) -> u32 {
@@ -27,6 +38,15 @@ func split_op(name: str) -> u32 {
     }
     if name == "part_gain" {
         return SetPartGain
+    }
+    if name == "group_split" {
+        return SplitGroup
+    }
+    if name == "group_join" {
+        return JoinGroup
+    }
+    if name == "group_part_gain" {
+        return SetGroupPartGain
     }
     return 0
 }
@@ -47,6 +67,29 @@ func part_end(track: usize, i: usize, stop: usize) -> usize {
         return schedule.TakeFrame(track) + (parts[i + 1].Frame as usize)
     }
     return stop
+}
+
+// Index is the insertion point. End is exclusive or zero when no part
+// starts at this project frame. Join never changes either side's level.
+struct PartBoundary {
+    Index: usize,
+    End: usize,
+    Join: bool,
+}
+
+func PartAt(track: usize, frame: usize) -> PartBoundary {
+    let parts = schedule.ClipParts(track)
+    let start = schedule.TakeFrame(track)
+    var index = 0usize
+    while index < parts.len && start + (parts[index].Frame as usize) < frame {
+        index += 1
+    }
+    if index == parts.len || start + (parts[index].Frame as usize) != frame {
+        return PartBoundary.{ Index: index }
+    }
+    let stop = part_end(track, index, engine.TakeStop(track, 48000))
+    let join = index > 0 && parts[index - 1].Value == parts[index].Value
+    return PartBoundary.{ Index: index, End: stop, Join: join }
 }
 
 func part_fields(w: &mut http.ChunkWriter, track: usize, stop: usize) uses /net:rw {
@@ -83,53 +126,172 @@ func split_controls(w: &mut http.ChunkWriter, track: usize, start: usize, stop: 
         w.Write(b" parts")
     }
     w.Write(b"</summary><p>Split inside the take at a 48 kHz timeline frame. Parts share the original WAV, fades and effects.</p>")
-    if parts.len < schedule.MaxParts && stop > start + 1 {
-        var at = start + (stop - start) / 2
-        if window.Start > start && window.Start < stop {
-            at = window.Start
-        } else if window.Stop > start && window.Stop < stop {
-            at = window.Stop
+    let members: [1]usize = [track]
+    part_controls(w, members, window)
+    w.Write(b"</details>")
+}
+
+// Use a selected edge, otherwise bisect the widest interval with no
+// existing boundary on any member. Advance by boundaries, not samples.
+func suggest_split(members: []usize, start: usize, stop: usize, window: &Selection) -> usize {
+    var next: [8]usize
+    var left = start
+    var width = 1usize
+    var best = 0usize
+    var selected_end = 0usize
+    while left < stop {
+        var right = stop
+        for i in 0..members.len {
+            let parts = schedule.ClipParts(members[i])
+            let at = schedule.TakeFrame(members[i])
+            while next[i] < parts.len {
+                let frame = at + (parts[next[i]].Frame as usize)
+                if frame > left {
+                    if frame < right {
+                        right = frame
+                    }
+                    break
+                }
+                next[i] += 1
+            }
         }
+        if window.Start > left && window.Start < right {
+            return window.Start
+        }
+        if window.Stop > left && window.Stop < right {
+            selected_end = window.Stop
+        }
+        if right - left > width {
+            width = right - left
+            best = left + width / 2
+        }
+        left = right
+    }
+    if selected_end != 0 {
+        return selected_end
+    }
+    return best
+}
+
+func split_form(w: &mut http.ChunkWriter, members: []usize, window: &Selection) uses /net:rw {
+    let track = members[0]
+    var start = schedule.TakeFrame(track)
+    var stop = engine.TakeStop(track, 48000)
+    for member in members {
+        if schedule.ClipParts(member).len == schedule.MaxParts {
+            w.Write(b"<p>The 32-part limit has been reached. Join parts before splitting again.</p>")
+            return
+        }
+        let first = schedule.TakeFrame(member)
+        let last = engine.TakeStop(member, 48000)
+        if first > start {
+            start = first
+        }
+        if last < stop {
+            stop = last
+        }
+    }
+    let at = suggest_split(members, start, stop, window)
+    if at == 0 {
+        if members.len > 1 {
+            w.Write(b"<p>No new split fits inside every linked take. Move or trim the takes to overlap, or join parts first.</p>")
+        }
+        return
+    }
+    if members.len > 1 {
+        comp_form(w, track, b"data-group-split")
+    } else {
         comp_form(w, track, b"data-split")
-        window_field(w, window)
-        w.Write(b"<label>Split at frame<input type='number' name='frame' required min='")
-        w.WriteU64((start + 1) as u64)
-        w.Write(b"' max='")
-        w.WriteU64((stop - 1) as u64)
-        w.Write(b"' value='")
-        w.WriteU64(at as u64)
+    }
+    window_field(w, window)
+    w.Write(b"<label>Split at frame<input type='number' name='frame' required min='")
+    w.WriteU64((start + 1) as u64)
+    w.Write(b"' max='")
+    w.WriteU64((stop - 1) as u64)
+    w.Write(b"' value='")
+    w.WriteU64(at as u64)
+    if members.len > 1 {
+        w.Write(b"'></label><button name='action' value='group_split'>Split group</button></form>")
+    } else {
         w.Write(b"'></label><button name='action' value='split'>Split take</button></form>")
     }
-    if parts.len > 0 {
+}
+
+func part_gain_form(w: &mut http.ChunkWriter, track: usize, at: usize, end: usize, gain: usize, linked: bool, window: &Selection) uses /net:rw {
+    if linked {
+        comp_form(w, track, b"data-group-part-gain")
+    } else {
+        comp_form(w, track, b"data-part-gain")
+    }
+    window_field(w, window)
+    hidden_number(w, b"frame", at)
+    w.Write(b"<a href='/?r=")
+    w.WriteU64(editor.Revision())
+    w.Write(b"&amp;start=")
+    w.WriteU64(at as u64)
+    w.Write(b"&amp;end=")
+    w.WriteU64(end as u64)
+    w.Write(b"'>Frames ")
+    w.WriteU64(at as u64)
+    w.Write(b" &ndash; ")
+    w.WriteU64((end - 1) as u64)
+    w.Write(b"</a>")
+    if gain > 200 {
+        w.Write(b"<label>Gain (%)<input type='number' name='gain' min='0' max='200' required placeholder='Mixed'></label>")
+    } else {
+        number_field(w, b"Gain (%)", b"gain", gain, 200)
+    }
+    if linked {
+        w.Write(b"<button name='action' value='group_part_gain'>Set group part gain</button></form>")
+    } else {
+        w.Write(b"<button name='action' value='part_gain'>Set part gain</button></form>")
+    }
+}
+
+func part_controls(w: &mut http.ChunkWriter, members: []usize, window: &Selection) uses /net:rw {
+    let track = members[0]
+    let parts = schedule.ClipParts(track)
+    let linked = members.len > 1
+    if linked {
+        w.Write(b"<p>Split all takes at one timeline frame. Group gain applies only to parts with the same start and end. Join where the two sides have equal gain on each take.</p>")
+    } else if parts.len > 0 {
         w.Write(b"<p>Set a part to 0% to mute it. Match adjacent gains to join without changing the sound.</p>")
     }
-    for i in 0..parts.len {
-        let at = start + (parts[i].Frame as usize)
-        let end = part_end(track, i, stop)
-        comp_form(w, track, b"data-part-gain")
+    split_form(w, members, window)
+    for point in parts {
+        let at = schedule.TakeFrame(track) + (point.Frame as usize)
+        let first = PartAt(track, at)
+        var join = first.Join
+        var aligned = true
+        var gain = point.Value as usize
+        for i in 1..members.len {
+            let part = PartAt(members[i], at)
+            join = join && part.Join
+            if part.End != first.End {
+                aligned = false
+            } else if schedule.ClipParts(members[i])[part.Index].Value != point.Value {
+                gain = 201
+            }
+        }
+        if aligned {
+            part_gain_form(w, track, at, first.End, gain, linked, window)
+        }
+        if !join {
+            continue
+        }
+        if linked {
+            comp_form(w, track, b"data-group-join")
+        } else {
+            comp_form(w, track, b"data-join")
+        }
         window_field(w, window)
         hidden_number(w, b"frame", at)
-        w.Write(b"<a href='/?r=")
-        w.WriteU64(editor.Revision())
-        w.Write(b"&amp;start=")
-        w.WriteU64(at as u64)
-        w.Write(b"&amp;end=")
-        w.WriteU64(end as u64)
-        w.Write(b"'>Frames ")
-        w.WriteU64(at as u64)
-        w.Write(b" &ndash; ")
-        w.WriteU64((end - 1) as u64)
-        w.Write(b"</a>")
-        number_field(w, b"Gain (%)", b"gain", parts[i].Value as usize, 200)
-        w.Write(b"<button name='action' value='part_gain'>Set part gain</button></form>")
-        if i > 0 && parts[i - 1].Value == parts[i].Value {
-            comp_form(w, track, b"data-join")
-            window_field(w, window)
-            hidden_number(w, b"frame", at)
+        if linked {
+            w.Write(b"<button name='action' value='group_join'>Join group at frame ")
+        } else {
             w.Write(b"<button name='action' value='join'>Join at frame ")
-            w.WriteU64(at as u64)
-            w.Write(b"</button></form>")
         }
+        w.WriteU64(at as u64)
+        w.Write(b"</button></form>")
     }
-    w.Write(b"</details>")
 }

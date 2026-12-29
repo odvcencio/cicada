@@ -1,0 +1,95 @@
+// PORT --group-parts on a fresh First Song. Keep the bed silent to
+// distinguish an actual group mute from a change to just one member.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+)
+
+func staggered_parts(rev: &mut u64) -> i32 uses /net:rw {
+    if !limit_place(rev, 10, 8, 200) || !limit_action(rev, "trim&track=10&in=0&out=64&at=96001", 200) {
+        return 111
+    }
+    if !limit_action(rev, "group_split&track=3&frame=96001", 422) || !limit_action(rev, "group_split&track=10&frame=96020", 200) {
+        return 112
+    }
+    if !send(b"/score.cicada", b"", 200) || occurrences(b"clip_parts = \"0:100 20:100\"") != 7 || occurrences(b"clip_parts = \"0:100 19:100\"") != 1 {
+        return 113
+    }
+    // The eighth member ends one frame later. The proposed gain change
+    // would affect a different interval. An early trim would lose a part.
+    var old: [8192]u8
+    let n = text.Put(old, 0, body())
+    if n > old.len || !limit_action(rev, "group_part_gain&track=3&frame=96020&gain=50", 422) || !limit_action(rev, "group_trim&track=3&in=0&out=20", 422) || !limit_score(old[..n]) {
+        return 114
+    }
+    if !limit_action(rev, "group_split&track=3&frame=96031", 200) || !limit_action(rev, "group_part_gain&track=3&frame=96020&gain=50", 200) {
+        return 115
+    }
+    if !limit_action(rev, "group_move&track=10&at=97001", 200) || !limit_action(rev, "group_trim&track=3&in=2&out=34", 200) || !limit_action(rev, "group_join&track=10&frame=96020", 422) {
+        return 116
+    }
+    if !limit_action(rev, "group_part_gain&track=10&frame=97020&gain=100", 200) || !limit_action(rev, "group_join&track=3&frame=97020", 200) || !limit_action(rev, "group_join&track=10&frame=97031", 200) {
+        return 117
+    }
+    if !send(b"/score.cicada", b"", 200) || occurrences(b"clip_parts") != 0 || occurrences(b"trim_in = 2frames") != 10 || occurrences(b"at = 97000frames") != 7 {
+        return 118
+    }
+    return 0
+}
+
+func group_parts_session(initial: []u8) -> i32 uses /net:rw {
+    let silent = b"action=apply&revision=1&source=tempo+120%0Atrack+bed+audio+%7B%7D%0Ascene+one+%7B+bed+%3D+off+%7D%0Asong+%7B+one+%7D%0A"
+    if !limit_score(initial) || !state(silent, 200, b"2", b"true", b"false") {
+        return 91
+    }
+    var pair: [16472]u8
+    for i in 0..2 {
+        let start = i * 8236
+        if !wav.Header(pair[start..start + 8236], 1, 44100) {
+            return 92
+        }
+        for j in 0..4096 {
+            if !wav.Sample(pair[start + 44..start + 8236], j, (1000 + i * 500 + j % 211 * 13) as i16) {
+                return 92
+            }
+        }
+    }
+    if !exchange(b"/api/v1/takes?r=2&at=1000&channels=2&in=2&out=4060&length=4001", pair[..], b"application/octet-stream", 200, false) || !send(b"/score.cicada", b"", 200) {
+        return 93
+    }
+    var rev = 3u64
+    var src: [8192]u8
+    let n = text.Put(src, 0, body())
+    var pcm: [24062]u8
+    if n > src.len || !split_export(rev) || text.Put(pcm, 0, body()) != pcm.len || (pcm24(pcm[..], 44 + 404 * 6) ?? 0) < 1000 {
+        return 94
+    }
+    if !send(b"/api/v1/score", b"revision=3&action=group_split&track=1&frame=1403&gain=10", 400) || !send(b"/api/v1/score", b"revision=3&action=group_part_gain&track=1&frame=1403", 400) {
+        return 95
+    }
+    if !limit_action(&mut rev, "group_split&track=1&frame=1000", 422) || !limit_action(&mut rev, "group_split&track=1&frame=5001", 422) || !limit_score(src[..n]) {
+        return 96
+    }
+    if !limit_action(&mut rev, "group_split&track=2&frame=1403", 200) || !split_export(rev) || !text.Equal(pcm[..], body()) || !send(b"/score.cicada", b"", 200) || !twice(b"clip_parts = \"0:100 403:100\"") {
+        return 97
+    }
+    if !state(b"action=group_join&track=1&frame=1403&revision=3", 409, b"4", b"true", b"false") || !limit_action(&mut rev, "group_part_gain&track=1&frame=1403&gain=0", 200) || !muted_part(rev, pcm[..]) {
+        return 98
+    }
+    if !limit_action(&mut rev, "undo", 200) || !split_export(rev) || !text.Equal(pcm[..], body()) || !limit_action(&mut rev, "redo", 200) || !muted_part(rev, pcm[..]) {
+        return 99
+    }
+    // A single-track change makes only the final pair ineligible.
+    if !limit_action(&mut rev, "part_gain&track=1&frame=1403&gain=100", 200) || !limit_action(&mut rev, "group_join&track=1&frame=1403", 422) || !send(b"/score.cicada", b"", 200) || !twice(b"clip_parts") {
+        return 100
+    }
+    if !limit_action(&mut rev, "group_part_gain&track=2&frame=1403&gain=100", 200) || !limit_action(&mut rev, "group_join&track=1&frame=1403", 200) || !limit_score(src[..n]) {
+        return 101
+    }
+    if !limit_action(&mut rev, "undo", 200) || !send(b"/score.cicada", b"", 200) || !twice(b"clip_parts") || !limit_action(&mut rev, "redo", 200) || !limit_score(src[..n]) {
+        return 102
+    }
+    return staggered_parts(&mut rev)
+}

@@ -69,6 +69,7 @@ func group_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, windo
     w.WriteU64(p.Group as u64)
     w.Write(b" · ")
     var count = 0usize
+    var members: [8]usize
     var move = true
     var trim = true
     var edit = true
@@ -84,6 +85,7 @@ func group_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, windo
                 w.Write(b" + ")
             }
             w.WriteEsc(schedule.Name(i).bytes())
+            members[count] = i
             count += 1
             edit = edit && !other.Inherited
             move = move && other.CompEnd == 0
@@ -107,6 +109,7 @@ func group_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, windo
     }
     if count > 1 {
         w.Write(b"<p>These controls edit all linked takes in one undo step. The controls for each track still work independently.</p>")
+        part_controls(w, members[..count], window)
         if move {
             comp_form(w, track, b"data-group-move")
             window_field(w, window)

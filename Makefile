@@ -481,6 +481,9 @@ test-kuda-studio: build-kuda
 	"$$tmp/session" "$(STUDIO_TEST_PORT)" --split; \
 	stop_studio; \
 	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
+	"$$tmp/session" "$(STUDIO_TEST_PORT)" --group-parts; \
+	stop_studio; \
+	start_studio ./build/cicada-kuda examples/first-song/main.cicada; \
 	"$(KUDA)" run cmd/cicada-kuda/tests/mixer -- "$(STUDIO_TEST_PORT)"; \
 	stop_studio; \
 	cp examples/first-song/main.cicada "$$tmp/main.cicada"; \

@@ -32,7 +32,9 @@ func next_group() -> usize {
 struct GroupDraft {
     Count: usize,
     Edits: [24]text.Edit,
-    Values: [24][96]u8,
+    // Up to three numeric edits or a 512-byte part list per recording.
+    Used: usize,
+    Values: [4096]u8,
 }
 
 struct EditOrder {
@@ -43,12 +45,17 @@ func (self: &EditOrder) less(a: text.Edit, b: text.Edit) -> bool {
 }
 
 func group_value(draft: &mut GroupDraft, start: usize, end: usize, value: []u8) -> bool {
+    return value.len > 0 && group_patch(draft, start, end, value)
+}
+
+func group_patch(draft: &mut GroupDraft, start: usize, end: usize, value: []u8) -> bool {
     let i = draft.Count
-    if i >= draft.Edits.len || value.len == 0 || value.len > draft.Values[i].len {
+    let at = draft.Used
+    if i >= draft.Edits.len || value.len > draft.Values.len - at {
         return false
     }
-    let n = text.Put(draft.Values[i][..], 0, value)
-    draft.Edits[i] = text.Edit.{ start: start, end: end, replacement: draft.Values[i][..n] }
+    draft.Used = text.Put(draft.Values[..], at, value)
+    draft.Edits[i] = text.Edit.{ start: start, end: end, replacement: draft.Values[at..draft.Used] }
     draft.Count += 1
     return true
 }
@@ -201,7 +208,12 @@ func prepare_group(action: &studio.Action, file: &studio.ScoreFile) -> str {
         for i in 0..count {
             let member = members[i]
             let p = schedule.TakeSettings(member)
-            if op == studio.UnlinkTakes {
+            if studio.IsGroupPartEdit(op) {
+                let reason = draft_part(&mut draft, member, action)
+                if reason != "" {
+                    return reason
+                }
+            } else if op == studio.UnlinkTakes {
                 if !link_track(&mut draft, &p, 0) {
                     return "unable to unlink the group"
                 }
@@ -228,9 +240,13 @@ func prepare_group(action: &studio.Action, file: &studio.ScoreFile) -> str {
             }
         }
     }
+    return apply_group(&mut draft, action.Revision)
+}
+
+func apply_group(draft: &mut GroupDraft, revision: u64) -> str {
     let order = EditOrder.{  }
     sort.SortBy(&order, draft.Edits[..draft.Count])
-    if !editor.SpliceMany(action.Revision, draft.Edits[..draft.Count]) {
+    if !editor.SpliceMany(revision, draft.Edits[..draft.Count]) {
         return editor.Error()
     }
     return ""
