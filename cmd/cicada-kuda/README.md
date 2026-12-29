@@ -377,8 +377,11 @@ before exporting.
 
 Studio serves audio on demand up to the RIFF file size limit. The player
 can receive the first 4,096-frame block while the renderer finishes the
-opening page. Studio caches four encoded pages and processes one request at a time. A distant seek can
-take time because the renderer needs earlier instrument and effect state.
+opening page. Between WAV blocks Studio can serve the five embedded audio
+assets, so you can start recording during playback. Edits and other score
+requests stay in order until the WAV finishes. Studio caches four encoded
+pages. A distant seek can take time because the renderer needs earlier
+instrument and effect state.
 Uncached backward seeks replay from the start. Large CLI exports stream
 in 65536-frame blocks.
 
@@ -386,8 +389,9 @@ in 65536-frame blocks.
 
 Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`
 to exercise a fresh listener, including rejected edits and sample-exact undo.
-It checks the embedded recorder assets, monitor, timeline and mixer in live
-sessions. These checks never open the microphone.
+It checks that a recorder worklet can load during a stream and that the
+full WAV stays byte-identical. It also checks the monitor, timeline and
+mixer in live sessions. These checks never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each

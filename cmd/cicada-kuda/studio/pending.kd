@@ -1,0 +1,85 @@
+// A browser can request its audio worklet while a long WAV is playing.
+// Service only immutable monitor routes between blocks. All other sockets
+// stay in arrival order, with their bytes intact for the regular reader.
+pkg cicada.studio
+
+import request
+
+struct PendingClient {
+    Fd: i32,
+    Queued: bool,
+}
+
+func NextClient(listener: &mut Listener) -> !i32 uses /net:rw {
+    if listener.count == 0 {
+        return net.accept(listener.Fd)?
+    }
+    let fd = listener.waiting[0].Fd
+    for i in 1..listener.count {
+        listener.waiting[i - 1] = listener.waiting[i]
+    }
+    listener.count -= 1
+    return fd
+}
+
+func try_asset(client: &mut PendingClient, origin: []u8) -> bool uses /net:rw {
+    var buf: [16384]u8
+    let fd = client.Fd
+    let n = net.try_peek(fd, buf[..])
+    if n.err != 0 {
+        return n.err != 11 && n.err != 4
+    }
+    if n.val == 0 {
+        return true
+    }
+    let req = buf[..n.val]
+    let msg = request.Inspect(req, buf.len)
+    if msg.state == 0 {
+        return false
+    }
+    if msg.state != 1 || msg.method != 1 || !monitor_asset(req[msg.path..msg.end].as_str()) {
+        client.Queued = true
+        return false
+    }
+    // Consume just the complete request we inspected. No other reader
+    // touches this socket. Never wait for an unfinished header or form.
+    var pos = 0usize
+    while pos < msg.used {
+        let got = net.read_timeout(fd, buf[pos..msg.used], 0)
+        if got.err != 0 || got.val == 0 {
+            return true
+        }
+        pos += got.val
+    }
+    let code = requestStatus(req, &msg, origin)
+    if code == 200 {
+        send_monitor(fd, req[msg.path..msg.end].as_str())
+    } else {
+        Problem(fd, code, b"")
+    }
+    return true
+}
+
+func ServeAssets(listener: &mut Listener) uses /net:rw {
+    // Bound both the backlog and the work per block, even with many
+    // speculative connections. A full queue leaves arrivals in the OS.
+    while listener.count < listener.waiting.len {
+        let client = net.accept_timeout(listener.Fd, 0)
+        if client.err != 0 {
+            break
+        }
+        listener.waiting[listener.count] = PendingClient.{ Fd: client.val }
+        listener.count += 1
+    }
+    var keep = 0usize
+    for i in 0..listener.count {
+        let p = &mut listener.waiting[i]
+        if !p.Queued && try_asset(p, listener.Address[..listener.Size]) {
+            net.close(p.Fd)
+        } else {
+            listener.waiting[keep] = *p
+            keep += 1
+        }
+    }
+    listener.count = keep
+}

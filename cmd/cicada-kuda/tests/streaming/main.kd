@@ -1,0 +1,171 @@
+// Run against a fresh Studio serving examples/first-song/main.cicada.
+// Its 912,000 stereo PCM24 frames have a 44-byte header and a 24-byte
+// timing chunk. Playback and preview place that chunk differently.
+pkg streamingtest
+
+import (
+    std.text
+    x.web
+)
+
+var wave: [5472068]u8
+
+var chunk: [65536]u8
+
+func send(fd: i32, data: []u8) -> bool uses /net:rw {
+    let n = net.write_timeout(fd, data, 2000)
+    return n.err == 0 && n.val == data.len
+}
+
+// Leave the final blank line to the caller to control request order.
+func begin(fd: i32, host: str, path: []u8) -> bool uses /net:rw {
+    var req: [128]u8
+    var n = text.Put(req[..], 0, b"GET ")
+    n = text.Put(req[..], n, path)
+    n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
+    n = text.Put(req[..], n, host.bytes())
+    n = text.Put(req[..], n, b"\r\nConnection: close\r\n")
+    return n <= req.len && send(fd, req[..n])
+}
+
+func response(fd: i32, mime: str) -> str uses /net:rw {
+    var have = 0usize
+    while have < chunk.len {
+        let n = net.read_timeout(fd, chunk[have..], 10000)
+        if n.err != 0 || n.val == 0 {
+            return ""
+        }
+        have += n.val
+        let msg = web.Parse(chunk[..have], false)
+        if msg.state == 0 {
+            continue
+        }
+        if msg.state != 1 || msg.status != 200 || msg.chunked || msg.used != have || web.Header(chunk[..have], msg.headers, b"Content-Type").as_str() != mime {
+            return ""
+        }
+        return chunk[msg.body..have].as_str()
+    }
+    return ""
+}
+
+// Both requests are already queued. Complete the worklet request only
+// after receiving PCM, then stop draining the WAV. The worklet must pass
+// the earlier score request, which stays queued until the WAV finishes.
+func prioritized(pending: i32, asset: i32) -> bool uses /net:rw {
+    if !send(asset, b"\r\n") {
+        return false
+    }
+    let sockets: [2]i32 = [pending, asset]
+    let read: [2]u16 = [1, 1]
+    var ready: [2]u16
+    let n = net.poll(sockets, read, ready, 10000)
+    if n.err != 0 || n.val != 1 || ready[0] != 0 || (ready[1] & 1) == 0 {
+        return false
+    }
+    let script = response(asset, "text/javascript; charset=utf-8")
+    return script.contains("registerProcessor") && script.contains("shimu-capture") && script.contains("setInt16")
+}
+
+// Save the interrupted stream, then compare every byte to a fresh,
+// uninterrupted response. Reads can cross the header or PCM boundaries.
+func audio(fd: i32, pending: i32, asset: i32) -> bool uses /net:rw {
+    var have = 0usize
+    var offset = 0usize
+    while offset < wave.len {
+        let n = net.read_timeout(fd, chunk[have..], 15000)
+        if n.err != 0 || n.val == 0 {
+            return false
+        }
+        have += n.val
+        var first = 0usize
+        if offset == 0 {
+            let msg = web.Parse(chunk[..have], true)
+            if msg.state == 0 {
+                continue
+            }
+            if msg.state != 1 || msg.status != 200 || msg.chunked || msg.length != wave.len || web.Header(chunk[..have], msg.headers, b"Content-Type").as_str() != "audio/wav" {
+                return false
+            }
+            first = msg.body
+            if have < first + 74 {
+                continue
+            }
+            if chunk[first..first + 4].as_str() != "RIFF" || chunk[first + 8..first + 12].as_str() != "WAVE" {
+                return false
+            }
+        }
+        let part = chunk[first..have]
+        if part.len > wave.len - offset {
+            return false
+        }
+        if asset >= 0 {
+            if text.Put(wave[..], offset, part) != offset + part.len {
+                return false
+            }
+        } else if !text.Equal(part, wave[offset..offset + part.len]) {
+            return false
+        }
+        let initial = offset == 0
+        offset += part.len
+        have = 0
+        if initial && asset >= 0 && !prioritized(pending, asset) {
+            return false
+        }
+    }
+    let end = net.read_timeout(fd, chunk[..1], 2000)
+    return end.err == 0 && end.val == 0
+}
+
+func exercise(host: str, path: []u8) -> !i32 uses /net:rw {
+    let stream = net.dial_timeout(host, 2000)?
+    defer net.close(stream)
+    if !begin(stream, host, path) {
+        return 1
+    }
+    let pending = net.dial_timeout(host, 2000)?
+    defer net.close(pending)
+    if !begin(pending, host, b"/api/v1/score?r=1") || !send(pending, b"\r\n") {
+        return 2
+    }
+    let asset = net.dial_timeout(host, 2000)?
+    defer net.close(asset)
+    if !begin(asset, host, b"/capture.js") || !send(stream, b"\r\n") {
+        return 3
+    }
+    if !audio(stream, pending, asset) {
+        return 4
+    }
+    let state = response(pending, "application/json")
+    if !state.contains("\"schema\":\"cicada.studio.score.v1\"") || !state.contains("\"revision\":1,") {
+        return 5
+    }
+    let plain = net.dial_timeout(host, 2000)?
+    defer net.close(plain)
+    if !begin(plain, host, path) || !send(plain, b"\r\n") || !audio(plain, -1, -1) {
+        return 6
+    }
+    return 0
+}
+
+func main() -> !i32 uses /net:rw {
+    if os.argc() != 2 {
+        return 1
+    }
+    let port = text.ParseUint(os.argv(1).bytes()) ?? 0
+    if port < 1024 || port > 65535 {
+        return 1
+    }
+    var address: [32]u8
+    let prefix = text.Put(address[..], 0, b"127.0.0.1:")
+    let n = web.Format(address[..], prefix, port as usize, 10)
+    let host = address[..n].as_str()
+    let play = exercise(host, b"/play.wav?r=1")?
+    if play != 0 {
+        return 10 + play
+    }
+    let preview = exercise(host, b"/preview.wav?r=1")?
+    if preview != 0 {
+        return 20 + preview
+    }
+    return 0
+}

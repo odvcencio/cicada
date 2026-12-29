@@ -246,9 +246,17 @@ func waveHeader(fd: i32, size: usize, download: bool, range: []u8, score: bool) 
     return span
 }
 
-func waveReply(fd: i32, wav: []u8, download: bool, range: []u8) -> bool uses /net:rw {
+func waveReply(fd: i32, wav: []u8, download: bool, range: []u8, listener: &mut Listener) -> bool uses /net:rw {
     let span = waveHeader(fd, wav.len, download, range, false)
-    return Send(fd, wav[span.first..span.end])
+    var pos = span.first
+    while span.end - pos > 65536 {
+        if !Send(fd, wav[pos..pos + 65536]) {
+            return false
+        }
+        pos += 65536
+        ServeAssets(listener)
+    }
+    return Send(fd, wav[pos..span.end])
 }
 
 // Route evaluates an HTTP request without reading the source, rendering,
@@ -313,14 +321,14 @@ func respond(
     fd: i32,
     req: []u8,
     msg: &web.Message,
-    origin: []u8,
+    listener: &mut Listener,
     src: []u8,
     wave: &audio.Wave,
     initial: &clip.Edit,
     mut dst: []mut u8,
     name: str,
 ) -> bool uses /net:rw {
-    let route = ParseRoute(req, msg, origin, wave, initial)
+    let route = ParseRoute(req, msg, listener.Address[..listener.Size], wave, initial)
     if route.Status != 200 {
         if route.InvalidEdit {
             return Problem(
@@ -345,7 +353,7 @@ func respond(
         return Problem(fd, 500, b"")
     }
     let requested = web.Header(req, msg.headers, b"Range")
-    return waveReply(fd, dst[0..size], route.Download, requested)
+    return waveReply(fd, dst[0..size], route.Download, requested, listener)
 }
 
 // The request and render buffers are reused after each connection closes.
@@ -368,7 +376,7 @@ func Serve(
     defer net.close(listener.Fd)
     var req: [16384]u8
     while true {
-        let client = net.accept(listener.Fd)
+        let client = NextClient(&mut listener)
         if client.err != 0 {
             return client.err
         }
@@ -379,7 +387,7 @@ func Serve(
                 fd,
                 req[..msg.used],
                 &msg,
-                listener.Address[..listener.Size],
+                &mut listener,
                 src,
                 wave,
                 initial,
@@ -398,6 +406,8 @@ struct Listener {
     Fd: i32,
     Address: [32]u8,
     Size: usize,
+    waiting: [8]PendingClient,
+    count: usize,
 }
 
 func Listen(port: u16, listener: &mut Listener) -> i32 uses /net:rw, /io/stderr:wo {

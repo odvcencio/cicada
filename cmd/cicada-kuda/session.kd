@@ -1,5 +1,5 @@
 // One listener owns the compiler, score history and playback cursor.
-// Client requests run serially, so an edit cannot split a WAV response.
+// Edits run serially, so an edit cannot split a WAV response.
 pkg cicada
 
 import (
@@ -149,7 +149,8 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
     return studio.EditorPage(fd, basename(session.Path), draft, status, reason, session.Writable)
 }
 
-func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /fs:rw, /clock:ro {
+func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Session) uses /net:rw, /fs:rw, /clock:ro {
+    let origin = listener.Address[..listener.Size]
     // The original is in editor history. Reuse the CLI's idle clip buffers
     // for a worst-case escaped CRLF form and its decoded text.
     let decoded = 2 * editor.MaxBytes
@@ -212,6 +213,9 @@ func score_request(fd: i32, origin: []u8, session: &mut Session) uses /net:rw, /
             return
         }
         at += n
+        if at < span.end {
+            studio.ServeAssets(listener)
+        }
     }
 }
 
@@ -232,11 +236,11 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
     }
     defer net.close(listener.Fd)
     while true {
-        let client = net.accept(listener.Fd)
+        let client = studio.NextClient(&mut listener)
         if client.err != 0 {
             return client.err
         }
-        score_request(client.val, listener.Address[..listener.Size], &mut session)
+        score_request(client.val, &mut listener, &mut session)
         net.close(client.val)
     }
     return 0
