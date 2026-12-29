@@ -1,0 +1,322 @@
+cicada 2
+
+title "Adaptive Game Score Demo"
+
+tempo 136
+
+key d minor
+
+seed 4801
+
+// Warm resonant sub-bass driving the main adaptive groove.
+instrument sub_bass {
+  octave = 2
+  param cutoff = 680Hz
+  param reso = 0.42
+  voice mono {
+    let saw_o = saw(pitch)
+    let sub_o = sine(pitch / 2)
+    let body = mix(saw_o, sub_o, 0.55)
+    let shape = env(gate, 260ms)
+    out = ladder(body, cutoff * exp2(shape * 1.4), reso) * shape * (0.65 + velocity * 0.35) * 1.9
+  }
+}
+
+// Lowpassed bed for calm and resolve scenes.
+instrument sub_bass_dark {
+  octave = 2
+  param cutoff = 340Hz
+  param reso = 0.25
+  voice mono {
+    let body = mix(saw(pitch), sine(pitch / 2), 0.72)
+    let shape = env(gate, 620ms)
+    out = lowpass(ladder(body, cutoff * exp2(shape * 0.65), reso), 520Hz) * shape * (0.6 + velocity * 0.4) * 1.8
+  }
+}
+
+// Driving minor synth lead layered by the intensity macro.
+instrument lead_synth {
+  octave = 4
+  param cutoff = 1850Hz
+  param bite = 0.48
+  voice mono {
+    let a = saw(pitch)
+    let b = square(pitch * 0.996)
+    let tone = mix(a, b, 0.32)
+    let shape = env(gate, 240ms)
+    out = svf(tone, cutoff * exp2(shape * 1.5), bite) * shape * (0.6 + velocity * 0.4) * 1.65
+  }
+}
+
+// 3-partial inharmonic metallic bell chime with resonant bandpass shaping.
+instrument bell_hit {
+  octave = 4
+  param bright = 1600Hz
+  param ring = 0.62
+  voice mono {
+    let p1 = sine(pitch)
+    let p2 = sine(pitch * 1.47) * 0.62
+    let p3 = sine(pitch * 2.13) * 0.42
+    let grit = highpass(noise(), bright * 0.9) * env(gate, 38ms) * 0.35
+    let raw = (p1 + p2 + p3) * env(gate, 220ms) + grit
+    out = svf(raw, bright, ring) * (0.65 + velocity * 0.35) * 1.05
+  }
+}
+
+// Low pitch-swept pulse with resonant filtered saw and noise texture.
+instrument pulse_rise {
+  octave = 1
+  param tone = 480Hz
+  param bite = 0.58
+  voice mono {
+    let e_sub = env(gate, 520ms)
+    let e_grit = env(gate, 340ms)
+    let sub_p = pitch * (0.68 + e_sub * 0.85)
+    let sub = sine(sub_p) * e_sub
+    let raspy = mix(saw(pitch * 1.01), noise(), 0.28)
+    let formant = svf(raspy, tone * exp2(e_grit * 1.8), bite) * e_grit * 0.55
+    out = (sub * 0.8 + formant) * (0.65 + velocity * 0.35) * 1.45
+  }
+}
+
+track bass sub_bass {
+  level = -3dB
+  pan = 0.0
+  cutoff = 720Hz
+  reso = 0.44
+}
+
+track bass_dark sub_bass_dark {
+  level = -2dB
+  pan = 0.0
+  cutoff = 360Hz
+  reso = 0.28
+}
+
+track drums drums {
+  level = -10dB
+  pan = 0.0
+  bd_tune = 52Hz
+  bd_decay = 360ms
+  ch_decay = 48ms
+}
+
+track lead lead_synth {
+  level = -6dB
+  pan = -0.45
+  cutoff = 1900Hz
+  bite = 0.5
+}
+
+track accent bell_hit {
+  level = -7dB
+  pan = 0.45
+  bright = 1850Hz
+  ring = 0.64
+}
+
+track pulse pulse_rise {
+  level = -2dB
+  pan = 0.0
+  tone = 440Hz
+  bite = 0.6
+}
+
+// Dedicated one-shot cue tracks (off in every scene, no macro layer rule).
+track trk_light bell_hit {
+  level = -1dB
+  pan = 0.14
+  bright = 2400Hz
+  ring = 0.72
+}
+
+track trk_heavy bell_hit {
+  level = 0dB
+  pan = 0.32
+  bright = 920Hz
+  ring = 0.56
+}
+
+track trk_burst pulse_rise {
+  level = 0dB
+  pan = 0.0
+  tone = 520Hz
+  bite = 0.64
+}
+
+track trk_accent bell_hit {
+  level = -1dB
+  pan = -0.16
+  bright = 1350Hz
+  ring = 0.48
+}
+
+track trk_finish pulse_rise {
+  level = 0dB
+  pan = 0.0
+  tone = 320Hz
+  bite = 0.52
+}
+
+live {
+  land = bar
+  phrase = 4bars
+  macro intensity = 0.35 smooth 400ms
+  layers intensity {
+    drums >= 0.25
+    lead >= 0.55
+    accent >= 0.72
+    attack 1bar
+    release 2bars
+  }
+  state calm = calm
+  state explore = explore
+  state intense = intense
+  state resolve = resolve
+  stinger cue_light = trk_light.st_light quantize beat crossfade 5ms
+  stinger cue_heavy = trk_heavy.st_heavy quantize beat crossfade 8ms
+  stinger cue_burst = trk_burst.st_burst quantize beat crossfade 10ms
+  stinger cue_accent = trk_accent.st_accent quantize beat crossfade 5ms
+  stinger cue_finish = trk_finish.st_finish quantize beat crossfade 20ms
+  transition calm -> explore quantize bar crossfade 240ms
+  transition explore -> intense quantize beat crossfade 120ms
+  transition intense -> explore quantize bar crossfade 360ms
+  transition explore -> resolve quantize beat crossfade 280ms
+  transition intense -> resolve quantize beat crossfade 280ms
+  transition resolve -> explore quantize bar crossfade 300ms
+  transition resolve -> calm quantize phrase crossfade 600ms
+  transition explore -> calm quantize phrase crossfade 500ms
+  transition intense -> calm quantize phrase crossfade 600ms
+}
+
+pattern bass_calm {
+  1 . . . 5, . . . | 6, . . . 5, . . .
+}
+
+pattern bass_explore {
+  1^ . 1 1 5, . 1 . | 6, . 1 1 5, . 4, .
+}
+
+pattern bass_intense {
+  1^ 1 . 1^ 5, . 1^ . | 6,^ 1 . 5,^ 4, . 1^ 3,
+}
+
+pattern bass_resolve {
+  1^ . . . . . . . | 1, . . . . . . .
+}
+
+pattern lead_explore {
+  1 . 3 . 4 . 5 . | 6 . 5 . 4 . 3 1
+}
+
+pattern lead_intense {
+  1^ . 5 . 6^ . 5 . | 4^ . 3 . 5^ . 1' .
+}
+
+pattern accent_explore {
+  . . . 5 . . . 5 | . . . 1' . . . .
+}
+
+pattern accent_intense {
+  . . 5 . . . 1' . | . . 5 . 4 . 5^ .
+}
+
+pattern pulse_intense {
+  1^ . . . . . . . | 5, . . . . . . .
+}
+
+pattern drums_explore drums {
+  bd: x... x... x... x.x.
+  sd: .... x... .... x...
+  ch: x.x. x.x. x.x. x.x.
+}
+
+pattern drums_intense drums {
+  bd: x.x. x..x x.x. x.xx
+  sd: .... x..x .... x..x
+  ch: xxxx xxxx xxxx xxxx
+}
+
+// One-shot stinger patterns (never assigned to scenes).
+pattern st_light {
+  5'^ . . .
+}
+
+pattern st_heavy {
+  1^ . . .
+}
+
+pattern st_burst {
+  1^ . . .
+}
+
+pattern st_accent {
+  5^ . . .
+}
+
+pattern st_finish {
+  1,^ . . .
+}
+
+scene calm {
+  bass = off
+  bass_dark = bass_calm
+  drums = off
+  lead = off
+  accent = off
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
+}
+
+scene explore {
+  bass = bass_explore
+  bass_dark = off
+  drums = drums_explore
+  lead = lead_explore
+  accent = accent_explore
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
+}
+
+scene intense {
+  bass = bass_intense
+  bass_dark = off
+  drums = drums_intense
+  lead = lead_intense
+  accent = accent_intense
+  pulse = pulse_intense
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
+}
+
+scene resolve {
+  bass = off
+  bass_dark = bass_resolve
+  drums = off
+  lead = off
+  accent = off
+  pulse = off
+  trk_light = off
+  trk_heavy = off
+  trk_burst = off
+  trk_accent = off
+  trk_finish = off
+}
+
+song {
+  calm*4
+  explore*8
+  intense*4
+  resolve*2
+}
