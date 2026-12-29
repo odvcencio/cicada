@@ -261,6 +261,9 @@ func finish_buses(count: usize) -> bool {
     }
     mixingdsp.TrimInput(mix_l[..count], mix_r[..count], 0.7079457843841379)
     let audible_sfx = has_sfx && !sfx_mute
+    if audible_sfx {
+        apply_lane(schedule.BusGain(1), 0, latency_max, sfx_l[..count], sfx_r[..count])
+    }
     if music_stage.Kind != 0 {
         if music_stage.Sidechain == schedule.SfxKey && audible_sfx {
             for i in 0..count {
@@ -270,6 +273,7 @@ func finish_buses(count: usize) -> bool {
         }
         apply_insert(&mut music_stage, mix_l[..count], mix_r[..count])
     }
+    apply_lane(schedule.BusGain(0), 0, latency_max, mix_l[..count], mix_r[..count])
     if music_mute {
         for i in 0..count {
             mix_l[i] = 0.0
@@ -280,6 +284,7 @@ func finish_buses(count: usize) -> bool {
         mixingdsp.Accumulate(mix_l[..count], mix_r[..count], sfx_l[..count], sfx_r[..count], 1.0)
     }
     apply_master_level(count)
+    apply_lane(schedule.BusGain(2), 0, latency_max, mix_l[..count], mix_r[..count])
     for i in 0..schedule.MasterCount() {
         apply_insert(&mut master_stages[i], mix_l[..count], mix_r[..count])
     }

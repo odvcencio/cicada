@@ -1,0 +1,178 @@
+// Synthetic mono PCM only. Read the exported samples, including across
+// page and send block boundaries, without a hardware or browser clock.
+pkg mixlanetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+var source: [4096]u8
+
+var input: [384044]u8
+
+var output: [1600000]u8
+
+func load(rate: u32, buses: str, one: str, two: str) -> bool {
+    let data = input[..44 + (rate as usize) * 4]
+    if !wav.Header(data, 1, rate) {
+        return false
+    }
+    for i in 0..2 * (rate as usize) {
+        if !wav.Sample(data[44..], i, 4096) {
+            return false
+        }
+    }
+    let hash = takes.Store(data)
+    var s = text.NewStringBuilder(source)
+    if hash.len != 64 || !s.Append("cicada 2 tempo 120 ") || !s.Append(buses) {
+        return false
+    }
+    if !s.Append(" track a audio { level = 0dB at = 0frames take = \"") || !s.Append(hash) || !s.Append("\" ") || !s.Append(one) || !s.Append(" } ") {
+        return false
+    }
+    if two.len != 0 {
+        if !s.Append("track b audio { level = 0dB at = 0frames take = \"") || !s.Append(hash) || !s.Append("\" ") || !s.Append(two) || !s.Append(" } ") {
+            return false
+        }
+    }
+    if !s.Append("scene rest { a = off } song { rest }") {
+        return false
+    }
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, s.Bytes())
+    return root != 0 && schedule.Compile(s.Bytes(), tables, root, rate) && engine.BindTakes()
+}
+
+func render(rate: u32) -> bool {
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    return engine.Render(output[..], &opts) == 68 + 16 * (rate as usize)
+}
+
+func sample(frame: usize, channel: usize) -> f32 {
+    let pos = 44 + 8 * frame + 4 * channel
+    var word = 0u32
+    for i in 0..4 {
+        word |= (output[pos + i] as u32) << (8 * (i as u32))
+    }
+    return math.f32_from_bits(word)
+}
+
+func syntax() -> bool {
+    let invalid: [6]str = ["send_lane = 4", "send_lane = \"\"", "send_lane = \"other 0:10\"", "send_lane = \"aux\"", "send_lane = \"aux 0:50 0:90\"", "send_lane = \"aux 0:20\" send_lane = \"aux 1:50\""]
+    for field in invalid {
+        var buf: [200]u8
+        var s = text.NewStringBuilder(buf)
+        if !s.Append("send aux = 1 ") || !s.Append(field) || load(48000, "bus aux {}", s.Bytes().as_str(), "") {
+            return false
+        }
+    }
+    if load(48000, "bus music { gain_lane = \"0:201\" }", "", "") || load(48000, "master { gain_lane = \"0:1\" gain_lane = \"2:3\" }", "", "") {
+        return false
+    }
+    if !load(48000, "fx d delay {} fx r reverb {}", "send_b = 0.25 send_a = 0.5 send_lane = \"send_a 0:50\" send_lane = \"send_b 1:75\"", "") {
+        return false
+    }
+    return schedule.SendName(0, 0) == "send_b" && schedule.GainAt(schedule.SendGain(0, 0), 0).Gain == 75 && schedule.GainAt(schedule.SendGain(0, 1), 0).Gain == 50 && schedule.GainCount(schedule.SendGain(0, 2)) == 0
+}
+
+// The dry signal is muted on SFX. A pre-fader send must still reach
+// the auxiliary bus even though the source pan points away from it.
+func group_curve(rate: u32) -> bool {
+    let buses = "bus sfx { mute = on } bus aux { pan = -1 gain_lane = \"0:200\" } bus music { gain_lane = \"65535:100 65537:0\" } master { gain_lane = \"0:50\" }"
+    let track = "pan = 1 out = sfx send_lane = \"aux 160:50 320:150\" send aux = 0.5 pre"
+    if !load(rate, buses, track, "") || !render(rate) {
+        return false
+    }
+    let headroom: f32 = 0.7079457843841379
+    for i in 0..2 * (rate as usize) {
+        let clock = (i as f64) * 48000.0 / (rate as f64)
+        var aux: f32 = 0.5
+        if clock >= 320.0 {
+            aux = 1.5
+        } else if clock > 160.0 {
+            aux = (clock / 160.0 - 0.5) as f32
+        }
+        var music: f32 = 1.0
+        if clock >= 65537.0 {
+            music = 0.0
+        } else if clock > 65535.0 {
+            music = ((65537.0 - clock) / 2.0) as f32
+        }
+        let factor: f32 = 0.125
+        let expected: f32 = (factor * aux) * headroom * music * 0.5
+        if sample(i, 0) != expected || sample(i, 1) != 0.0 {
+            return false
+        }
+    }
+    let opts = engine.Options.{ Rate: rate, Bits: 32 }
+    var window: [4094]u8
+    let starts: [3]usize = [65280, 3900, 127]
+    for start in starts {
+        let pos = 45 + start * 8
+        if engine.ReadWindow(&opts, start, start + 512, 45, window[..]) != window.len || !text.Equal(window[..], output[pos..pos + window.len]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Both sends share one 48-frame delay. The first is fixed. A gain
+// change on the second must affect only its own samples at the input.
+func shared_echo() -> bool {
+    let buses = "bus sfx { mute = on } fx echo delay { time = 1ms feedback = 0 width = 1 mix = 1 }"
+    let one = "out = sfx pan = -1 send echo = 0.25"
+    let two = "out = sfx pan = 1 send echo = 0.5 send_lane = \"echo 1023:0 1024:100 65535:100 65536:0\""
+    if !load(48000, buses, one, two) || !render(48000) {
+        return false
+    }
+    let headroom: f32 = 0.7079457843841379
+    for i in 0..96000 {
+        var l: f32 = 0.0
+        var r: f32 = 0.0
+        if i >= 48 {
+            l = 0.03125 * headroom
+        }
+        if i >= 1072 && i < 65584 {
+            r = 0.0625 * headroom
+        }
+        if sample(i, 0) != l || sample(i, 1) != r {
+            return false
+        }
+    }
+    return true
+}
+
+func aligned_sfx() -> bool {
+    let buses = "bus sfx { gain_lane = \"65535:100 65536:0\" } fx gate1 gate { lookahead = 3ms }"
+    if !load(48000, buses, "out = sfx pan = -1", "out = sfx pan = 1 insert = gate1") || !render(48000) {
+        return false
+    }
+    return schedule.TrackInsert(1, 0).Latency > 0 && sample(65535, 0) == 0.125 && sample(65535, 1) > 0.0 && sample(65536, 0) == 0.0 && sample(65536, 1) == 0.0
+}
+
+func main() -> i32 {
+    if !syntax() {
+        return 1
+    }
+    if !group_curve(48000) {
+        return 2
+    }
+    if !group_curve(44100) {
+        return 3
+    }
+    if !group_curve(96000) {
+        return 4
+    }
+    if !shared_echo() {
+        return 5
+    }
+    if !aligned_sfx() {
+        return 6
+    }
+    return 0
+}

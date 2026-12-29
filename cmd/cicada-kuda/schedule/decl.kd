@@ -157,6 +157,7 @@ func add_track(node: usize) -> bool {
     chains[track_count] = Chain.{ }
     reset_strip(track_count)
     init_gain(track_count, node)
+    send_lane_count = 0
     if t.Kind == 6 { reset_acid(track_count) }
     if t.Kind == 24 || t.Kind == 27 { reset_piano(track_count) }
     reset_extra(track_count, t.Kind)
@@ -210,7 +211,12 @@ func add_track(node: usize) -> bool {
         }
         if field == "gain_lane" {
             if defaults { return reject("gain_lane belongs on an individual track") }
-            if !gain_setting(track_count, param) { return false }
+            if !gain_setting(track_count, param, 0) { return false }
+        } else if field == "send_lane" {
+            if defaults { return reject("send_lane belongs on an individual track") }
+            if !queue_send_lane(param) { return false }
+        } else if t.Kind == AudioTrack && field == "clip_parts" {
+            if !part_setting(&mut placement, param, defaults) { return false }
         } else if t.Kind == AudioTrack && take_field(field) {
             if !take_setting(&mut t, &mut placement, field, child(param, 1), defaults) { return false }
         } else if field == "octave" && !drum_pattern(t.Kind) && !seen {
@@ -303,6 +309,7 @@ func add_track(node: usize) -> bool {
     if extra_patch(t.Kind) && !extra_valid(track_count) { return false }
     if fm_kind(t.Kind) && !fm_valid(track_count) { return false }
     if !strip_valid(track_count, t.Pan) { return false }
+    if !bind_send_lanes(track_count, node) { return false }
     tracks[track_count] = t
     track_count += 1
     return true

@@ -70,12 +70,21 @@ func send_group(
     gl: f32,
     gr: f32,
     gain: f32,
+    lane: usize,
 ) {
     let base = group * TrackPage + at
     let delay_frames = latency_max - s.Latency
+    let latency = s.Latency - group_mix[group].Latency
+    let points = schedule.GainPoints(lane)
+    var cursor = 0usize
     for i in 0..left.len {
         var l = (left[i] * gl) * gain
         var r = (right[i] * gr) * gain
+        if points.len != 0 {
+            let scale = lane_gain(points, gain_page + at + i, latency, &mut cursor)
+            l *= scale
+            r *= scale
+        }
         if delay_frames != 0 {
             let x = s.Left[s.At]
             let y = s.Right[s.At]
@@ -100,7 +109,7 @@ func route_groups(
     gr: f32,
 ) {
     if route.Group != 0 {
-        send_group(&mut group_alignment[track * 9], route.Group - 1, at, left, right, gl, gr, 1.0)
+        send_group(&mut group_alignment[track * 9], route.Group - 1, at, left, right, gl, gr, 1.0, schedule.NoGainLane)
     }
     for i in 0..route.Count {
         let id = route.Targets[i]
@@ -109,10 +118,11 @@ func route_groups(
         }
         let group = id - schedule.GroupTarget
         let gain = route.Gains[i]
+        let lane = schedule.SendGain(track, i)
         if route.Pre[i] {
-            send_group(&mut group_alignment[track * 9 + 1 + group], group, at, left, right, 1.0, 1.0, gain)
+            send_group(&mut group_alignment[track * 9 + 1 + group], group, at, left, right, 1.0, 1.0, gain, lane)
         } else {
-            send_group(&mut group_alignment[track * 9 + 1 + group], group, at, left, right, gl, gr, gain)
+            send_group(&mut group_alignment[track * 9 + 1 + group], group, at, left, right, gl, gr, gain, lane)
         }
     }
 }
@@ -131,6 +141,7 @@ func finish_groups(n: usize) {
             apply_insert(&mut group_stages[stage], group_l[base..base + n], group_r[base..base + n])
         }
         if !schedule.Group(g).Mute {
+            apply_lane(schedule.BusGain(g + 3), 0, latency_max, group_l[base..base + n], group_r[base..base + n])
             let gl = group_mix[g].FaderL
             let gr = group_mix[g].FaderR
             for i in 0..n {

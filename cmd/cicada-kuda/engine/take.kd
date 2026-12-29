@@ -175,6 +175,12 @@ func BindTakes() -> bool {
                 prepare_filter(&mut take_filters[i], t.Rate, clock as usize)
             }
             let placement = schedule.TakeSettings(i)
+            if placement.PartsCount > 0 {
+                let parts = schedule.ClipParts(i)
+                if placement.At + (parts[parts.len - 1].Frame as usize) >= TakeStop(i, 48000) {
+                    return false
+                }
+            }
             if placement.OverEnd != 0 {
                 punch_beds[i] = punch_beds[placement.PunchTrack]
                 let fade = punch_fade(placement.Crossfade, t.Stop - t.Start, clock)
@@ -200,7 +206,7 @@ func take_sample(pcm: []u8, index: usize) -> f64 {
 // Reconstruct the exact fractional source position from the absolute output
 // frame. Neither a block split nor a seek can change the interpolation phase.
 @assert_fact(allocates == none)
-func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: []mut f32) {
+func read_take(t: &Recording, rate: u32, base: usize, left: []mut f32, right: []mut f32) {
     for i in 0..left.len {
         left[i] = 0.0
         right[i] = 0.0
@@ -246,5 +252,42 @@ func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: [
         left[frame - base] = sample as f32
         right[frame - base] = sample as f32
         phase += step
+    }
+}
+
+// Keep one source clock, interpolation footprint and insert chain. Round
+// each boundary once from its absolute position so adjacent parts share
+// the same endpoint. Unchanged levels leave the original bits intact.
+@assert_fact(allocates == none)
+func take_block(t: &Recording, rate: u32, base: usize, left: []mut f32, right: []mut f32) {
+    read_take(t, rate, base, left, right)
+    let parts = schedule.ClipParts(t.Track)
+    if parts.len == 0 || base >= t.Stop || base + left.len <= t.Start {
+        return
+    }
+    let at = schedule.TakeFrame(t.Track) as u64
+    var first = t.Start
+    for i in 0..parts.len {
+        var end = t.Stop
+        if i + 1 < parts.len {
+            end = project_frame(at + (parts[i + 1].Frame as u64), rate) as usize
+        }
+        if parts[i].Value != 100 && end > base && first < base + left.len {
+            var lo = first
+            if lo < base {
+                lo = base
+            }
+            var hi = end
+            if hi > base + left.len {
+                hi = base + left.len
+            }
+            let gain = (parts[i].Value as f64) / 100.0
+            for j in lo..hi {
+                let value = ((left[j - base] as f64) * gain) as f32
+                left[j - base] = value
+                right[j - base] = value
+            }
+        }
+        first = end
     }
 }

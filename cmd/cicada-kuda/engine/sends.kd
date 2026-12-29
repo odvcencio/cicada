@@ -7,11 +7,12 @@ import (
 )
 
 // Use the same pre/post-fader kernel for each pair of stereo returns.
-// Only slots A and B have automation lanes. Extra pairs carry fixed
-// send gains, so they can run across an entire input span.
+// Slots A and B also support smoothed tick events. Frame-based gain
+// lanes multiply the contribution after that smoothing on any slot.
 struct SendState {
     Faders: [4]mixingdsp.Sends,
     Active: [4]bool,
+    Lanes: [8]usize,
     Frame: usize,
     Next: usize,
     Count: usize,
@@ -27,6 +28,8 @@ func reset_sends(track: usize, route: &schedule.TrackRoute) {
         if slot >= schedule.GroupTarget { continue }
         let pair = slot / 2
         s.Active[pair] = true
+        let lane = schedule.SendGain(track, i)
+        if schedule.GainCount(lane) != 0 { s.Lanes[slot] = lane }
         let f = &mut s.Faders[pair]
         if slot % 2 == 0 {
             f.A = route.Gains[i]
@@ -44,6 +47,12 @@ func reset_sends(track: usize, route: &schedule.TrackRoute) {
     send_states[track] = s
 }
 
+// Keep this track's animated contribution separate until after the gain
+// curve. Scaling the shared return would also change all earlier tracks.
+var pair_l: [2048]f32
+
+var pair_r: [2048]f32
+
 func feed_pair(
     s: &mut SendState,
     pair: usize,
@@ -54,6 +63,30 @@ func feed_pair(
 ) {
     let a = 2 * pair * TrackPage + offset
     let b = a + TrackPage
+    let lane_a = s.Lanes[2 * pair]
+    let lane_b = s.Lanes[2 * pair + 1]
+    if lane_a != 0 || lane_b != 0 {
+        var i = 0usize
+        while i < left.len {
+            var n = left.len - i
+            if n > 1024 { n = 1024 }
+            for j in 0..2 * n {
+                pair_l[j] = 0.0
+                pair_r[j] = 0.0
+            }
+            let al = pair_l[..n]
+            let ar = pair_r[..n]
+            let bl = pair_l[n..2 * n]
+            let br = pair_r[n..2 * n]
+            mixingdsp.SendPair(left[i..i + n], right[i..i + n], al, ar, bl, br, f, &mut s.Faders[pair])
+            if lane_a != 0 { apply_lane(lane_a, offset + i, latency_max, al, ar) }
+            if lane_b != 0 { apply_lane(lane_b, offset + i, latency_max, bl, br) }
+            mixingdsp.Accumulate(return_l[a + i..a + i + n], return_r[a + i..a + i + n], al, ar, 1.0)
+            mixingdsp.Accumulate(return_l[b + i..b + i + n], return_r[b + i..b + i + n], bl, br, 1.0)
+            i += n
+        }
+        return
+    }
     mixingdsp.SendPair(
         left,
         right,

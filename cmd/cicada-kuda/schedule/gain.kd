@@ -23,25 +23,33 @@ struct GainLane {
     ValueEnd: usize,
 }
 
-var gain_lanes: [32]GainLane
+// Track indices are also their lane indices. The next eleven slots are
+// music, SFX, master and eight groups, then sixteen sends per track.
+const BusLanes: usize = 32
 
-var gain_points: [4096]keyframes.Point
+const SendLanes: usize = 43
+
+const NoGainLane: usize = 555
+
+var gain_lanes: [555]GainLane
+
+var gain_points: [71040]keyframes.Point
 
 func init_gain(track: usize, node: usize) {
     gain_lanes[track] = GainLane.{ TrackStart: tree[node].Start, TrackEnd: tree[node].End }
 }
 
-func gain_setting(track: usize, param: usize) -> bool {
+func gain_setting(track: usize, param: usize, prefix: usize) -> bool {
     let lane = &mut gain_lanes[track]
     if lane.Count != 0 {
-        return reject("only one gain_lane per track")
+        return reject("repeated gain lane")
     }
     let node = child(param, 1)
     let raw = source_text(node).bytes()
-    if raw.len < 2 || raw[0] != 34 || raw[raw.len - 1] != 34 {
+    if raw.len < 2 + prefix || raw[0] != 34 || raw[raw.len - 1] != 34 {
         return reject("gain_lane needs quoted frame:percent pairs")
     }
-    let data = raw[1..raw.len - 1]
+    let data = raw[1 + prefix..raw.len - 1]
     let base = track * MaxGainPoints
     var at = 0usize
     while at < data.len {
@@ -50,7 +58,7 @@ func gain_setting(track: usize, param: usize) -> bool {
             continue
         }
         if lane.Count >= MaxGainPoints {
-            return reject("more than 128 gain points on a track")
+            return reject("more than 128 points in one gain lane")
         }
         let start = at
         while at < data.len && data[at] != 58 {
@@ -88,14 +96,14 @@ func gain_setting(track: usize, param: usize) -> bool {
 }
 
 func GainSettings(track: usize) -> GainLane {
-    if track >= track_count {
+    if !valid_lane(track) {
         return GainLane.{  }
     }
     return gain_lanes[track]
 }
 
 func GainCount(track: usize) -> usize {
-    if track >= track_count {
+    if !valid_lane(track) {
         return 0
     }
     return gain_lanes[track].Count
@@ -111,7 +119,7 @@ func GainAt(track: usize, index: usize) -> GainPoint {
 
 // Borrow the validated curve until the next compile.
 func GainPoints(track: usize) -> []keyframes.Point {
-    if track >= track_count {
+    if !valid_lane(track) {
         return gain_points[..0]
     }
     let first = track * MaxGainPoints

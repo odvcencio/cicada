@@ -66,6 +66,7 @@ func reset_routes() {
     }
     for i in 0..buses.len {
         buses[i] = Bus.{  }
+        gain_lanes[BusLanes + i] = GainLane.{  }
     }
     group_count = 0
     return_count = 0
@@ -198,6 +199,7 @@ func add_bus(node: usize) -> bool {
     if buses[index].Declared {
         return reject("duplicate bus")
     }
+    init_gain(BusLanes + index, node)
     var bus = Bus.{ Declared: true, Name: child(node, 0) }
     var seen = 0u32
     while i < tree[node].After {
@@ -209,7 +211,10 @@ func add_bus(node: usize) -> bool {
         let id = child(param, 1)
         let value = source_text(id)
         var bit = 0u32
-        if field == "insert" {
+        if field == "gain_lane" {
+            bit = 32
+            if !gain_setting(BusLanes + index, param, 0) { return false }
+        } else if field == "insert" {
             bit = 1
             if value != "none" {
                 bus.Value = id

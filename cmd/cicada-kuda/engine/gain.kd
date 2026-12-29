@@ -11,20 +11,31 @@ var gain_page: usize
 
 @assert_fact(allocates == none)
 func apply_gain_lane(track: usize, offset: usize, left: []mut f32, right: []mut f32) {
-    let points = schedule.GainPoints(track)
+    apply_lane(track, offset, aligned[track].Latency, left, right)
+}
+
+// Bus outputs have already received latency compensation. Named group
+// sends are earlier in the signal path and follow their source track.
+@assert_fact(allocates == none)
+func apply_lane(lane: usize, offset: usize, latency: usize, left: []mut f32, right: []mut f32) {
+    let points = schedule.GainPoints(lane)
     if points.len == 0 {
         return
     }
-    let latency = aligned[track].Latency
     let start = gain_page + offset
     var cursor = 0usize
     for i in 0..left.len {
-        var frame = 0usize
-        if start + i > latency {
-            frame = start + i - latency
-        }
-        let gain = keyframes.SampleRatio(points, frame, fx_rate, 100, &mut cursor) as f32
+        let gain = lane_gain(points, start + i, latency, &mut cursor)
         left[i] *= gain
         right[i] *= gain
     }
+}
+
+@assert_fact(allocates == none)
+func lane_gain(points: []keyframes.Point, clock: usize, latency: usize, cursor: &mut usize) -> f32 {
+    var frame = 0usize
+    if clock > latency {
+        frame = clock - latency
+    }
+    return keyframes.SampleRatio(points, frame, fx_rate, 100, cursor) as f32
 }

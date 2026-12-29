@@ -32,6 +32,10 @@ struct TakePlacement {
     Group: usize,
     GroupStart: usize,
     GroupEnd: usize,
+    PartsCount: usize,
+    PartsField: usize,
+    PartsStart: usize,
+    PartsEnd: usize,
     NameStart: usize,
     NameEnd: usize,
     HashStart: usize,
@@ -199,6 +203,9 @@ func bind_placement(t: &Track, p: &mut TakePlacement) -> bool {
     }
     if p.GroupEnd != 0 && t.TakeNode == 0 {
         return reject("take_group requires a recording")
+    }
+    if p.PartsCount != 0 && t.TakeNode == 0 {
+        return reject("clip_parts requires a recording")
     }
     if p.Group != 0 {
         var members = 1usize

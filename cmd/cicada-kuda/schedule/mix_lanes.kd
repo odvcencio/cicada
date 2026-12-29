@@ -1,0 +1,113 @@
+// Keep the score target names even after routing resolves them to
+// physical effect slots. The public send index is in declaration order.
+pkg cicada.schedule
+
+var send_names: [512]str
+
+var send_lane_params: [16]usize
+
+var send_lane_count: usize
+
+func BusCount() -> usize {
+    return 3 + group_count
+}
+
+func BusName(bus: usize) -> str {
+    if bus == 0 {
+        return "music"
+    }
+    if bus == 1 {
+        return "sfx"
+    }
+    if bus == 2 {
+        return "master"
+    }
+    if bus >= BusCount() {
+        return ""
+    }
+    return source_text(buses[bus].Name)
+}
+
+func BusGain(bus: usize) -> usize {
+    if bus >= BusCount() {
+        return NoGainLane
+    }
+    return BusLanes + bus
+}
+
+func SendGain(track: usize, send: usize) -> usize {
+    if track >= track_count || send >= routes[track].Count {
+        return NoGainLane
+    }
+    return SendLanes + track * 16 + send
+}
+
+func SendName(track: usize, send: usize) -> str {
+    if track >= track_count || send >= routes[track].Count {
+        return ""
+    }
+    return send_names[track * 16 + send]
+}
+
+func valid_lane(id: usize) -> bool {
+    if id < BusLanes {
+        return id < track_count
+    }
+    if id < SendLanes {
+        return id - BusLanes < BusCount()
+    }
+    if id >= NoGainLane {
+        return false
+    }
+    let track = (id - SendLanes) / 16
+    return track < track_count && (id - SendLanes) % 16 < routes[track].Count
+}
+
+func queue_send_lane(param: usize) -> bool {
+    if send_lane_count >= send_lane_params.len {
+        return reject("too many send lanes on a track")
+    }
+    send_lane_params[send_lane_count] = param
+    send_lane_count += 1
+    return true
+}
+
+// Resolve after the last setting so a curve may precede its send.
+func bind_send_lanes(track: usize, node: usize) -> bool {
+    let base = track * 16
+    let count = routes[track].Count
+    for i in 0..count {
+        let id = routes[track].Targets[i]
+        if !routes[track].Legacy {
+            send_names[base + i] = source_text(id)
+        } else if id == Reverb as usize {
+            send_names[base + i] = "send_b"
+        } else {
+            send_names[base + i] = "send_a"
+        }
+        init_gain(SendLanes + base + i, node)
+    }
+    for i in 0..send_lane_count {
+        let param = send_lane_params[i]
+        let value = source_text(child(param, 1)).bytes()
+        if value.len < 4 || value[0] != 34 || value[value.len - 1] != 34 {
+            return reject("send_lane needs a quoted send name and frame:percent pairs")
+        }
+        var end = 1usize
+        while end < value.len && value[end] != 32 {
+            end += 1
+        }
+        let target = value[1..end].as_str()
+        var slot = 0usize
+        while slot < count && send_names[base + slot] != target {
+            slot += 1
+        }
+        if slot == count || end == value.len {
+            return reject("unknown send in send_lane")
+        }
+        if !gain_setting(SendLanes + base + slot, param, end) {
+            return false
+        }
+    }
+    return true
+}

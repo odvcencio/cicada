@@ -1,0 +1,66 @@
+// A part starts at an offset from the take's playback start in 48 kHz
+// frames. Its constant gain applies until the next boundary. The final
+// part ends with the recording, even when its source rate differs.
+pkg cicada.schedule
+
+import (
+    std.keyframes
+    std.text
+)
+
+const MaxParts: usize = 32
+
+var part_points: [1024]keyframes.Point
+
+func part_setting(p: &mut TakePlacement, param: usize, defaults: bool) -> bool {
+    if defaults || p.PartsCount != 0 {
+        return reject("set clip_parts once on the individual recording")
+    }
+    let node = child(param, 1)
+    let data = manifest_string(node).bytes()
+    let base = track_count * MaxParts
+    var at = 0usize
+    while at < data.len {
+        if data[at] == 32 {
+            at += 1
+            continue
+        }
+        if p.PartsCount == MaxParts {
+            return reject("a recording can have at most 32 parts")
+        }
+        let offset = text.ScanU64(data[at..], 4294967295u64)
+        if !offset.ok {
+            return reject("clip_parts needs an unsigned frame offset")
+        }
+        at += offset.consumed
+        if at == data.len || data[at] != 58 {
+            return reject("expected offset:percent in clip_parts")
+        }
+        at += 1
+        let gain = text.ScanU64(data[at..], 200)
+        if !gain.ok {
+            return reject("each part needs a gain from 0 to 200 percent")
+        }
+        at += gain.consumed
+        if at < data.len && data[at] != 32 {
+            return reject("separate clip_parts entries with spaces")
+        }
+        part_points[base + p.PartsCount] = keyframes.Point.{ Frame: offset.val as u32, Value: gain.val as u32 }
+        p.PartsCount += 1
+    }
+    if !keyframes.Valid(part_points[base..base + p.PartsCount]) || part_points[base].Frame != 0 {
+        return reject("clip_parts must start at zero and increase")
+    }
+    p.PartsField = tree[param].Start
+    p.PartsStart = tree[node].Start
+    p.PartsEnd = tree[node].End
+    return true
+}
+
+func ClipParts(track: usize) -> []keyframes.Point {
+    if track >= Tracks() || tracks[track].TakeNode == 0 {
+        return part_points[..0]
+    }
+    let base = track * MaxParts
+    return part_points[base..base + take_placements[track].PartsCount]
+}
