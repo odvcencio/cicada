@@ -1,0 +1,134 @@
+// Keep the original recording, trim, resampling phase and channel strip.
+// Only the constant levels and their boundaries change in the score.
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.engine
+    cicada.schedule
+    cicada.studio
+    cicada.takes
+    std.text
+)
+
+// A successful trim must leave every part with at least one project
+// frame. The punch limit is unchanged and was checked when binding.
+func trim_keeps_parts(track: usize, first: usize, end: usize) -> bool {
+    let parts = schedule.ClipParts(track)
+    if parts.len == 0 {
+        return true
+    }
+    let rate = takes.Rate(schedule.TakeHash(track)) as u64
+    if first >= end || rate == 0 {
+        return false
+    }
+    let duration = ((end - first) as u64 * 48000 + rate - 1) / rate
+    return (parts[parts.len - 1].Frame as u64) < duration
+}
+
+func clear_parts(rev: u64, src: []u8, p: &schedule.TakePlacement) -> str {
+    var begin = p.PartsField
+    let end = p.PartsEnd
+    if src[begin..p.PartsStart].as_str().contains("//") {
+        return "move the comment outside clip_parts before joining"
+    }
+    // Remove only our own indentation. Leave adjacent comments and the
+    // line ending following the last setting intact.
+    while begin > 0 && (src[begin - 1] == 32 || src[begin - 1] == 9) {
+        begin -= 1
+    }
+    if begin > 0 && src[begin - 1] == 10 {
+        begin -= 1
+        if begin > 0 && src[begin - 1] == 13 {
+            begin -= 1
+        }
+    }
+    return gain_patch(rev, begin, end, b"")
+}
+
+func prepare_split(action: &studio.Action, file: &studio.ScoreFile) -> str {
+    if action.Revision != editor.Revision() {
+        return "stale revision"
+    }
+    let track = action.Track
+    let src = editor.Source()
+    if file.Size == 0 || track >= schedule.Tracks() || !direct_take(track) || !schedule.EditableGain(track, src) {
+        return "choose an editable recording in this score"
+    }
+    let p = schedule.TakeSettings(track)
+    if action.Frame < p.At || action.Frame >= engine.TakeStop(track, 48000) || action.Window.Stop > file.Frames {
+        return "choose a frame inside this recording"
+    }
+    let offset = action.Frame - p.At
+    let parts = schedule.ClipParts(track)
+    var pos = 0usize
+    while pos < parts.len && (parts[pos].Frame as usize) < offset {
+        pos += 1
+    }
+    let found = pos < parts.len && (parts[pos].Frame as usize) == offset
+    let split = action.Op == studio.SplitTake
+    let join = action.Op == studio.JoinTake
+    if split {
+        if found || offset == 0 {
+            return "choose a new boundary inside a part"
+        }
+        if parts.len == schedule.MaxParts {
+            return "join a pair first. A recording can have at most 32 parts"
+        }
+    } else if !found {
+        return "no part starts at this frame"
+    } else if join {
+        if pos == 0 || parts[pos - 1].Value != parts[pos].Value {
+            return "join at a boundary between two parts with equal gain"
+        }
+        if parts.len == 2 && parts[0].Value == 100 {
+            return clear_parts(action.Revision, src, &p)
+        }
+    } else if action.Gain > 200 {
+        return "choose a part gain from 0 to 200 percent"
+    } else if action.Gain == parts[pos].Value as usize {
+        return gain_patch(action.Revision, 0, 0, b"")
+    } else if parts.len == 1 && action.Gain == 100 {
+        return clear_parts(action.Revision, src, &p)
+    }
+    // A split inherits its left neighbour's level. A joined clip whose
+    // level differs from unity retains its one remaining level.
+    var value: [512]u8
+    var n = text.Put(value[..], 0, b"\"")
+    if parts.len == 0 {
+        n = gain_point_text(value[..], n, 0, 100)
+    }
+    for i in 0..parts.len + 1 {
+        if i == pos {
+            if split {
+                var gain = 100usize
+                if i != 0 {
+                    gain = parts[i - 1].Value as usize
+                }
+                n = gain_point_text(value[..], n, offset, gain)
+            } else {
+                if !join {
+                    n = gain_point_text(value[..], n, offset, action.Gain)
+                }
+                continue
+            }
+        }
+        if i < parts.len {
+            n = gain_point_text(value[..], n, parts[i].Frame as usize, parts[i].Value as usize)
+        }
+    }
+    n = text.Put(value[..], n, b"\"")
+    if n > value.len {
+        return "clip_parts is too long"
+    }
+    if parts.len == 0 {
+        var setting: [64]u8
+        var size = text.Put(setting[..], 0, b"\n  clip_parts = ")
+        size = text.Put(setting[..], size, value[..n])
+        if size > setting.len {
+            return "split is too long"
+        }
+        return gain_patch(action.Revision, p.AtEnd, p.AtEnd, setting[..size])
+    }
+    return gain_patch(action.Revision, p.PartsStart, p.PartsEnd, value[..n])
+}

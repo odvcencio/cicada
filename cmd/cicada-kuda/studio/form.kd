@@ -11,8 +11,10 @@ const SetGain: u32 = 19
 
 const RemoveGain: u32 = 20
 
+const RecordGain: u32 = 29
+
 func IsGainEdit(op: u32) -> bool {
-    return op == SetGain || op == RemoveGain
+    return op == SetGain || op == RemoveGain || op == RecordGain
 }
 
 struct Action {
@@ -20,6 +22,10 @@ struct Action {
     Revision: u64,
     Size: usize,
     Track: usize,
+    Bus: usize,
+    Send: usize,
+    HasBus: bool,
+    HasSend: bool,
     Frame: usize,
     Gain: usize,
     Window: Selection,
@@ -89,6 +95,7 @@ func source_error(value: []u8, capacity: usize) -> usize {
 func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     var pos = 0usize
     var source = false
+    var have_points = false
     var have_track = false
     var have_frame = false
     var have_gain = false
@@ -113,11 +120,12 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
             if n > window.len || !select_frames(window[..n], 0xffffffffusize, true, &mut action.Window) {
                 return 400
             }
-        } else if text.Equal(key[..k], b"source") {
-            if source {
+        } else if text.Equal(key[..k], b"source") || text.Equal(key[..k], b"points") {
+            if source || have_points {
                 return 400
             }
-            source = true
+            have_points = text.Equal(key[..k], b"points")
+            source = !have_points
             action.Size = text.FormDecode(value, dst)
             if action.Size == text.Bad() {
                 return source_error(value, dst.len)
@@ -170,6 +178,12 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                 if text.Equal(digits[..n], b"remove_gain") {
                     action.Op = RemoveGain
                 }
+                if text.Equal(digits[..n], b"record_gain") {
+                    action.Op = RecordGain
+                }
+                if action.Op == 0 {
+                    action.Op = split_op(digits[..n].as_str())
+                }
                 if action.Op == 0 {
                     action.Op = mix_op(digits[..n].as_str())
                 }
@@ -198,7 +212,13 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
                     return 400
                 }
                 let name = key[..k].as_str()
-                if name == "gain" && !have_gain {
+                if name == "bus" && !action.HasBus {
+                    action.Bus = frame.val
+                    action.HasBus = true
+                } else if name == "send" && !action.HasSend {
+                    action.Send = frame.val
+                    action.HasSend = true
+                } else if name == "gain" && !have_gain {
                     action.Gain = frame.val
                     have_gain = true
                 } else if name == "frame" && !have_frame {
@@ -210,6 +230,17 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
             }
         }
         pos = end + 1
+    }
+    let gain_edit = IsGainEdit(action.Op)
+    let recording = action.Op == RecordGain
+    if have_points != recording || (recording && action.Size == 0) {
+        return 400
+    }
+    if (action.HasBus || action.HasSend) && !gain_edit {
+        return 400
+    }
+    if action.HasBus && (have_track || action.HasSend) {
+        return 400
     }
     if IsGroupEdit(action.Op) {
         if !have_track || source || have_frame || have_gain || action.Revision == 0 || !group_fields(action) {
@@ -231,12 +262,13 @@ func fields(data: []u8, mut dst: []mut u8, action: &mut Action) -> usize {
     if (!comp && action.Pick.HasPass != (action.Op == SelectLane)) || action.Pick.HasInput != (action.Op == SetInput) {
         return 400
     }
-    let gain_edit = IsGainEdit(action.Op)
-    if gain_edit != have_frame || have_gain != (action.Op == SetGain) {
+    let split = IsSplitEdit(action.Op)
+    let single = (gain_edit && !recording) || split
+    if single != have_frame || have_gain != (action.Op == SetGain || action.Op == SetPartGain) {
         return 400
     }
-    let needs_track = gain_edit || IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
-    let keep_window = gain_edit || IsMixAction(action.Op) || action.Op == SelectLane || action.Op == SetInput || (comp && action.Pick.HasPass)
+    let needs_track = split || (gain_edit && !action.HasBus) || IsTakeEdit(action.Op) || (IsMixAction(action.Op) && action.Op != reset_mix)
+    let keep_window = split || gain_edit || IsMixAction(action.Op) || action.Op == SelectLane || action.Op == SetInput || (comp && action.Pick.HasPass)
     if have_track != needs_track || (action.Window.Stop != 0 && !keep_window) {
         return 400
     }

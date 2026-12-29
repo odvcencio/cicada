@@ -1,0 +1,125 @@
+// PORT --mix-lanes replaces First Song in memory with one synthetic
+// source. The dry path is muted so only this track's send can be heard.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+func mix_lane_fixture() -> bool uses /net:rw {
+    var data: [4140]u8
+    if !wav.Header(data[..], 1, 48000) {
+        return false
+    }
+    for i in 0..2048 {
+        if !wav.Sample(data[44..], i, 4096) {
+            return false
+        }
+    }
+    if !exchange(b"/api/v1/takes?r=3&at=0", data[..], b"audio/wav", 200, false) || !send(b"/score.cicada", b"", 200) {
+        return false
+    }
+    let src = body()
+    let key = b"take = \""
+    let at = text.Find(src, key) ?? src.len
+    let first = at + key.len
+    if first + 64 >= src.len {
+        return false
+    }
+    var data_form: [512]u8
+    var form = text.NewStringBuilder(data_form)
+    if !form.Append("revision=4&action=apply&source=tempo+120+bus+sfx+%7B+mute+%3D+on+%7D+bus+aux+%7B+pan+%3D+-1+%7D+") || !form.Append("track+a+audio+%7B+level+%3D+0dB+at+%3D+0frames+pan+%3D+1+out+%3D+sfx+send+aux+%3D+0.5+pre+take+%3D+%22") || !form.Append(src[first..first + 64].as_str()) || !form.Append("%22+%7D+scene+rest+%7B+a+%3D+off+%7D+song+%7B+rest+%7D") {
+        return false
+    }
+    return state(form.Bytes(), 200, b"5", b"true", b"false")
+}
+
+func mix_lane_views() -> bool uses /net:rw {
+    if !send(b"/api/v1/timeline?r=9", b"", 200) || !message.chunked {
+        return false
+    }
+    var page: [65536]u8
+    let n = web.Unchunk(body(), page[..])
+    if n > page.len {
+        return false
+    }
+    let timeline = page[..n].as_str()
+    if !timeline.contains("\"name\":\"aux\",\"gain_lane\":[{\"frame\":0,\"gain\":200}]") || !timeline.contains("\"target\":\"aux\",\"pre\":true,\"gain_lane\":[{\"frame\":1024,\"gain\":0},{\"frame\":2048,\"gain\":100}]") {
+        return false
+    }
+    if !send(b"/", b"", 200) || !message.chunked {
+        return false
+    }
+    let size = web.Unchunk(body(), page[..])
+    if size > page.len {
+        return false
+    }
+    let html = page[..size].as_str()
+    return html.contains("id='mix-lanes'") && html.contains("name='bus' value='3'") && html.contains("name='send' value='0'") && html.contains("<polyline points='0,200 ")
+}
+
+func mix_lane_audio() -> bool uses /net:rw {
+    if !send(b"/export.wav?r=9&start=1024&end=2048", b"", 200) || body().len != 6188 {
+        return false
+    }
+    var pcm: [6144]u8
+    if text.Put(pcm[..], 0, body()[44..]) != pcm.len {
+        return false
+    }
+    // At unity the pre-fader signal is 1/8 full scale times -3 dB
+    // headroom. The 50% send and 200% bus gains cancel exactly.
+    for i in 0..1024 {
+        let expected = (742335 * (i as i32)) / 1024
+        let l = pcm24(pcm[..], i * 6) ?? - 100
+        let r = pcm24(pcm[..], i * 6 + 3) ?? - 100
+        if l < expected - 3 || l > expected + 3 || r < -2 || r > 2 {
+            return false
+        }
+    }
+    return send(b"/preview.wav?r=9", b"", 206) && text.Equal(body(), pcm[..]) && send(b"/play.wav?r=9", b"", 206) && text.Equal(body(), pcm[..])
+}
+
+func mix_lanes_session(initial: []u8) -> i32 uses /net:rw {
+    let invalid: [3][]u8 = [b"action=gain&bus=1&track=0&frame=0&gain=0&revision=1", b"action=gain&send=0&frame=0&gain=0&revision=1", b"action=gain&bus=1&bus=2&frame=0&gain=0&revision=1"]
+    for form in invalid {
+        if !send(b"/api/v1/score", form, 400) {
+            return 237
+        }
+    }
+    var rev = 1u64
+    if !limit_action(&mut rev, "gain&bus=3&frame=0&gain=90", 422) || !limit_action(&mut rev, "gain&track=0&send=0&frame=0&gain=90", 422) {
+        return 238
+    }
+    let first = b"action=gain&bus=0&frame=0&gain=90&revision=1"
+    if !state(first, 200, b"2", b"true", b"false") || !state(first, 409, b"2", b"true", b"false") || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("bus music { gain_lane = \"0:90\" }") {
+        return 239
+    }
+    if !state(b"action=undo&revision=2", 200, b"3", b"false", b"true") || !limit_score(initial) || !mix_lane_fixture() {
+        return 240
+    }
+    rev = 5
+    if !limit_action(&mut rev, "gain&bus=3&frame=0&gain=200", 200) || !limit_action(&mut rev, "gain&track=0&send=0&frame=1024&gain=0", 200) || !limit_action(&mut rev, "gain&track=0&send=0&frame=2048&gain=25", 200) || !limit_action(&mut rev, "gain&track=0&send=0&frame=2048&gain=100", 200) {
+        return 241
+    }
+    if !mix_lane_views() {
+        return 242
+    }
+    if !mix_lane_audio() {
+        return 243
+    }
+    if !limit_action(&mut rev, "remove_gain&track=0&send=0&frame=2048", 200) || !limit_action(&mut rev, "remove_gain&track=0&send=0&frame=1024", 200) || !send(b"/score.cicada", b"", 200) || body().as_str().contains("send_lane") {
+        return 244
+    }
+    if !limit_action(&mut rev, "undo", 200) || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("send_lane = \"aux 1024:0\"") || !limit_action(&mut rev, "redo", 200) {
+        return 245
+    }
+    if !limit_action(&mut rev, "record_gain&bus=3&points=10%3A50+90%3A150", 200) || !limit_action(&mut rev, "record_gain&track=0&send=0&points=20%3A75+80%3A125", 200) {
+        return 246
+    }
+    if !send(b"/score.cicada", b"", 200) || !body().as_str().contains("10:50 90:150") || !body().as_str().contains("send_lane = \"aux 19:100 20:75 80:125 81:100\"") {
+        return 247
+    }
+    return 0
+}

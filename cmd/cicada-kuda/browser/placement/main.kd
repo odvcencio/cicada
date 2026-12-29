@@ -182,10 +182,224 @@ func place(ui: browser.Value) {
     }).catch(requestFailed)
 }
 
+// The media element is the transport clock. A fader only writes while
+// playback advances. Stopping, pausing or seeking closes one gesture.
+func write_frame(ui: browser.Value) -> browser.Value {
+    let env = browser.Global()
+    let elapsed = env.Math.round(ui.player.currentTime * 48000)
+    return env.Math.min(ui.limit - 1, ui.first + env.Math.max(0, elapsed))
+}
+
+func capture_gain(ui: browser.Value, frame: browser.Value, gain: browser.Value) {
+    let count = ui.moves.length
+    let point = frame + ":" + gain
+    if count > 0 && frame == ui.last {
+        ui.moves[count - 1] = point
+    } else {
+        ui.moves.push(point)
+    }
+    ui.last = frame
+    ui.value = gain
+}
+
+func stop_writing(state: browser.Value, hold: bool) {
+    let ui = state.active
+    if !ui {
+        return
+    }
+    state.active = null
+    ui.arm.textContent = "Record moves"
+    ui.arm.setAttribute("aria-pressed", "false")
+    ui.clear.disabled = true
+    if ui.moves.length == 0 {
+        state.pending = null
+        ui.note.textContent = "No fader movements recorded."
+        return
+    }
+    let frame = write_frame(ui)
+    if hold && frame > ui.last && ui.moves.length < 2048 {
+        capture_gain(ui, frame, ui.value)
+    }
+    ui.points.value = ui.moves.join(" ")
+    ui.arm.disabled = true
+    ui.clear.disabled = false
+    ui.keep.disabled = false
+    ui.level.disabled = true
+    ui.note.textContent = "Review " + ui.moves.length + " samples from frame " + ui.start + " to " + ui.last + ". Applying replaces that range in one undo step."
+    let env = browser.Global()
+    let span = env.Math.max(1, ui.last - ui.start)
+    let coords = env.Array()
+    var i = 0
+    while i < ui.moves.length {
+        let pair = ui.moves[i].split(":")
+        let x = (env.Number(pair[0]) - ui.start) * 1000 / span
+        coords.push(x + "," + (200 - env.Number(pair[1])))
+        i += 1
+    }
+    if ui.moves.length == 1 {
+        coords.push("1000," + (200 - ui.value))
+    }
+    ui.graph.querySelector("polyline").setAttribute("points", coords.join(" "))
+    ui.graph.hidden = false
+}
+
+func gain_input(state: browser.Value, ui: browser.Value) {
+    let gain = ui.level.valueAsNumber
+    ui.readout.textContent = gain + "%"
+    if state.active != ui || ui.player.paused || ui.player.seeking {
+        return
+    }
+    let frame = write_frame(ui)
+    if ui.moves.length == 0 {
+        ui.start = frame
+    } else if frame < ui.last {
+        stop_writing(state, false)
+        return
+    } else if frame - ui.last > 4800 {
+        // Keep the previous value during a pause in the movement.
+        capture_gain(ui, frame - 1, ui.value)
+    }
+    capture_gain(ui, frame, gain)
+    if ui.moves.length >= 2047 {
+        stop_writing(state, false)
+        return
+    }
+    ui.note.textContent = "Writing " + gain + "% at frame " + frame + "."
+}
+
+func arm_gain(state: browser.Value, ui: browser.Value) {
+    if state.active == ui {
+        stop_writing(state, true)
+        return
+    }
+    if state.active || state.pending {
+        ui.note.textContent = "Apply or discard the other pass first."
+        return
+    }
+    state.active = ui
+    state.pending = ui
+    ui.moves = browser.Global().Array()
+    ui.arm.textContent = "Stop writing"
+    ui.arm.setAttribute("aria-pressed", "true")
+    ui.clear.disabled = false
+    ui.note.textContent = "Move the fader to start writing. Playback uses the saved mix."
+    if ui.player.paused {
+        ui.player.play().catch(| error: browser.Value | {
+            if state.active == ui {
+                stop_writing(state, false)
+                ui.note.textContent = "Start playback, then choose Record moves."
+            }
+        })
+    }
+}
+
+func save_pass(ui: browser.Value) {
+    let env = browser.Global()
+    let data = browser.New(env.URLSearchParams, browser.New(env.FormData, ui.form))
+    let range = data.get("window")
+    data.delete("window")
+    ui.keep.disabled = true
+    ui.clear.disabled = true
+    ui.note.textContent = "Applying pass…"
+    let failed = | error: browser.Value | {
+        ui.keep.disabled = false
+        ui.clear.disabled = false
+        ui.note.textContent = "Could not confirm the edit. Check the current score revision."
+    }
+    let request = browser.Object.{ method: "POST", mode: "same-origin", redirect: "error", body: data }
+    env.fetch("/api/v1/score", request).then(| response: browser.Value | {
+        response.json().then(| score: browser.Value | {
+            if response.ok && score.schema == "cicada.studio.score.v1" {
+                var next = "/?r=" + score.revision
+                if range {
+                    next = next + "&" + range
+                }
+                var section = "#automation"
+                if data.has("bus") || data.has("send") {
+                    section = "#mix-lanes"
+                }
+                env.location.assign(next + section)
+                return
+            }
+            ui.note.textContent = score.error || "Could not apply these movements."
+            ui.keep.disabled = false
+            ui.clear.disabled = false
+        }).catch(failed)
+    }).catch(failed)
+}
+
+func gain_writer(state: browser.Value, form: browser.Value, player: browser.Value) {
+    let env = browser.Global()
+    let ui = browser.Object.{ form: form, player: player }
+    ui.first = env.Number(form.dataset.first)
+    ui.limit = env.Number(form.dataset.limit)
+    ui.arm = form.querySelector("[data-arm-gain]")
+    ui.level = form.querySelector("[data-write-level]")
+    ui.keep = form.querySelector("[data-keep-gain]")
+    ui.clear = form.querySelector("[data-clear-gain]")
+    ui.points = form.querySelector("[name=points]")
+    ui.note = form.querySelector("[data-write-note]")
+    ui.readout = form.querySelector("output")
+    ui.graph = form.querySelector("[data-pass-graph]")
+    ui.arm.onclick = | event: browser.Value | {
+        arm_gain(state, ui)
+    }
+    ui.level.oninput = | event: browser.Value | {
+        gain_input(state, ui)
+    }
+    ui.clear.onclick = | event: browser.Value | {
+        if state.active == ui {
+            stop_writing(state, false)
+        }
+        state.pending = null
+        ui.points.value = ""
+        ui.moves = env.Array()
+        ui.arm.disabled = false
+        ui.level.disabled = false
+        ui.clear.disabled = true
+        ui.keep.disabled = true
+        ui.graph.hidden = true
+        ui.note.textContent = "Pass discarded. The score is unchanged."
+    }
+    form.onsubmit = | event: browser.Value | {
+        event.preventDefault()
+        if !ui.keep.disabled && state.pending == ui && !state.active {
+            save_pass(ui)
+        }
+    }
+    form.hidden = false
+}
+
+func automation_recorders(player: browser.Value) {
+    let env = browser.Global()
+    let forms = env.document.querySelectorAll("[data-write-gain]")
+    if forms.length == 0 {
+        return
+    }
+    let state = browser.Object.{ active: null, pending: null }
+    var i = 0
+    while i < forms.length {
+        gain_writer(state, forms[i], player)
+        i += 1
+    }
+    player.addEventListener("pause", | event: browser.Value | {
+        stop_writing(state, true)
+    })
+    player.addEventListener("seeking", | event: browser.Value | {
+        stop_writing(state, false)
+    })
+    player.addEventListener("emptied", | event: browser.Value | {
+        stop_writing(state, false)
+    })
+}
+
 func main() {
     let env = browser.Global()
     let panel = env.document.querySelector("[data-shimu-record]")
     let player = env.document.getElementById("player")
+    if player {
+        automation_recorders(player)
+    }
     if !panel || !player {
         return
     }

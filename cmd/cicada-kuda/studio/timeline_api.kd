@@ -43,6 +43,7 @@ func timeline_track(w: &mut http.ChunkWriter, track: usize) -> bool uses /net:rw
     w.Write(fields[1..mix.pos - 1])
     take_fields(w, track)
     automation_fields(w, track)
+    send_lane_fields(w, track)
     w.Write(b",\"notes\":[")
     var comma = false
     for i in 0..schedule.Count(track) {
@@ -90,6 +91,8 @@ func TimelineState(fd: i32, file: &ScoreFile) -> bool uses /net:rw {
         if track != 0 { w.WriteByte(44) }
         if !timeline_track(&mut w, track) { return false }
     }
-    w.Write(b"]}")
+    w.WriteByte(93)
+    bus_lane_fields(&mut w)
+    w.WriteByte(125)
     return w.Finish()
 }

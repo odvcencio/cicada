@@ -1,0 +1,112 @@
+// Exercise a real 44.1 kHz trim and punch on the 48 kHz project clock.
+// The right part starts between source samples. Cutting the PCM or
+// restarting the interpolator there would change the exported bytes.
+pkg sessiontest
+
+import (
+    shimu.audio.wav
+    std.text
+    x.web
+)
+
+func split_export(revision: u64) -> bool uses /net:rw {
+    var path: [96]u8
+    var url = text.NewStringBuilder(path)
+    if !url.Append("/export.wav?r=") || !url.AppendU64(revision) || !url.Append("&start=999&end=5002") {
+        return false
+    }
+    return send(url.Bytes(), b"", 200) && body().len == 44 + 4003 * 6
+}
+
+func muted_part(rev: u64, original: []u8) -> bool uses /net:rw {
+    if !split_export(rev) {
+        return false
+    }
+    let cut = 44 + (1403 - 999) * 6
+    let data = body()
+    if !text.Equal(data[..cut], original[..cut]) {
+        return false
+    }
+    for i in 0..5001 - 1403 {
+        for c in 0..2 {
+            let sample = pcm24(data, cut + i * 6 + c * 3) ?? 99
+            if sample < -2 || sample > 2 {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func split_session(initial: []u8) -> i32 uses /net:rw {
+    var data: [8236]u8
+    if !limit_score(initial) || !wav.Header(data[..], 1, 44100) {
+        return 220
+    }
+    for i in 0..4096 {
+        if !wav.Sample(data[44..], i, (3000 + i % 211 * 29) as i16) {
+            return 220
+        }
+    }
+    // A score edit intentionally resets temporary solos. Use an empty
+    // in-memory arrangement so the recorded signal stays isolated.
+    let silent = b"action=apply&revision=1&source=tempo+120%0Atrack+bed+audio+%7B%7D%0Ascene+one+%7B+bed+%3D+off+%7D%0Asong+%7B+one+%7D%0A"
+    if !state(silent, 200, b"2", b"true", b"false") {
+        return 221
+    }
+    if !exchange(b"/api/v1/takes?r=2&at=1000&in=2&out=4060&length=4001", data[..], b"audio/wav", 200, false) {
+        return 221
+    }
+    var rev = 3u64
+    if !send(b"/score.cicada", b"", 200) {
+        return 222
+    }
+    var score: [8192]u8
+    let size = text.Put(score, 0, body())
+    if size > score.len || !split_export(rev) {
+        return 223
+    }
+    var original: [24062]u8
+    if text.Put(original, 0, body()) != original.len || (pcm24(original[..], 44 + 404 * 6) ?? 0) < 1000 {
+        return 224
+    }
+    if !send(b"/api/v1/score", b"revision=3&action=split&track=1", 400) || !send(b"/api/v1/score", b"revision=3&action=join&track=1&frame=1403&gain=70", 400) {
+        return 225
+    }
+    if !limit_action(&mut rev, "split&track=1&frame=1000", 422) || !limit_action(&mut rev, "split&track=1&frame=5001", 422) || !limit_score(score[..size]) {
+        return 226
+    }
+    if !limit_action(&mut rev, "split&track=1&frame=1403", 200) || !split_export(rev) || !text.Equal(body(), original[..]) {
+        return 227
+    }
+    if !send(b"/api/v1/timeline?r=4", b"", 200) {
+        return 228
+    }
+    var page: [24576]u8
+    let n = web.Unchunk(body(), page)
+    if n > page.len || !page[..n].as_str().contains("\"parts\":[{\"start\":1000,\"end\":1403,\"gain\":100},{\"start\":1403,\"end\":5001,\"gain\":100}]") {
+        return 229
+    }
+    if !state(b"action=join&track=1&frame=1403&revision=3", 409, b"4", b"true", b"false") || !limit_action(&mut rev, "split&track=1&frame=1403", 422) {
+        return 230
+    }
+    if !limit_action(&mut rev, "part_gain&track=1&frame=1403&gain=0", 200) || !muted_part(rev, original[..]) {
+        return 231
+    }
+    if !limit_action(&mut rev, "join&track=1&frame=1403", 422) || !limit_action(&mut rev, "part_gain&track=1&frame=1403&gain=201", 422) || !muted_part(rev, original[..]) {
+        return 232
+    }
+    if !limit_action(&mut rev, "undo", 200) || !split_export(rev) || !text.Equal(body(), original[..]) || !limit_action(&mut rev, "redo", 200) || !muted_part(rev, original[..]) {
+        return 233
+    }
+    if !limit_action(&mut rev, "undo", 200) || !limit_action(&mut rev, "join&track=1&frame=1403", 200) || !limit_score(score[..size]) {
+        return 234
+    }
+    if !limit_action(&mut rev, "undo", 200) || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("clip_parts = \"0:100 403:100\"") {
+        return 235
+    }
+    if !limit_action(&mut rev, "redo", 200) || !limit_score(score[..size]) || !split_export(rev) || !text.Equal(body(), original[..]) {
+        return 236
+    }
+    return 0
+}

@@ -7,10 +7,10 @@ import (
     std.http
 )
 
-func automation_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+func automation_fields(w: &mut http.ChunkWriter, id: usize) uses /net:rw {
     w.Write(b",\"gain_lane\":[")
-    for i in 0..schedule.GainCount(track) {
-        let point = schedule.GainAt(track, i)
+    for i in 0..schedule.GainCount(id) {
+        let point = schedule.GainAt(id, i)
         if i != 0 {
             w.WriteByte(44)
         }
@@ -23,13 +23,13 @@ func automation_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
     w.WriteByte(93)
 }
 
-func gain_graph(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net:rw {
-    let count = schedule.GainCount(track)
+func gain_graph(w: &mut http.ChunkWriter, id: usize, frames: usize) uses /net:rw {
+    let count = schedule.GainCount(id)
     if count == 0 || frames == 0 {
         return
     }
-    let first = schedule.GainAt(track, 0)
-    let last = schedule.GainAt(track, count - 1)
+    let first = schedule.GainAt(id, 0)
+    let last = schedule.GainAt(id, count - 1)
     var span = frames
     if last.Frame > span {
         span = last.Frame
@@ -37,7 +37,7 @@ func gain_graph(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net
     w.Write(b"<svg aria-hidden='true' viewBox='0 -4 1000 208' preserveAspectRatio='none'><path d='M0 100H1000'/><polyline points='0,")
     w.WriteU64((200 - first.Gain) as u64)
     for i in 0..count {
-        let p = schedule.GainAt(track, i)
+        let p = schedule.GainAt(id, i)
         w.WriteByte(32)
         w.WriteU64(((p.Frame as u64) * 1000 + (span as u64) / 2) / (span as u64))
         w.WriteByte(44)
@@ -50,21 +50,34 @@ func gain_graph(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net
     w.Write(b" frames</span></div>")
 }
 
-func gain_form(w: &mut http.ChunkWriter, track: usize, window: &Selection) uses /net:rw {
-    w.Write(b"<form action='/edit#automation' method='post'>")
+func gain_form(w: &mut http.ChunkWriter, id: usize, window: &Selection) uses /net:rw {
+    let target = gain_target(id)
+    if id < schedule.BusLanes {
+        w.Write(b"<form action='/edit#automation' method='post'>")
+    } else {
+        w.Write(b"<form action='/edit#mix-lanes' method='post'>")
+    }
     revision_field(w)
-    hidden_number(w, b"track", track)
+    if target.Track != 999 {
+        hidden_number(w, b"track", target.Track)
+    }
+    if target.Bus != 999 {
+        hidden_number(w, b"bus", target.Bus)
+    }
+    if target.Send != 999 {
+        hidden_number(w, b"send", target.Send)
+    }
     window_field(w, window)
 }
 
-func gain_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, window: &Selection) uses /net:rw {
-    let count = schedule.GainCount(track)
+func gain_controls(w: &mut http.ChunkWriter, id: usize, frames: usize, window: &Selection) uses /net:rw {
+    let count = schedule.GainCount(id)
     var gain = 100usize
     if count != 0 {
-        gain_form(w, track, window)
+        gain_form(w, id, window)
         w.Write(b"<label>Saved points<select name='frame'>")
         for i in 0..count {
-            let p = schedule.GainAt(track, i)
+            let p = schedule.GainAt(id, i)
             w.Write(b"<option value='")
             w.WriteU64(p.Frame as u64)
             w.WriteByte(39)
@@ -80,10 +93,41 @@ func gain_controls(w: &mut http.ChunkWriter, track: usize, frames: usize, window
         }
         w.Write(b"</select></label><button name='action' value='remove_gain'>Remove point</button></form>")
     }
-    gain_form(w, track, window)
+    gain_form(w, id, window)
     number_field(w, b"Frame", b"frame", window.Start, frames)
     number_field(w, b"Gain (%)", b"gain", gain, 200)
     w.Write(b"<button name='action' value='gain'>Set point</button></form>")
+    let target = gain_target(id)
+    gain_recorder(w, target.Track, target.Bus, target.Send, frames, window)
+}
+
+func lane_panel(w: &mut http.ChunkWriter, id: usize, frames: usize, window: &Selection) uses /net:rw {
+    let count = schedule.GainCount(id)
+    w.Write(b"<details")
+    if count != 0 {
+        w.Write(b" open")
+    }
+    w.Write(b"><summary>")
+    lane_name(w, id)
+    if count == 0 {
+        w.Write(b" · 100%")
+    } else {
+        w.Write(b" · ")
+        w.WriteU64(count as u64)
+        if count == 1 {
+            w.Write(b" point")
+        } else {
+            w.Write(b" points")
+        }
+    }
+    w.Write(b"</summary>")
+    gain_graph(w, id, frames)
+    if schedule.EditableGain(id, editor.Source()) || (id >= schedule.BusLanes && id < schedule.BusLanes + 3 && schedule.GainSettings(id).TrackEnd == 0) {
+        gain_controls(w, id, frames, window)
+    } else {
+        w.Write(b"<p>Edit this lane in the score that declares it.</p>")
+    }
+    w.Write(b"</details>")
 }
 
 func automation_panel(w: &mut http.ChunkWriter, file: &ScoreFile, window: &Selection) uses /net:rw {
@@ -94,32 +138,7 @@ func automation_panel(w: &mut http.ChunkWriter, file: &ScoreFile, window: &Selec
     w.Write(b"<p>Set a frame and gain from 0% (silent) to 200% (double). 100% keeps the track level. Use the same frame to change a point.</p>")
     w.Write(b"<p>Gain moves in a straight line between points and holds at both ends. Each second has 48,000 frames. Edits update the score and reset the live mix.</p>")
     for track in 0..schedule.Tracks() {
-        let count = schedule.GainCount(track)
-        w.Write(b"<details")
-        if count != 0 {
-            w.Write(b" open")
-        }
-        w.Write(b"><summary>")
-        w.WriteEsc(schedule.Name(track).bytes())
-        if count == 0 {
-            w.Write(b" · 100%")
-        } else {
-            w.Write(b" · ")
-            w.WriteU64(count as u64)
-            if count == 1 {
-                w.Write(b" point")
-            } else {
-                w.Write(b" points")
-            }
-        }
-        w.Write(b"</summary>")
-        gain_graph(w, track, file.Frames)
-        if schedule.EditableGain(track, editor.Source()) {
-            gain_controls(w, track, file.Frames, window)
-        } else {
-            w.Write(b"<p>Edit this track in the score that declares it.</p>")
-        }
-        w.Write(b"</details>")
+        lane_panel(w, track, file.Frames, window)
         if w.failed {
             return
         }

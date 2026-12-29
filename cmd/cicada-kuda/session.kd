@@ -58,11 +58,17 @@ func activate(src: []u8, path: str, probe: bool) -> studio.ScoreFile uses /fs:ro
 }
 
 func prepare_edit(action: &studio.Action, draft: []u8, session: &mut Session) -> str {
+    if studio.IsSplitEdit(action.Op) {
+        return prepare_split(action, &session.File)
+    }
     if studio.IsGroupEdit(action.Op) {
         return prepare_group(action, &session.File)
     }
     if studio.IsGainEdit(action.Op) {
-        return prepare_gain(action, &session.File)
+        if action.HasBus || action.HasSend {
+            return prepare_mix_gain(action, &session.File, draft)
+        }
+        return prepare_gain(action, &session.File, draft)
     }
     if action.Op == studio.TrimTake {
         return prepare_trim(action, &session.File)
@@ -119,7 +125,7 @@ struct Session {
 
 func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Session) -> bool uses /net:rw, /fs:ro {
     var status = 200usize
-    let structured = studio.IsGainEdit(action.Op) || studio.IsTakeEdit(action.Op) || studio.IsGroupEdit(action.Op)
+    let structured = studio.IsSplitEdit(action.Op) || studio.IsGainEdit(action.Op) || studio.IsTakeEdit(action.Op) || studio.IsGroupEdit(action.Op)
     let has_draft = action.Op == 1 || action.Op == 5 || action.Op == studio.AddTake || structured
     var reason = prepare_edit(action, draft, session)
     var saved: [512]u8
@@ -164,7 +170,7 @@ func change_score(fd: i32, action: &studio.Action, draft: []u8, session: &mut Se
         return studio.ScoreState(fd, &session.File, status, reason)
     }
     if status == 200 {
-        if action.Window.Stop != 0 || studio.IsGainEdit(action.Op) || studio.IsGroupEdit(action.Op) {
+        if action.Window.Stop != 0 || studio.IsSplitEdit(action.Op) || studio.IsGainEdit(action.Op) || studio.IsGroupEdit(action.Op) {
             return studio.RedirectWindow(fd, action)
         }
         return studio.Redirect(fd)

@@ -59,6 +59,9 @@ func prepare_trim(action: &studio.Action, file: &studio.ScoreFile) -> str {
     if first >= last || last > takes.PCM(schedule.TakeHash(track)).len / 2 {
         return "the source range must be nonempty and inside the original recording"
     }
+    if !trim_keeps_parts(track, first, last) {
+        return "the trim would remove a split part. Join the parts first"
+    }
     var at = pos.At
     if action.Cut.HasAt {
         at = action.Cut.At

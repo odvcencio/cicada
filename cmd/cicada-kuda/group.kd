@@ -219,6 +219,9 @@ func prepare_group(action: &studio.Action, file: &studio.ScoreFile) -> str {
                 if action.Cut.HasAt && !move_member(&mut draft, &p, base.At, action.Cut.At, file.Frames) {
                     return "move all recordings inside the score without moving a comp section"
                 }
+                if op == studio.TrimGroup && !trim_keeps_parts(member, action.Cut.First, action.Cut.Last) {
+                    return "the trim would remove a split part. Join the parts first"
+                }
                 if op == studio.TrimGroup && !trim_member(&mut draft, member, &p, &action.Cut, takes.Rate(schedule.TakeHash(track))) {
                     return "trim within every recording at the same sample rate, excluding loops and comps"
                 }

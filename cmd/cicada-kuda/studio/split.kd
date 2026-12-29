@@ -1,0 +1,135 @@
+// A split or join addresses a boundary on the 48 kHz project timeline.
+// A level change addresses the first frame of an existing piece.
+pkg cicada.studio
+
+import (
+    cicada.editor
+    cicada.schedule
+    std.http
+)
+
+const SplitTake: u32 = 30
+
+const JoinTake: u32 = 31
+
+const SetPartGain: u32 = 32
+
+func IsSplitEdit(op: u32) -> bool {
+    return op == SplitTake || op == JoinTake || op == SetPartGain
+}
+
+func split_op(name: str) -> u32 {
+    if name == "split" {
+        return SplitTake
+    }
+    if name == "join" {
+        return JoinTake
+    }
+    if name == "part_gain" {
+        return SetPartGain
+    }
+    return 0
+}
+
+func split_marks(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net:rw {
+    let parts = schedule.ClipParts(track)
+    for i in 1..parts.len {
+        let at = schedule.TakeFrame(track) + (parts[i].Frame as usize)
+        w.Write(b"<path class='part-edge' stroke='#f2c66d' stroke-width='2' d='M")
+        w.WriteU64(roll_x(at, frames) as u64)
+        w.Write(b" 2V30'/>")
+    }
+}
+
+func part_end(track: usize, i: usize, stop: usize) -> usize {
+    let parts = schedule.ClipParts(track)
+    if i + 1 < parts.len {
+        return schedule.TakeFrame(track) + (parts[i + 1].Frame as usize)
+    }
+    return stop
+}
+
+func part_fields(w: &mut http.ChunkWriter, track: usize, stop: usize) uses /net:rw {
+    let parts = schedule.ClipParts(track)
+    if parts.len == 0 {
+        return
+    }
+    let start = schedule.TakeFrame(track)
+    w.Write(b",\"parts\":[")
+    for i in 0..parts.len {
+        if i > 0 {
+            w.WriteByte(44)
+        }
+        w.Write(b"{\"start\":")
+        w.WriteU64((start as u64) + (parts[i].Frame as u64))
+        w.Write(b",\"end\":")
+        w.WriteU64(part_end(track, i, stop) as u64)
+        w.Write(b",\"gain\":")
+        w.WriteU64(parts[i].Value as u64)
+        w.WriteByte(125)
+    }
+    w.WriteByte(93)
+}
+
+func split_controls(w: &mut http.ChunkWriter, track: usize, start: usize, stop: usize, window: &Selection) uses /net:rw {
+    let parts = schedule.ClipParts(track)
+    if schedule.TakeSettings(track).Inherited || (stop <= start + 1 && parts.len == 0) {
+        return
+    }
+    w.Write(b"<details class='group-edit' data-clip-split><summary>Split &amp; join")
+    if parts.len > 1 {
+        w.Write(b" &middot; ")
+        w.WriteU64(parts.len as u64)
+        w.Write(b" parts")
+    }
+    w.Write(b"</summary><p>Split inside the take at a 48 kHz timeline frame. Parts share the original WAV, fades and effects.</p>")
+    if parts.len < schedule.MaxParts && stop > start + 1 {
+        var at = start + (stop - start) / 2
+        if window.Start > start && window.Start < stop {
+            at = window.Start
+        } else if window.Stop > start && window.Stop < stop {
+            at = window.Stop
+        }
+        comp_form(w, track, b"data-split")
+        window_field(w, window)
+        w.Write(b"<label>Split at frame<input type='number' name='frame' required min='")
+        w.WriteU64((start + 1) as u64)
+        w.Write(b"' max='")
+        w.WriteU64((stop - 1) as u64)
+        w.Write(b"' value='")
+        w.WriteU64(at as u64)
+        w.Write(b"'></label><button name='action' value='split'>Split take</button></form>")
+    }
+    if parts.len > 0 {
+        w.Write(b"<p>Set a part to 0% to mute it. Match adjacent gains to join without changing the sound.</p>")
+    }
+    for i in 0..parts.len {
+        let at = start + (parts[i].Frame as usize)
+        let end = part_end(track, i, stop)
+        comp_form(w, track, b"data-part-gain")
+        window_field(w, window)
+        hidden_number(w, b"frame", at)
+        w.Write(b"<a href='/?r=")
+        w.WriteU64(editor.Revision())
+        w.Write(b"&amp;start=")
+        w.WriteU64(at as u64)
+        w.Write(b"&amp;end=")
+        w.WriteU64(end as u64)
+        w.Write(b"'>Frames ")
+        w.WriteU64(at as u64)
+        w.Write(b" &ndash; ")
+        w.WriteU64((end - 1) as u64)
+        w.Write(b"</a>")
+        number_field(w, b"Gain (%)", b"gain", parts[i].Value as usize, 200)
+        w.Write(b"<button name='action' value='part_gain'>Set part gain</button></form>")
+        if i > 0 && parts[i - 1].Value == parts[i].Value {
+            comp_form(w, track, b"data-join")
+            window_field(w, window)
+            hidden_number(w, b"frame", at)
+            w.Write(b"<button name='action' value='join'>Join at frame ")
+            w.WriteU64(at as u64)
+            w.Write(b"</button></form>")
+        }
+    }
+    w.Write(b"</details>")
+}

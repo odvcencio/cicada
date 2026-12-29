@@ -66,6 +66,7 @@ func take_shape(w: &mut http.ChunkWriter, track: usize, frames: usize) uses /net
     }
     w.Write(b"'/>")
     take_overlay(w, track, frames)
+    split_marks(w, track, frames)
 }
 
 func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: &Selection) uses /net:rw {
@@ -120,6 +121,7 @@ func take_list(w: &mut http.ChunkWriter, writable: bool, frames: usize, window: 
         w.WriteU64(editor.Revision())
         w.Write(b"' download>Original WAV</a></div>")
         group_controls(w, track, frames, window)
+        split_controls(w, track, start, stop, window)
         lane_controls(w, track, window)
         let placement = schedule.TakeSettings(track)
         if placement.CompEnd == 0 && placement.LoopPasses == 0 {
@@ -152,6 +154,7 @@ func take_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
     w.Write(b",\"trim_out\":")
     w.WriteU64(engine.TakeOut(track) as u64)
     lane_fields(w, track)
+    part_fields(w, track, engine.TakeStop(track, 48000))
     let group = schedule.TakeSettings(track).Group
     if group > 0 {
         w.Write(b",\"take_group\":")

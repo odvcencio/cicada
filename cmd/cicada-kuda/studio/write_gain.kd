@@ -1,0 +1,37 @@
+// Browser fader moves use the same score revision and range as point edits.
+// Without a playback clock only the manual editors are visible.
+pkg cicada.studio
+
+import std.http
+
+func gain_recorder(w: &mut http.ChunkWriter, track: usize, bus: usize, send: usize, frames: usize, window: &Selection) uses /net:rw {
+    var limit = window.Stop
+    if limit == 0 {
+        limit = frames
+    }
+    w.Write(b"<form hidden data-write-gain action='/edit#automation' method='post' data-first='")
+    w.WriteU64(window.Start as u64)
+    w.Write(b"' data-limit='")
+    w.WriteU64(limit as u64)
+    w.Write(b"'>")
+    revision_field(w)
+    window_field(w, window)
+    if track != 999 {
+        hidden_number(w, b"track", track)
+    }
+    if bus != 999 {
+        hidden_number(w, b"bus", bus)
+    }
+    if send != 999 {
+        hidden_number(w, b"send", send)
+    }
+    w.Write(b"<input type='hidden' name='action' value='record_gain'><input type='hidden' name='points'>")
+    w.Write(b"<button type='button' data-arm-gain>Record moves</button><label>Fader <output>100%</output><input type='range' min='0' max='200' step='1' value='100' data-write-level></label>")
+    w.Write(b"<button type='submit' data-keep-gain disabled>Apply pass</button><button type='button' data-clear-gain disabled>Discard</button>")
+    w.Write(b"<div hidden data-pass-graph aria-label='Recorded moves'><svg aria-hidden='true' viewBox='0 -4 1000 208' preserveAspectRatio='none'><path d='M0 100H1000'/><polyline points=''/></svg></div>")
+    w.Write(b"<span role='status' data-write-note>Move during playback. You hear the saved mix until you apply the pass.</span></form>")
+}
+
+func write_gain_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".gain-lanes form[data-write-gain]{margin:12px 0 4px;padding:12px 0 0;border-top:1px dashed var(--line);align-items:center;flex-wrap:wrap}.gain-lanes form[data-write-gain][hidden]{display:none}.gain-lanes [data-write-gain] label{flex:1 1 170px;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px}.gain-lanes [data-write-gain] output{justify-self:end;font:14px var(--mono)}.gain-lanes [data-write-level]{width:100%;margin-inline:0;grid-column:1/-1;accent-color:var(--mint);padding:0}.gain-lanes [data-pass-graph]{flex:1 0 100%}.gain-lanes [data-write-note]{flex:1 0 100%;color:var(--dim);font-size:14px;line-height:1.5}.gain-lanes [data-arm-gain][aria-pressed=true]{background:var(--amber);color:var(--bg)}.gain-lanes [data-write-gain] button:disabled{opacity:.55;cursor:default}\n")
+}

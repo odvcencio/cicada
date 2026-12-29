@@ -1,0 +1,53 @@
+// Capture the whole gesture as one revision. Parsing, reduction and
+// formatting use scratch space. Only the caller patches the source.
+pkg cicada
+
+import (
+    cicada.schedule
+    std.keyframes
+    std.text
+    x.web
+)
+
+func recorded_gain(points: []keyframes.Point, draft: []u8, frames: usize, mut value: []mut u8) -> usize {
+    var input: [2048]keyframes.Point
+    var count = 0usize
+    var at = 0usize
+    while at < draft.len {
+        let stop = web.Find(draft, at, 32)
+        if count == input.len || stop == at || stop + 1 == draft.len {
+            return 0
+        }
+        let pair = draft[at..stop]
+        let colon = web.Find(pair, 0, 58)
+        if colon == pair.len {
+            return 0
+        }
+        let frame = text.ParseUint(pair[..colon]) ?? 4294967296u64
+        let gain = text.ParseUint(pair[colon + 1..]) ?? 201
+        if frame > frames || frame > 4294967295u64 || gain > 200 {
+            return 0
+        }
+        input[count] = keyframes.Point.{ Frame: frame as u32, Value: gain as u32 }
+        count += 1
+        at = stop + 1
+    }
+    var pass: [schedule.MaxGainPoints]keyframes.Point
+    var lane: [schedule.MaxGainPoints]keyframes.Point
+    let kept = keyframes.Simplify(input[..count], 1, pass) ?? 0
+    if kept == 0 {
+        return 0
+    }
+    let size = keyframes.Overlay(points, pass[..kept], 100, frames as u32, lane) ?? 0
+    if size == 0 {
+        return 0
+    }
+    var n = text.Put(value, 0, b"\"")
+    for i in 0..size {
+        n = gain_point_text(value, n, lane[i].Frame as usize, lane[i].Value as usize)
+    }
+    if n >= value.len {
+        return 0
+    }
+    return text.Put(value, n, b"\"")
+}

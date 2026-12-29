@@ -1,0 +1,114 @@
+// Session edits and the timeline both enumerate buses in mix order and
+// sends in score order. Effect slots are private to the rendering engine.
+pkg cicada.studio
+
+import (
+    cicada.schedule
+    std.http
+)
+
+struct GainTarget {
+    Track: usize,
+    Bus: usize,
+    Send: usize,
+}
+
+func gain_target(id: usize) -> GainTarget {
+    if id < schedule.BusLanes {
+        return GainTarget.{ Track: id, Bus: 999, Send: 999 }
+    }
+    if id < schedule.SendLanes {
+        return GainTarget.{ Track: 999, Bus: id - schedule.BusLanes, Send: 999 }
+    }
+    let index = id - schedule.SendLanes
+    return GainTarget.{ Track: index / 16, Bus: 999, Send: index % 16 }
+}
+
+func lane_name(w: &mut http.ChunkWriter, id: usize) uses /net:rw {
+    let target = gain_target(id)
+    if target.Bus != 999 {
+        w.Write(b"Bus · ")
+        w.WriteEsc(schedule.BusName(target.Bus).bytes())
+        return
+    }
+    w.WriteEsc(schedule.Name(target.Track).bytes())
+    if target.Send != 999 {
+        w.Write(b" → ")
+        w.WriteEsc(schedule.SendName(target.Track, target.Send).bytes())
+        let route = schedule.Route(target.Track)
+        if route.Pre[target.Send] {
+            w.Write(b" (pre-fader)")
+        } else {
+            w.Write(b" (post-fader)")
+        }
+    }
+}
+
+func mix_lane_panel(w: &mut http.ChunkWriter, file: &ScoreFile, window: &Selection) uses /net:rw {
+    if file.Size == 0 {
+        return
+    }
+    w.Write(b"<section class='monitor gain-lanes' id='mix-lanes' tabindex='-1' aria-labelledby='mix-lanes-heading'><h2 id='mix-lanes-heading'>Bus and send automation</h2>")
+    w.Write(b"<p>100% keeps the current level. A bus changes the whole mix on that path. A send changes only the signal from one track to its target.</p>")
+    for bus in 0..schedule.BusCount() {
+        lane_panel(w, schedule.BusGain(bus), file.Frames, window)
+        if w.failed {
+            return
+        }
+    }
+    var any = false
+    for track in 0..schedule.Tracks() {
+        let route = schedule.Route(track)
+        for send in 0..route.Count {
+            lane_panel(w, schedule.SendGain(track, send), file.Frames, window)
+            any = true
+            if w.failed {
+                return
+            }
+        }
+    }
+    if !any {
+        w.Write(b"<p>Add a send to a track in the score to control it here.</p>")
+    }
+    w.Write(b"</section>")
+}
+
+func send_lane_fields(w: &mut http.ChunkWriter, track: usize) uses /net:rw {
+    let route = schedule.Route(track)
+    w.Write(b",\"sends\":[")
+    for send in 0..route.Count {
+        if send != 0 {
+            w.WriteByte(44)
+        }
+        w.Write(b"{\"target\":")
+        if !timeline_string(w, schedule.SendName(track, send)) {
+            w.failed = true
+            return
+        }
+        if route.Pre[send] {
+            w.Write(b",\"pre\":true")
+        } else {
+            w.Write(b",\"pre\":false")
+        }
+        automation_fields(w, schedule.SendGain(track, send))
+        w.WriteByte(125)
+    }
+    w.WriteByte(93)
+}
+
+func bus_lane_fields(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b",\"buses\":[")
+    for bus in 0..schedule.BusCount() {
+        if bus != 0 {
+            w.WriteByte(44)
+        }
+        w.Write(b"{\"name\":")
+        if !timeline_string(w, schedule.BusName(bus)) {
+            w.failed = true
+            return
+        }
+        automation_fields(w, schedule.BusGain(bus))
+        w.WriteByte(125)
+    }
+    w.WriteByte(93)
+}

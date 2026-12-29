@@ -1,0 +1,41 @@
+pkg cicada
+
+import (
+    cicada.editor
+    cicada.schedule
+    cicada.studio
+    std.text
+)
+
+func prepare_mix_gain(action: &studio.Action, file: &studio.ScoreFile, draft: []u8) -> str {
+    if action.HasBus && !action.HasSend && action.Bus < schedule.BusCount() {
+        return prepare_lane(action, file, draft, schedule.BusGain(action.Bus))
+    }
+    if action.HasSend && !action.HasBus {
+        let id = schedule.SendGain(action.Track, action.Send)
+        if id != schedule.NoGainLane {
+            return prepare_lane(action, file, draft, id)
+        }
+    }
+    return "choose a bus or a declared send on this track"
+}
+
+// An otherwise implicit built-in bus needs a declaration only on its
+// first edit. Undo removes that declaration together with its points.
+func new_bus_gain(action: &studio.Action, value: []u8) -> str {
+    var field: [2112]u8
+    var s = text.NewStringBuilder(field)
+    if !s.Append("\n") {
+        return "invalid bus setting"
+    }
+    if action.Bus != 2 && !s.Append("bus ") {
+        return "invalid bus setting"
+    }
+    if !s.Append(schedule.BusName(action.Bus)) || !s.Append(" { gain_lane = ") || !s.Append(value.as_str()) || !s.Append(" }\n") {
+        return "bus gain setting is too long"
+    }
+    if !editor.Append(action.Revision, s.Bytes()) {
+        return editor.Error()
+    }
+    return ""
+}

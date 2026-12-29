@@ -282,6 +282,9 @@ func selection(saved: []u8) -> bool uses /net:rw {
 }
 
 func main() -> !i32 uses /net:rw, /fs:ro {
+    let split = os.argc() == 3 && os.argv(2) == "--split"
+    let mix_lanes = os.argc() == 3 && os.argv(2) == "--mix-lanes"
+    let record_gain = os.argc() == 3 && os.argv(2) == "--record-gain"
     let gain = os.argc() == 3 && os.argv(2) == "--gain"
     let groups = os.argc() == 3 && os.argv(2) == "--groups"
     let loops = os.argc() == 3 && os.argv(2) == "--loop"
@@ -292,7 +295,7 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     let writes = os.argc() == 3 && !os.argv(2).starts_with("--")
     let compare = os.argc() == 4 && os.argv(2) == "--snapshot"
     let persisted = os.argc() == 4 && (os.argv(2) == "--save-takes" || os.argv(2) == "--reopen-takes" || os.argv(2) == "--conflict-takes")
-    if !loops && !groups && !gain && !limits && !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
+    if !record_gain && !mix_lanes && !split && !loops && !groups && !gain && !limits && !comping && !recording && !trimming && !persisted && !writes && !compare && os.argc() != 2 {
         return 1
     }
     let arg = os.argv(1)
@@ -310,6 +313,15 @@ func main() -> !i32 uses /net:rw, /fs:ro {
     }
     if !field(b"frames", b"912000") || !field(b"sample_rate", b"48000") {
         return 40
+    }
+    if split {
+        return split_session(initial)
+    }
+    if mix_lanes {
+        return mix_lanes_session(initial)
+    }
+    if record_gain {
+        return record_gain_session(initial)
     }
     if gain {
         return gain_session(initial)
