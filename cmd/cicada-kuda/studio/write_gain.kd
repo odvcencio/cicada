@@ -2,7 +2,10 @@
 // Without a playback clock only the manual editors are visible.
 pkg cicada.studio
 
-import std.http
+import (
+    cicada.schedule
+    std.http
+)
 
 func gain_recorder(w: &mut http.ChunkWriter, track: usize, bus: usize, send: usize, frames: usize, window: &Selection) uses /net:rw {
     var limit = window.Stop
@@ -13,6 +16,24 @@ func gain_recorder(w: &mut http.ChunkWriter, track: usize, bus: usize, send: usi
     w.WriteU64(window.Start as u64)
     w.Write(b"' data-limit='")
     w.WriteU64(limit as u64)
+    var lane = track
+    if bus != 999 {
+        lane = schedule.BusGain(bus)
+    } else if send != 999 {
+        lane = schedule.SendGain(track, send)
+    }
+    w.Write(b"' data-lane='")
+    w.WriteU64(lane as u64)
+    w.Write(b"' data-saved-gain='")
+    for i in 0..schedule.GainCount(lane) {
+        if i > 0 {
+            w.WriteByte(32)
+        }
+        let p = schedule.GainAt(lane, i)
+        w.WriteU64(p.Frame as u64)
+        w.WriteByte(58)
+        w.WriteU64(p.Gain as u64)
+    }
     w.Write(b"'>")
     revision_field(w)
     window_field(w, window)
@@ -26,12 +47,16 @@ func gain_recorder(w: &mut http.ChunkWriter, track: usize, bus: usize, send: usi
         hidden_number(w, b"send", send)
     }
     w.Write(b"<input type='hidden' name='action' value='record_gain'><input type='hidden' name='points'>")
+    w.Write(b"<label class='write-mode'>Mode<select data-write-mode><option value='latch'>Latch</option><option value='touch'>Touch</option><option value='write'>Write</option></select></label>")
     w.Write(b"<button type='button' data-arm-gain>Record moves</button><label>Fader <output>100%</output><input type='range' min='0' max='200' step='1' value='100' data-write-level></label>")
     w.Write(b"<button type='submit' data-keep-gain disabled>Apply pass</button><button type='button' data-clear-gain disabled>Discard</button>")
-    w.Write(b"<div hidden data-pass-graph aria-label='Recorded moves'><svg aria-hidden='true' viewBox='0 -4 1000 208' preserveAspectRatio='none'><path d='M0 100H1000'/><polyline points=''/></svg></div>")
-    w.Write(b"<span role='status' data-write-note>Move during playback. You hear the saved mix until you apply the pass.</span></form>")
+    w.Write(b"<div hidden data-pass-graph aria-label='Recorded moves'><svg aria-hidden='true' viewBox='0 -4 1000 208' preserveAspectRatio='none'><path d='M0 100H1000'/><g data-pass-lines></g></svg></div>")
+    w.Write(b"<span role='status' data-write-note>Latch starts on the first move and holds until you stop.</span>")
+    w.Write(b"<button type='button' hidden data-live-gain>Live monitor</button><span data-live-state role='status'></span>")
+    w.Write(b"<small>For live feedback, enable the monitor and choose Live monitor before arming.</small></form>")
 }
 
 func write_gain_styles(w: &mut http.ChunkWriter) uses /net:rw {
-    w.Write(b".gain-lanes form[data-write-gain]{margin:12px 0 4px;padding:12px 0 0;border-top:1px dashed var(--line);align-items:center;flex-wrap:wrap}.gain-lanes form[data-write-gain][hidden]{display:none}.gain-lanes [data-write-gain] label{flex:1 1 170px;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px}.gain-lanes [data-write-gain] output{justify-self:end;font:14px var(--mono)}.gain-lanes [data-write-level]{width:100%;margin-inline:0;grid-column:1/-1;accent-color:var(--mint);padding:0}.gain-lanes [data-pass-graph]{flex:1 0 100%}.gain-lanes [data-write-note]{flex:1 0 100%;color:var(--dim);font-size:14px;line-height:1.5}.gain-lanes [data-arm-gain][aria-pressed=true]{background:var(--amber);color:var(--bg)}.gain-lanes [data-write-gain] button:disabled{opacity:.55;cursor:default}\n")
+    w.Write(b".gain-lanes form[data-write-gain]{margin:12px 0 4px;padding:12px 0 0;border-top:1px dashed var(--line);align-items:center;flex-wrap:wrap}.gain-lanes form[data-write-gain][hidden]{display:none}.gain-lanes [data-write-gain] label{flex:1 1 170px;min-width:0;display:grid;grid-template-columns:auto 1fr;gap:2px 12px}.gain-lanes [data-write-gain] output{justify-self:end;font:14px var(--mono)}.gain-lanes [data-write-level]{width:100%;margin-inline:0;grid-column:1/-1;accent-color:var(--mint);padding:0}.gain-lanes [data-pass-graph]{flex:1 0 100%}.gain-lanes [data-pass-lines]{stroke-linecap:round}.gain-lanes [data-write-note],.gain-lanes [data-write-gain] small{flex:1 0 100%;color:var(--dim);font-size:14px;line-height:1.5}.gain-lanes [data-arm-gain][aria-pressed=true]{background:var(--amber);color:var(--bg)}.gain-lanes [data-write-gain] button:disabled{opacity:.55;cursor:default}\n")
+    w.Write(b".gain-lanes [data-write-gain] .write-mode{display:block;flex:0 0 112px}.gain-lanes [data-write-mode]{width:100%}.gain-lanes [data-live-state]{font-size:14px;flex:1 1 200px;min-width:0;color:var(--dim)}.gain-lanes [data-live-state]:empty{display:none}.gain-lanes [data-live-gain][aria-pressed=true]{color:var(--bg);background:var(--mint)}@media(max-width:600px){.gain-lanes [data-write-gain] .write-mode{flex-basis:100%}}\n")
 }

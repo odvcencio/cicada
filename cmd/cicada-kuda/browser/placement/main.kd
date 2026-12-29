@@ -190,16 +190,163 @@ func write_frame(ui: browser.Value) -> browser.Value {
     return env.Math.min(ui.limit - 1, ui.first + env.Math.max(0, elapsed))
 }
 
+// The monitor belongs to the player. Only one fader owns its three
+// reference mixes. A pass can still be recorded with plain HTML playback.
+func gain_setup(ui: browser.Value) {
+    let env = browser.Global()
+    let button = ui.form.querySelector("[data-live-gain]")
+    let note = ui.form.querySelector("[data-live-state]")
+    if !button || !note {
+        return
+    }
+    ui.listenKey = ui.form.dataset.lane
+    ui.listenNote = note
+    let refresh = | event: browser.Value | {
+        button.hidden = !ui.player.shimuAudition
+    }
+    refresh(null)
+    ui.player.addEventListener("shimu-monitor-ready", refresh)
+    button.setAttribute("aria-pressed", "false")
+    button.onclick = | click: browser.Value | {
+        let audio = ui.player.shimuAudition
+        if !click.isTrusted || !audio {
+            return
+        }
+        if audio.key == ui.listenKey {
+            audio.clear()
+            return
+        }
+        if ui.limit - ui.first > 5760000 {
+            note.textContent = "Select up to two minutes for live monitoring."
+            return
+        }
+        let rev = ui.form.elements.namedItem("revision").value
+        let url = "/audition.wav?r=" + rev + "&start=" + ui.first + "&end=" + ui.limit + "&lane=" + ui.listenKey + "&gain="
+        let status = | state: browser.Value | {
+            button.setAttribute("aria-pressed", env.String(state == "ready"))
+            button.textContent = "Live monitor"
+            if state == "loading" {
+                button.textContent = "Cancel monitor"
+                note.textContent = "Preparing three reference mixes…"
+            } else if state == "ready" {
+                button.textContent = "Stop monitor"
+                note.textContent = "Live preview ready. Effects between reference levels may sound different after Apply."
+            } else if state == "failed" {
+                note.textContent = "Live preview unavailable. Use the main mix and a shorter selection."
+            } else {
+                note.textContent = ""
+            }
+        }
+        audio.load(ui.listenKey, browser.Array(url + "0", url + "100", url + "200"), status)
+    }
+}
+
+func gain_prepare(ui: browser.Value) {
+    let audio = ui.player.shimuAudition
+    if audio && audio.key == ui.listenKey {
+        audio.resume()
+    }
+}
+
+func gain_listen(ui: browser.Value, frame: browser.Value, gain: browser.Value) {
+    let audio = ui.player.shimuAudition
+    if audio && audio.key == ui.listenKey && frame >= ui.first && frame < ui.limit {
+        audio.listen(gain / 100)
+    }
+}
+
+func gain_release(ui: browser.Value) {
+    let audio = ui.player.shimuAudition
+    if audio && audio.key == ui.listenKey {
+        audio.rest()
+    }
+}
+
+// A pass stores a bounded list of contiguous gestures. Gaps in a Touch
+// pass belong to the saved lane and never become interpolation ramps.
 func capture_gain(ui: browser.Value, frame: browser.Value, gain: browser.Value) {
-    let count = ui.moves.length
+    let count = ui.span.length
     let point = frame + ":" + gain
     if count > 0 && frame == ui.last {
-        ui.moves[count - 1] = point
+        ui.span[count - 1] = point
     } else {
-        ui.moves.push(point)
+        ui.span.push(point)
+        ui.total += 1
     }
     ui.last = frame
     ui.value = gain
+}
+
+// The slider has a one-percent step. Interpolate saved automation only
+// for the display. Playback and score edits use the original lane.
+func restore_gain(ui: browser.Value, frame: browser.Value) {
+    let env = browser.Global()
+    let data = ui.form.dataset.savedGain
+    var level = 100
+    if data {
+        let saved = data.split(" ")
+        var i = 0
+        var prior = 0
+        while i < saved.length && (i == 0 || prior < frame) {
+            let pair = saved[i].split(":")
+            let at = env.Number(pair[0])
+            let value = env.Number(pair[1])
+            if i == 0 || at <= frame {
+                level = value
+            } else {
+                level = env.Math.round(level + (value - level) * (frame - prior) / (at - prior))
+            }
+            prior = at
+            i += 1
+        }
+    }
+    ui.level.value = level
+    ui.readout.textContent = level + "%"
+}
+
+func close_span(ui: browser.Value, hold: bool) {
+    let frame = write_frame(ui)
+    if ui.span && hold && frame > ui.last && ui.total < 2048 {
+        capture_gain(ui, frame, ui.value)
+    }
+    ui.span = null
+    ui.contact = null
+    gain_release(ui)
+    if ui.mode.value == "touch" {
+        restore_gain(ui, frame)
+    }
+}
+
+func review_gain(ui: browser.Value) {
+    let env = browser.Global()
+    let width = env.Math.max(1, ui.last - ui.start)
+    let data = env.Array()
+    let graph = ui.graph.querySelector("[data-pass-lines]")
+    graph.textContent = ""
+    var i = 0
+    while i < ui.spans.length {
+        let segment = ui.spans[i]
+        data.push(segment.join(" "))
+        let coords = env.Array()
+        var j = 0
+        while j < segment.length {
+            let pair = segment[j].split(":")
+            let x = (env.Number(pair[0]) - ui.start) * 1000 / width
+            let y = 200 - env.Number(pair[1])
+            coords.push(x + "," + y)
+            if segment.length == 1 {
+                coords.push(x + "," + y)
+            }
+            j += 1
+        }
+        let line = env.document.createElementNS("http://www.w3.org/2000/svg", "polyline")
+        line.setAttribute("points", coords.join(" "))
+        graph.appendChild(line)
+        i += 1
+    }
+    ui.points.value = data.join("|")
+    ui.graph.hidden = false
+    ui.note.textContent = "Review " + ui.total + " samples from frame " + ui.start + " to " + ui.last + ". Applying replaces only written spans in one undo step."
 }
 
 func stop_writing(state: browser.Value, hold: bool) {
@@ -208,63 +355,91 @@ func stop_writing(state: browser.Value, hold: bool) {
         return
     }
     state.active = null
+    close_span(ui, hold)
     ui.arm.textContent = "Record moves"
     ui.arm.setAttribute("aria-pressed", "false")
-    ui.clear.disabled = true
-    if ui.moves.length == 0 {
+    if ui.total == 0 {
         state.pending = null
+        ui.clear.disabled = true
+        ui.mode.disabled = false
         ui.note.textContent = "No fader movements recorded."
         return
     }
-    let frame = write_frame(ui)
-    if hold && frame > ui.last && ui.moves.length < 2048 {
-        capture_gain(ui, frame, ui.value)
-    }
-    ui.points.value = ui.moves.join(" ")
     ui.arm.disabled = true
-    ui.clear.disabled = false
     ui.keep.disabled = false
     ui.level.disabled = true
-    ui.note.textContent = "Review " + ui.moves.length + " samples from frame " + ui.start + " to " + ui.last + ". Applying replaces that range in one undo step."
-    let env = browser.Global()
-    let span = env.Math.max(1, ui.last - ui.start)
-    let coords = env.Array()
-    var i = 0
-    while i < ui.moves.length {
-        let pair = ui.moves[i].split(":")
-        let x = (env.Number(pair[0]) - ui.start) * 1000 / span
-        coords.push(x + "," + (200 - env.Number(pair[1])))
-        i += 1
-    }
-    if ui.moves.length == 1 {
-        coords.push("1000," + (200 - ui.value))
-    }
-    ui.graph.querySelector("polyline").setAttribute("points", coords.join(" "))
-    ui.graph.hidden = false
+    review_gain(ui)
 }
 
-func gain_input(state: browser.Value, ui: browser.Value) {
-    let gain = ui.level.valueAsNumber
-    ui.readout.textContent = gain + "%"
-    if state.active != ui || ui.player.paused || ui.player.seeking {
-        return
-    }
+func full_pass(state: browser.Value, ui: browser.Value) {
+    stop_writing(state, false)
+    ui.note.textContent = "Pass limit reached. " + ui.note.textContent
+}
+
+func write_gain(state: browser.Value, ui: browser.Value) {
     let frame = write_frame(ui)
-    if ui.moves.length == 0 {
+    if !ui.span && ui.mode.value == "touch" {
+        // A running curve may have moved since the last slider refresh.
+        restore_gain(ui, frame)
+    }
+    let gain = ui.level.valueAsNumber
+    if ui.total == 0 {
         ui.start = frame
     } else if frame < ui.last {
         stop_writing(state, false)
         return
+    }
+    if !ui.span {
+        // Repeated presses can land on the same project frame.
+        if ui.total > 0 && frame <= ui.last + 1 {
+            ui.span = ui.spans[ui.spans.length - 1]
+        } else {
+            if ui.spans.length == 128 {
+                full_pass(state, ui)
+                return
+            }
+            ui.span = browser.Global().Array()
+            ui.spans.push(ui.span)
+        }
     } else if frame - ui.last > 4800 {
-        // Keep the previous value during a pause in the movement.
+        // Hold a stationary fader rather than ramping through a long gap.
         capture_gain(ui, frame - 1, ui.value)
     }
     capture_gain(ui, frame, gain)
-    if ui.moves.length >= 2047 {
-        stop_writing(state, false)
+    gain_listen(ui, frame, gain)
+    // Leave room for both a hold and a move on the next input.
+    if ui.total >= 2047 {
+        full_pass(state, ui)
         return
     }
     ui.note.textContent = "Writing " + gain + "% at frame " + frame + "."
+}
+
+func gain_input(state: browser.Value, ui: browser.Value) {
+    ui.readout.textContent = ui.level.value + "%"
+    if state.active != ui || ui.player.paused || ui.player.seeking {
+        return
+    }
+    if ui.mode.value != "touch" || ui.contact != null {
+        write_gain(state, ui)
+    }
+}
+
+func touch_start(state: browser.Value, ui: browser.Value, contact: browser.Value) {
+    if state.active == ui && ui.mode.value == "touch" && ui.contact == null && !ui.player.paused && !ui.player.seeking {
+        ui.contact = contact
+        write_gain(state, ui)
+    }
+}
+
+func touch_end(state: browser.Value, ui: browser.Value, contact: browser.Value) {
+    if state.active == ui && ui.contact != null && ui.contact == contact {
+        close_span(ui, !ui.player.seeking)
+        ui.note.textContent = "Released. Move again to write another span or stop to review."
+        if ui.total >= 2047 {
+            full_pass(state, ui)
+        }
+    }
 }
 
 func arm_gain(state: browser.Value, ui: browser.Value) {
@@ -276,16 +451,39 @@ func arm_gain(state: browser.Value, ui: browser.Value) {
         ui.note.textContent = "Apply or discard the other pass first."
         return
     }
+    if ui.player.seeking {
+        ui.note.textContent = "Wait for the seek to finish, then retry."
+        return
+    }
+    // play() at EOF implicitly seeks. Rewind before sampling the fader
+    // and distinguish that single seek from a user repositioning playback.
+    ui.rewinding = ui.player.ended
+    if ui.rewinding {
+        ui.player.currentTime = 0
+    }
     state.active = ui
     state.pending = ui
-    ui.moves = browser.Global().Array()
+    ui.spans = browser.Global().Array()
+    ui.span = null
+    ui.contact = null
+    ui.total = 0
+    ui.mode.disabled = true
     ui.arm.textContent = "Stop writing"
     ui.arm.setAttribute("aria-pressed", "true")
     ui.clear.disabled = false
-    ui.note.textContent = "Move the fader to start writing. Playback uses the saved mix."
+    ui.note.textContent = "Move the fader to start writing."
+    if ui.mode.value == "touch" {
+        restore_gain(ui, write_frame(ui))
+        ui.note.textContent = "Hold the fader or an adjustment key to write. Release to return to the saved mix."
+    }
+    gain_prepare(ui)
+    if ui.mode.value == "write" {
+        write_gain(state, ui)
+    }
     if ui.player.paused {
         ui.player.play().catch(| error: browser.Value | {
             if state.active == ui {
+                ui.total = 0
                 stop_writing(state, false)
                 ui.note.textContent = "Start playback, then choose Record moves."
             }
@@ -335,6 +533,7 @@ func gain_writer(state: browser.Value, form: browser.Value, player: browser.Valu
     ui.limit = env.Number(form.dataset.limit)
     ui.arm = form.querySelector("[data-arm-gain]")
     ui.level = form.querySelector("[data-write-level]")
+    ui.mode = form.querySelector("[data-write-mode]")
     ui.keep = form.querySelector("[data-keep-gain]")
     ui.clear = form.querySelector("[data-clear-gain]")
     ui.points = form.querySelector("[name=points]")
@@ -347,13 +546,49 @@ func gain_writer(state: browser.Value, form: browser.Value, player: browser.Valu
     ui.level.oninput = | event: browser.Value | {
         gain_input(state, ui)
     }
+    ui.mode.onchange = | event: browser.Value | {
+        if ui.mode.value == "touch" {
+            ui.note.textContent = "Touch writes while you hold the fader or an adjustment key. Release to return to the saved mix."
+        } else if ui.mode.value == "write" {
+            ui.note.textContent = "Write records the current value from the moment you arm until you stop."
+        } else {
+            ui.note.textContent = "Latch starts on the first move and holds until you stop."
+        }
+    }
+    ui.level.onpointerdown = | event: browser.Value | {
+        if event.button == 0 && event.isPrimary {
+            touch_start(state, ui, event.pointerId)
+        }
+    }
+    ui.level.onlostpointercapture = | event: browser.Value | {
+        touch_end(state, ui, event.pointerId)
+    }
+    ui.level.onkeydown = | event: browser.Value | {
+        let key = event.key
+        if key == "ArrowLeft" || key == "ArrowRight" || key == "ArrowDown" || key == "ArrowUp" || key == "Home" || key == "End" || key == "PageUp" || key == "PageDown" {
+            touch_start(state, ui, key)
+        }
+    }
+    ui.level.onkeyup = | event: browser.Value | {
+        touch_end(state, ui, event.key)
+    }
+    ui.level.onblur = | event: browser.Value | {
+        touch_end(state, ui, ui.contact)
+    }
     ui.clear.onclick = | event: browser.Value | {
+        if ui.clear.disabled || state.pending != ui {
+            return
+        }
         if state.active == ui {
-            stop_writing(state, false)
+            state.active = null
+            close_span(ui, false)
+            ui.arm.textContent = "Record moves"
+            ui.arm.setAttribute("aria-pressed", "false")
         }
         state.pending = null
         ui.points.value = ""
-        ui.moves = env.Array()
+        ui.spans = env.Array()
+        ui.mode.disabled = false
         ui.arm.disabled = false
         ui.level.disabled = false
         ui.clear.disabled = true
@@ -367,6 +602,7 @@ func gain_writer(state: browser.Value, form: browser.Value, player: browser.Valu
             save_pass(ui)
         }
     }
+    gain_setup(ui)
     form.hidden = false
 }
 
@@ -382,10 +618,32 @@ func automation_recorders(player: browser.Value) {
         gain_writer(state, forms[i], player)
         i += 1
     }
+    let release = | event: browser.Value | {
+        if state.active {
+            touch_end(state, state.active, event.pointerId)
+        }
+    }
+    env.addEventListener("pointerup", release)
+    env.addEventListener("pointercancel", release)
+    env.addEventListener("blur", | event: browser.Value | {
+        if state.active {
+            touch_end(state, state.active, state.active.contact)
+        }
+    })
     player.addEventListener("pause", | event: browser.Value | {
         stop_writing(state, true)
     })
+    player.addEventListener("timeupdate", | event: browser.Value | {
+        let ui = state.active
+        if ui && ui.mode.value == "touch" && !ui.span && !player.seeking {
+            restore_gain(ui, write_frame(ui))
+        }
+    })
     player.addEventListener("seeking", | event: browser.Value | {
+        if state.active && state.active.rewinding && player.currentTime == 0 {
+            state.active.rewinding = false
+            return
+        }
         stop_writing(state, false)
     })
     player.addEventListener("emptied", | event: browser.Value | {
