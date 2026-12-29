@@ -418,6 +418,13 @@ func child(node: usize, index: usize) -> usize {
     return 0
 }
 
+// Invalidate the current schedule before releasing the backing source buffer.
+func Clear() {
+    ready = false
+    track_count = 0
+    total_frames = 0
+}
+
 func Compile(src: []u8, tables: []u8, root: u32, rate: u32) -> bool {
     ready = false
     has_takes = false

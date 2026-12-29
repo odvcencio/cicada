@@ -386,6 +386,26 @@ func mix_page(opts: &Options, base: usize, count: usize, last: bool) -> bool {
     return valid == n
 }
 
+func drain_limiter(count: usize) -> bool {
+    if count > mix_l.len { return false }
+    for i in 0..count {
+        mix_l[i] = 0.0
+        mix_r[i] = 0.0
+    }
+    let size = delay + 1
+    var readings: [1]f64
+    return mixingdsp.Limit(
+        mix_l[..count],
+        mix_r[..count],
+        ring_l[..size],
+        ring_r[..size],
+        times[..size],
+        peaks[..size],
+        &mut limiter,
+        readings[..0],
+    ) == count
+}
+
 func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
     if !mix_page(opts, base, count, last) { return 0 }
     var n = count

@@ -78,6 +78,30 @@ struct asset {
 
 const BankLimit: usize = limits.Banks
 
+struct BankSnapshot {
+    Banks: usize,
+    Assets: usize,
+    Zones: usize,
+    Samples: usize,
+}
+
+func BankMark() -> BankSnapshot {
+    return BankSnapshot.{ Banks: bank_count, Assets: asset_count, Zones: zone_count, Samples: used }
+}
+
+func RestoreBanks(mark: BankSnapshot) {
+    if mark.Banks < bank_count {
+        for i in mark.Banks..bank_count { loaded[i].Size = 0 }
+    }
+    for i in 0..bindings.len {
+        if bindings[i] > mark.Banks { bindings[i] = 0 }
+    }
+    bank_count = mark.Banks
+    asset_count = mark.Assets
+    zone_count = mark.Zones
+    used = mark.Samples
+}
+
 var banks: [32]bank
 var bank_count: usize
 var asset_count: usize

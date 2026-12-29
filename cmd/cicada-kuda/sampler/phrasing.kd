@@ -48,15 +48,39 @@ func begin_phrase(p: &player, v: &mut slot) {
 
 // Every player in the newest still-held gate receives the same gesture.
 // Do not restart the recorded attack when changing pitch or colour.
+// Bend and vibrato inputs accept ±9600 cents, but effective playback step is
+// clamped to [0.125, 8.0] (±3600 cents at unity) in retune().
 func Gesture(track: usize, note: u8, pressure: f32, bend: f32, timbre: f32, vibrato: f32, rate: f32) -> bool {
     if note > 127 || !(timbre >= 0.0 && timbre <= 1.0 && bend >= -9600.0 && bend <= 9600.0 &&
         vibrato >= 0.0 && vibrato <= 9600.0 && rate >= 0.0 && rate <= 100.0) { return false }
     if !Pressure(track, note, pressure) { return false }
     let p = &mut players[track]
+    if p.Section.Count <= 1 {
+        var best = p.Options.Voices
+        var best_id: u64 = 0
+        for i in 0..p.Options.Voices {
+            let v = &p.Slots[i]
+            if !v.Active || v.Off || !v.Expressive || v.Note != note { continue }
+            if best == p.Options.Voices || v.Id >= best_id {
+                best = i
+                best_id = v.Id
+            }
+        }
+        if best < p.Options.Voices {
+            let f = &mut p.Slots[best].Phrase
+            f.Color = (timbre as f64) - 0.5
+            f.Bend = bend as f64
+            f.Vibrato = vibrato as f64
+            f.Rate = rate as f64
+            f.Until = 0
+            if f.Color != 0.0 || bend != 0.0 || vibrato != 0.0 { f.Active = true }
+        }
+        return true
+    }
     for i in 0..p.Options.Voices {
         let v = &mut p.Slots[i]
         if !v.Active || v.Off || !v.Expressive || v.Note != note { continue }
-        if p.Section.Count > 1 && v.Gate != p.Section.Started[note as usize] { continue }
+        if v.Gate != p.Section.Started[note as usize] { continue }
         let f = &mut v.Phrase
         f.Color = (timbre as f64) - 0.5
         f.Bend = bend as f64
@@ -64,7 +88,6 @@ func Gesture(track: usize, note: u8, pressure: f32, bend: f32, timbre: f32, vibr
         f.Rate = rate as f64
         f.Until = 0
         if f.Color != 0.0 || bend != 0.0 || vibrato != 0.0 { f.Active = true }
-        if p.Section.Count <= 1 { break }
     }
     return true
 }

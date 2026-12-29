@@ -51,13 +51,28 @@ func prepare_pressure(p: &player, v: &mut slot) -> bool {
 func Pressure(track: usize, note: u8, amount: f32) -> bool {
     if !ready(track) || !(amount >= 0.0 && amount <= 1.0) { return false }
     let p = &mut players[track]
+    if p.Section.Count <= 1 {
+        var best = p.Options.Voices
+        var best_id: u64 = 0
+        for i in 0..p.Options.Voices {
+            let v = &p.Slots[i]
+            if v.Active && !v.Off && v.Note == note && v.Expressive {
+                if best == p.Options.Voices || v.Id >= best_id {
+                    best = i
+                    best_id = v.Id
+                }
+            }
+        }
+        if best == p.Options.Voices { return false }
+        p.Slots[best].Target = amount as f64
+        return true
+    }
     var found = false
     for i in 0..p.Options.Voices {
         let v = &mut p.Slots[i]
         if v.Active && !v.Off && v.Note == note && v.Expressive {
-            if p.Section.Count > 1 && v.Gate != p.Section.Started[note as usize] { continue }
+            if v.Gate != p.Section.Started[note as usize] { continue }
             v.Target = amount as f64
-            if p.Section.Count <= 1 { return true }
             found = true
         }
     }

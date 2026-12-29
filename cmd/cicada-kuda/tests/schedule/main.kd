@@ -588,6 +588,9 @@ func sampled_keys(tables: []u8) -> i32 uses /fs:ro {
     let length = schedule.Frames()
     if schedule.ResumeNotes(length) || !schedule.ResumeNotes(cut) { return 254 }
     if schedule.Frames() != length - cut || !schedule.At(0, 0).On || schedule.At(0, 0).Frame != 0 || schedule.At(0, 1).Frame != 1 { return 255 }
+    // Resuming exactly on a note-off must not replay the finished gate at frame 0.
+    if !schedule.ResumeNotes(1) { return 256 }
+    if schedule.Count(0) != 0 && schedule.At(0, 0).Frame == 0 && schedule.At(0, 0).On { return 257 }
     let pack = schedule.Sampler(0)
     if pack.Path != "packs/fm_ep/manifest.json" || schedule.Sampler(4).Path.len != 0 { return 226 }
     if pack.Hash != "171011860bb4547f08a558c32717e074777e4a4e6c62162904225001948184af" { return 227 }

@@ -131,11 +131,15 @@ func live_transport() -> bool uses /fs:ro {
     if engine.LiveBlock(l[..], r[..1]) || engine.LiveBlock(l[..0], r[..0]) { return false }
     if !engine.LiveBlock(l[..], r[..]) { return false }
     let end = schedule.Frames()
-    if engine.OpenConcert(name, "", end) || engine.LiveBlock(l[..], r[..]) { return false }
+    // Failed reopen must invalidate the prior schedule and stop LiveBlock.
+    if engine.OpenConcert(name, "", end) || engine.LiveBlock(l[..], r[..]) || schedule.Frames() != 0 { return false }
+    if engine.OpenConcert("does-not-exist.cicada", "", 0) || engine.LiveBlock(l[..], r[..]) { return false }
     if !engine.OpenConcert(name, "", end - 17) { return false }
+    let tail = 17 + engine.LiveLatency()
+    if tail <= 17 || tail > 480 { return false }
     for i in 0..480 { l[i] = 0.5; r[i] = -0.5 }
     if !engine.LiveBlock(l[..], r[..]) || engine.LiveBlock(l[..], r[..]) { return false }
-    for i in 17..480 { if l[i] != 0.0 || r[i] != 0.0 { return false } }
+    for i in tail..480 { if l[i] != 0.0 || r[i] != 0.0 { return false } }
     engine.CloseConcert()
     return !engine.LiveBlock(l[..], r[..])
 }
