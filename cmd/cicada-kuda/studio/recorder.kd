@@ -1,0 +1,23 @@
+// The recorder owns a temporary take in the browser. A new take needs a
+// separate gesture, and no audio is sent to the Studio HTTP server.
+pkg cicada.studio
+
+import std.http
+
+func recorder_panel(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b"<details class='recorder' hidden data-shimu-record data-capture='/capture.js'><summary>Record audio <span role='status'></span></summary>")
+    w.Write(b"<div class='take-controls'><label>Microphone<select data-device><option value=''>Default microphone</option></select></label>")
+    w.Write(b"<button type='button' data-start>Record</button><button type='button' data-stop disabled>Stop</button><button type='button' data-cancel disabled>Cancel</button></div>")
+    w.Write(b"<div class='take-state'><meter aria-label='Input peak' data-peak min='0' max='1' value='0'></meter><output aria-live='off' data-elapsed>0.0 s</output></div>")
+    w.Write(b"<div class='take-stats'><span>Frames <output aria-live='off' data-frames>0</output></span><span>Rate <output data-rate></output></span><span>Input latency <output data-latency></output></span><span>Dropped <output aria-live='off' data-dropped>0</output></span></div>")
+    w.Write(b"<audio hidden controls data-review aria-label='Review recording'></audio><a hidden data-save download='cicada-take.wav'>Download WAV</a>")
+    w.Write(b"<p>Mono WAV &middot; Up to 5 minutes. The take stays in this tab. Download it before editing or leaving.</p></details><script defer src='/record.js'></script>")
+}
+
+func recorder_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    w.Write(b".recorder{border-top:1px solid var(--line);min-width:0}.desk .recorder{margin:0 20px 12px}.recorder [hidden]{display:none}.recorder [role=status]{margin-left:8px;color:var(--ink);font-size:14px;font-weight:500}.recorder summary{cursor:pointer;width:fit-content;padding:10px 0;font-size:15px;font-weight:650;color:var(--mint)}\n")
+    w.Write(b".take-controls,.take-state,.take-stats{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.take-controls label{flex:1 1 230px;min-width:0}.take-controls select{display:block;width:100%;min-width:0;color:var(--ink);font:15px system-ui;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin-top:4px;padding:8px;min-height:42px}\n")
+    w.Write(b".take-controls button{width:auto;min-height:42px;font-size:14px;padding:8px 14px;background:#283e34;color:var(--mint)}.take-controls [data-start]{background:#ffad97;color:#341b14}.take-controls [data-start]:before{content:'';display:inline-block;width:9px;height:9px;background:currentColor;border-radius:50%;margin-right:7px}.take-controls button:disabled{cursor:default;opacity:.55}\n")
+    w.Write(b".take-state{margin:14px 0 6px;font-size:14px;font-weight:650}.take-state meter{flex:1 1 96px;min-width:0;height:16px}.recorder output,.take-state output{font:13px var(--mono);color:var(--ink)}.take-stats,.recorder p{font-size:13px;color:var(--dim)}.take-stats{column-gap:18px;row-gap:4px}.recorder p{margin:10px 0 4px}.recorder audio{width:100%;margin:12px 0 6px}.recorder [data-save]{color:var(--amber);font-size:15px}\n")
+    w.Write(b"@media(max-width:600px){.take-controls{gap:6px}.take-controls label{flex-basis:100%}.take-controls button{padding:8px 10px;flex-grow:1}.recorder [role=status]{display:block;margin:2px 0 0 16px}}\n")
+}

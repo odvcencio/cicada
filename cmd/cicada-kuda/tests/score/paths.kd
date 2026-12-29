@@ -1,0 +1,29 @@
+pkg scoretest
+
+import cicada.projectpath
+
+func path_checks() -> bool {
+    var buf: [128]u8
+    let drive = "C:\\Music Files\\étude\\main.cicada"
+    if !os.windows() {
+        return projectpath.Resolve(drive, buf[..0]) == drive && projectpath.Root("C:/song") == 0 && projectpath.Resolve("a\\b", buf[..]) == "a\\b" && projectpath.Root("/file") == 1
+    }
+    let file = projectpath.Resolve(drive, buf[..])
+    if file != "C:/Music Files/étude/main.cicada" || projectpath.Root(file) != 3 {
+        return false
+    }
+    let unc = projectpath.Resolve("\\\\server\\share\\song\\cicada.mod", buf[..])
+    if unc != "//server/share/song/cicada.mod" || projectpath.Root(unc) != "//server/share/".len {
+        return false
+    }
+    if projectpath.Resolve(".\\song\\part.cicada", buf[..]) != "./song/part.cicada" || projectpath.Resolve("\\song\\main.cicada", buf[..]) != "/song/main.cicada" || projectpath.Resolve("x\\y", buf[..2]) != "" {
+        return false
+    }
+    let invalid: [8]str = ["c:score", "D:", "9:/x", "//server", "//?/C:/file", "//./name", "dir\\..\\file", "a:b:c"]
+    for p in invalid {
+        if projectpath.Resolve(p, buf[..]) != "" {
+            return false
+        }
+    }
+    return true
+}

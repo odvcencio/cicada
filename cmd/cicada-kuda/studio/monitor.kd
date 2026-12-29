@@ -9,7 +9,7 @@ import (
 )
 
 func monitor_asset(path: str) -> bool {
-    return path == "/monitor.js" || path == "/processor.js" || path == "/playback.wasm"
+    return path == "/monitor.js" || path == "/processor.js" || path == "/playback.wasm" || path == "/record.js" || path == "/capture.js"
 }
 
 func send_monitor(fd: i32, path: str) -> bool uses /net:rw {
@@ -22,6 +22,10 @@ func send_monitor(fd: i32, path: str) -> bool uses /net:rw {
         data = audio.Processor()
     } else if path == "/monitor.js" {
         data = audio.Host()
+    } else if path == "/record.js" {
+        data = audio.Recorder()
+    } else if path == "/capture.js" {
+        data = audio.Capture()
     } else {
         return Problem(fd, 404, b"")
     }
@@ -36,10 +40,14 @@ func monitor_panel(w: &mut http.ChunkWriter) uses /net:rw {
     w.Write(b"<div class='listen-state'><button type='button'>Enable monitor</button><span role='status'></span><small>Playback only</small></div>")
     w.Write(b"<fieldset disabled aria-label='Monitor levels'><label>Gain <output>100%</output><input type='range' min='0' max='100' value='100' aria-label='Monitor gain'></label><label class='silence'><input type='checkbox'> Mute</label>")
     w.Write(b"<div class='stereo'><span aria-hidden='true'></span><span>L</span><span>R</span><span>Peak</span><meter aria-label='Left peak' min='0' max='1' value='0'></meter><meter aria-label='Right peak' min='0' max='1' value='0'></meter>")
-    w.Write(b"<span>RMS</span><meter aria-label='Left RMS' min='0' max='1' value='0'></meter><meter aria-label='Right RMS' min='0' max='1' value='0'></meter></div></fieldset></section><script defer src='/monitor.js'></script>")
+    w.Write(b"<span>RMS</span><meter aria-label='Left RMS' min='0' max='1' value='0'></meter><meter aria-label='Right RMS' min='0' max='1' value='0'></meter></div></fieldset>")
+    w.Write(b"<div class='listen-delay'><span>Audio buffer <span data-base-latency></span></span><span>Output <span data-output-latency></span></span><span>Underruns <span data-underruns></span></span></div></section><script defer src='/monitor.js'></script>")
+    recorder_panel(w)
 }
 
 func monitor_styles(w: &mut http.ChunkWriter) uses /net:rw {
+    recorder_styles(w)
+    w.Write(b".listen-delay{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--dim)}.listen-delay>span{white-space:nowrap}.listen-delay span span{font:13px var(--mono);color:var(--ink)}\n")
     w.Write(b".listen:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px;border-top:1px solid var(--line);padding-top:14px}.desk .listen{margin:0 20px 20px}.listen-state{display:grid;gap:4px;justify-items:start}.listen-state button{font-size:14px;width:auto;min-height:40px;background:#283e34;color:var(--mint);padding:8px 14px}.listen-state small{font-size:12px;color:var(--dim)}.listen-state [role=status]{color:var(--mint);font-size:14px;font-weight:650}.listen-state [role=status]:empty{display:none}\n")
     w.Write(b".listen fieldset{margin:0;display:grid;grid-template-columns:minmax(118px,1fr) auto minmax(180px,2fr);align-items:center;gap:16px;flex:1 1 440px;accent-color:var(--mint)}.listen fieldset:disabled{opacity:.65}.listen output{font:13px var(--mono);float:right}.listen input[type=range]{display:block;width:100%;margin:6px 0 0}.silence{display:flex;align-items:center;gap:6px;font-size:15px}.silence input{width:18px;height:18px;margin:0}\n")
     w.Write(b".stereo{display:grid;grid-template-columns:auto 1fr 1fr;column-gap:9px;align-items:center;font:12px var(--mono);color:var(--dim)}.stereo span:nth-child(-n+3){font-size:11px;text-align:center}.stereo meter{display:block;width:100%;height:16px;min-width:0}.stereo meter::-webkit-meter-bar{background:#0b120f;border:0}.stereo meter::-webkit-meter-optimum-value{background:var(--mint)}\n")

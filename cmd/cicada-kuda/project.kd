@@ -2,7 +2,10 @@
 // The parse subcommand still operates on the individual file requested.
 pkg cicada
 
-import std.text
+import (
+    cicada.projectpath
+    std.text
+)
 
 struct manifest {
     Entry: usize,
@@ -139,6 +142,7 @@ func snapshot(file: str, fallback: []u8) -> !bool uses /fs:ro {
     root_len = 0
     var path: [4096]u8
     var end = file.len
+    let root = projectpath.Root(file)
     pack_dir_len = 0
     var library = false
     while true {
@@ -161,7 +165,7 @@ func snapshot(file: str, fallback: []u8) -> !bool uses /fs:ro {
             }
             library = true
         }
-        if end == 0 || (end == 1 && file[0] == 47) { break }
+        if end <= root { break }
         end -= 1
     }
     return !library && append_source(fallback)

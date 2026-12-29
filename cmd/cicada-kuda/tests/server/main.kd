@@ -45,6 +45,12 @@ func edits() -> i32 {
     if get(b"/playback.wasm", b"Sec-Fetch-Site: cross-site\r\n").Status != 403 || get(b"/processor.js?q=1", b"").Status != 404 {
         return 52
     }
+    if !get(b"/record.js", b"").Monitor || !get(b"/capture.js", b"").Monitor {
+        return 53
+    }
+    if get(b"/record.js", b"Sec-Fetch-Site: cross-site\r\n").Status != 403 || get(b"/capture.js?q=1", b"").Status != 404 {
+        return 54
+    }
     let sheet = get(b"/studio.css", b"Referer: http://127.0.0.1:12345/?end=5\r\n")
     if sheet.Status != 200 || !sheet.Sheet {
         return 2

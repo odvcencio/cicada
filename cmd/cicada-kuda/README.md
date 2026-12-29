@@ -4,7 +4,8 @@ Open the starter score in Studio to edit it, hear the mix and download
 the score or WAV. The native process compiles the score, schedules
 notes, runs the instruments and mixes the result. Studio and the CLI use the
 same Kuda renderer. The browser can play the mix directly or route it
-through Shimu's WebAssembly monitor.
+through Shimu's WebAssembly monitor. Both editors can also record a
+microphone to a local WAV.
 
 ## Build and run
 
@@ -25,8 +26,9 @@ git -C ../shimu fetch origin feat/cicada-shimu-audio
 The Shimu revision comes from `cmd/cicada-kuda/kuda.toml`. Its local
 replacement includes the WAV, FLAC, level meter, playback and Web Audio
 modules. Studio uses Kuda's `std.http`. The build compiles the Shimu
-host and worklet with `--target=browser` and the `shimu.audio.playback`
-kernel with `--target=wasm32`. All three come from Kuda source. The native
+playback and recording controls and their two audio worklets with
+`--target=browser`. It compiles the `shimu.audio.playback` kernel with
+`--target=wasm32`. All five assets come from Kuda source. The native
 build uses `--embed` for each output, so you can move the executable
 without copying browser assets. For local development, set `SHIMU_ROOT` to the
 Shimu source directory, `KUDA_ROOT` to the grammar and library sources,
@@ -52,6 +54,23 @@ With QEMU installed, check the target before copying it to an ARM device.
 ```sh
 qemu-aarch64-static ./build/cicada-kuda-arm64 check examples/first-song --json
 ```
+
+For Windows x64, run `make build-kuda-windows` on the Linux build host.
+Copy `build/cicada-kuda-windows-amd64.exe` to Windows. In PowerShell,
+start in a directory where you can create a project.
+
+```powershell
+$app = ".\cicada-kuda-windows-amd64.exe"
+& $app new night-circuit
+& $app check .\night-circuit
+& $app studio .\night-circuit\main.cicada
+```
+
+Windows accepts native separators in command-line paths. Use a full path
+such as `C:\Music\night-circuit` or a path relative to the current directory.
+Project members still use forward slashes. The Windows runtime uses
+write-through file replacement. It can check the parent directory but
+cannot flush its metadata as on Linux.
 
 `new` creates an edition 2 project using the bundled First Song score and
 the directory name as the title. It refuses existing destinations. Create
@@ -88,10 +107,36 @@ post-gain peak and root mean square (RMS) of a recent audio block.
 These monitor controls affect only this page. Exports and measurements
 use the track mix before monitor gain and mute.
 
-Studio serves two JavaScript modules that Kuda generates from Shimu's
-player and AudioWorklet bindings. Gain, mute and metering run in WebAssembly
-on the audio thread. Standard playback, the track mixer, range selection
-and export also work with scripts disabled.
+**Audio buffer** and **Output** show the browser's estimates in milliseconds.
+**Underruns** counts gaps reported by the monitor's audio context. A browser
+that omits a statistic shows **Unknown**. To measure round-trip latency
+you need a separate loopback test.
+
+Kuda generates four JavaScript modules from Shimu's player, recorder and
+AudioWorklet bindings. Gain, mute and metering run in WebAssembly on the
+audio thread. Standard playback, the track mixer, range selection and
+export also work with scripts disabled.
+
+### Record a microphone
+
+1. Open Studio on the loopback address it prints. Expand **Record audio**
+   in the score or clip editor. You need a browser with microphone access,
+   Web Audio and AudioWorklet support.
+2. Choose an input, press **Record** and grant access. The microphone
+   does not feed the speakers. You can play the score while you record.
+3. Watch the input peak and elapsed time. **Dropped** counts frames
+   replaced with silence, including invalid samples. The rate is the
+   recording context's sample rate. Input latency comes from the microphone
+   track settings when available.
+4. Press **Stop** to review the take or **Cancel** to abandon it.
+   Recording ends automatically at five minutes or 16 million mono
+   frames, whichever comes first.
+5. Select **Download WAV** before editing, reloading or leaving.
+   **Discard take** releases the local preview and enables another recording.
+
+Studio keeps the take in the browser. It never uploads it or adds it to
+the score. To edit the downloaded 16-bit WAV, run
+`./build/cicada-kuda studio /path/to/cicada-take.wav`.
 
 ### Measure a mix
 
@@ -326,26 +371,23 @@ A schedule holds up to 32 tracks, 128 patterns, 64 scenes, 256 song
 entries, 8192 events per track and 131072 prepared controls. Tracks
 share a budget of 256 voices, including muted tracks. The compiler
 accepts up to 1 MiB of assembled source and 32768 named nodes.
-An empty `audio` track is silent until you record a take. The player
+An empty `audio` track is silent. The player
 rejects clip placements and instruments it cannot play. Run `check`
 before exporting.
 
-Studio serves audio on demand up to the RIFF file size limit. It caches
-four encoded blocks and processes one request at a time. A distant seek can
+Studio serves audio on demand up to the RIFF file size limit. The player
+can receive the first 4,096-frame block while the renderer finishes the
+opening page. Studio caches four encoded pages and processes one request at a time. A distant seek can
 take time because the renderer needs earlier instrument and effect state.
 Uncached backward seeks replay from the start. Large CLI exports stream
 in 65536-frame blocks.
-
-On the previously tested Windows runtime, use `fmt` for stdout or `--check`, and use
-`render` for in-memory exports. Project creation, `fmt -w`, Studio and
-streaming exports need filesystem or socket operations unavailable in that
-runtime. You can redirect `fmt` to a **different** file.
 
 ## Check playback
 
 Run `make test-kuda` for the in-process tests. Run `make test-kuda-studio`
 to exercise a fresh listener, including rejected edits and sample-exact undo.
-It checks the embedded monitor, timeline and mixer in live sessions.
+It checks the embedded recorder assets, monitor, timeline and mixer in live
+sessions. These checks never open the microphone.
 Set `STUDIO_TEST_PORT` if port 18461 is busy.
 
 With the sample packs installed, `make test-kuda-studio-scores` compares each

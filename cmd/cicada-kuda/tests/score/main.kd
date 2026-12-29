@@ -57,5 +57,8 @@ func main() -> i32 {
     if out[0..early_size].as_str() != "(source_file (bus_decl (identifier) (mix_setting (param_decl (identifier) (value (identifier))))) (tempo_decl (number)))" {
         return 11
     }
+    if !path_checks() {
+        return 12
+    }
     return 0
 }

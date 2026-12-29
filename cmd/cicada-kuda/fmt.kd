@@ -4,6 +4,7 @@ pkg cicada
 
 import (
     cicada.format
+    cicada.projectpath
     fileedit
     kudac
     std.text
@@ -26,7 +27,12 @@ func edit_path(i: usize) -> str {
     return format_names[i][..edits[i].Name].as_str()
 }
 
-func format_members(spec: str, all: bool) -> !usize uses /fs:ro {
+func format_members(input: str, all: bool) -> !usize uses /fs:ro {
+    var buf: [4096]u8
+    let spec = projectpath.Resolve(input, buf[..])
+    if spec == "" {
+        return 0
+    }
     if all && !spec.ends_with(".cicada") {
         var path: [4096]u8
         let prefix = directory_prefix(spec, path[..])
@@ -66,7 +72,7 @@ func format_members(spec: str, all: bool) -> !usize uses /fs:ro {
             }
         }
     }
-    let size = entry_path(spec, format_names[0][..])?
+    let size = resolved_entry(spec, format_names[0][..])?
     if size == 0 || size >= format_names[0].len {
         return 0
     }

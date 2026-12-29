@@ -33,7 +33,7 @@ proeffectsdsp = { path = "../../build/kuda-dsp/proeffectsdsp" }
 pcmdsp = { path = "../../build/kuda-dsp/pcmdsp" }
 synthdsp = { path = "../../build/kuda-dsp/synthdsp" }
 kudac = { path = "../../build/kuda-parser" }
-shimu = "github.com/odvcencio/shimu@e41372a14d4bd3da30faac541c84fe44979b4c09"
+shimu = "github.com/odvcencio/shimu@00721ac17238c4a9c79ec208d2f831f1ae3c1fd1"
 
 [replace]
 shimu = "../../build/kuda-shimu"

@@ -1,6 +1,7 @@
 pkg cicada
 
 import (
+    cicada.projectpath
     libraries
     std.json
     std.text
@@ -12,10 +13,7 @@ func starter_name(dir: str) -> str {
     if dir.len == 0 || dir.len > 4095 - b"/main.cicada".len || !text.ValidUTF8(dir.bytes()) {
         return ""
     }
-    var start = 0usize
-    if dir.starts_with("/") {
-        start = 1
-    }
+    var start = projectpath.Root(dir)
     if dir.starts_with("./") {
         start = 2
     }
@@ -89,10 +87,12 @@ func new_command() -> i32 uses /fs:rw, /io/stdout:wo, /io/stderr:wo {
     if argc != 3 && !(argc == 4 && as_json) {
         return usage()
     }
-    var dir = os.argv(2)
-    if dir == "--json" && argc == 4 {
-        dir = os.argv(3)
+    var input = os.argv(2)
+    if input == "--json" && argc == 4 {
+        input = os.argv(3)
     }
+    var normalized: [4096]u8
+    let dir = projectpath.Resolve(input, normalized[..])
     if dir.starts_with("-") {
         return usage()
     }

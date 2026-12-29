@@ -1,0 +1,65 @@
+// CLI paths are native paths. Authored manifest and pack names have their
+// own stricter slash-only rules and must never pass through this conversion.
+pkg cicada.projectpath
+
+import (
+    std.path
+    std.text
+)
+
+// Stop ancestor searches at the drive or share root. Continuing past it
+// could accidentally load cicada.mod from the process working directory.
+func Root(p: str) -> usize {
+    if os.windows() {
+        if p.len >= 3 && p[1] == 58 && p[2] == 47 {
+            return 3
+        }
+        if p.starts_with("//") {
+            let server = text.SplitNextEnd(p.bytes(), 2, 47)
+            if server >= p.len {
+                return p.len
+            }
+            let share = text.SplitNextEnd(p.bytes(), server + 1, 47)
+            if share >= p.len {
+                return p.len
+            }
+            return share + 1
+        }
+    }
+    if p.starts_with("/") {
+        return 1
+    }
+    return 0
+}
+
+func Resolve(input: str, buf: []mut u8) -> str {
+    let p = path.ToSlash(input, buf)
+    if !os.windows() || p == "" {
+        return p
+    }
+    var at = 0usize
+    if p.len >= 2 && p[1] == 58 {
+        let letter = (p[0] >= 65 && p[0] <= 90) || (p[0] >= 97 && p[0] <= 122)
+        // A drive-relative name depends on hidden per-drive state.
+        if !letter || p.len < 3 || p[2] != 47 {
+            return ""
+        }
+        at = 3
+    } else if p.starts_with("//") {
+        // A share needs both a server and a name. Exclude device namespaces.
+        let server = text.SplitNextEnd(p.bytes(), 2, 47)
+        if server <= 2 || server + 1 >= p.len || p[server + 1] == 47 || p.starts_with("//./") || p.starts_with("//?/") {
+            return ""
+        }
+        at = 2
+    }
+    while at < p.len {
+        let end = text.SplitNextEnd(p.bytes(), at, 47)
+        let part = str.slice(p, at, end)
+        if part.contains(":") || part == ".." || part.ends_with(" ") || (part != "." && part.ends_with(".")) {
+            return ""
+        }
+        at = end + 1
+    }
+    return p
+}

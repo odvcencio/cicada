@@ -149,7 +149,7 @@ KUDA_REV := 220e8e54ff501c7ceb833b731aa200ae9c5d540c
 SHIMU_REV := $(shell sed -n 's|^shimu = "github.com/odvcencio/shimu@\([a-f0-9]*\)"$$|\1|p' cmd/cicada-kuda/kuda.toml)
 # Bootstrap the native compiler once per pinned revision, entirely in Kuda.
 # The seed only builds stage one. Later stages must agree byte for byte.
-KUDA_COMPILER_REV := 11bfc87fe4e9f2e057464bc71039f1004fa33595
+KUDA_COMPILER_REV := 4f38b5c2d70b49a5414974f6078f895febd5bd15
 KUDA_SEED ?= kuda
 KUDA_TARGET ?= native
 KUDA_CROSS ?= kuda-stage0
@@ -176,7 +176,7 @@ define build_kuda
 	if [ -f "$$tmp/program.kdreceipt.json" ]; then mv "$$tmp/program.kdreceipt.json" "$(1).kdreceipt.json"; \
 	else rm -f "$(1).kdreceipt.json"; fi; rmdir "$$tmp"
 endef
-.PHONY: build-kuda build-kuda-arm64 test-kuda kuda-grammar kuda-inputs
+.PHONY: build-kuda build-kuda-arm64 build-kuda-windows test-kuda kuda-grammar kuda-inputs
 
 ifndef KUDA_ROOT
 KUDA_ROOT := build/kuda-input-$(KUDA_REV)
@@ -215,7 +215,8 @@ endef
 SHIMU_MODULES := audio/wav/wav.kd audio/wav/reader.kd audio/levels/levels.kd \
 	audio/flac/frame.kd audio/flac/prediction.kd audio/flac/stream.kd \
 	audio/playback/playback.kd web/audio/module.kd web/audio/host.kd web/audio/processor.kd \
-	web/audio/host/main.kd web/audio/processor/main.kd
+	web/audio/host/main.kd web/audio/processor/main.kd web/audio/record.kd \
+	web/audio/record/main.kd web/audio/capture/main.kd
 kuda-shimu:
 	mkdir -p build/kuda-shimu
 ifdef SHIMU_ROOT
@@ -311,14 +312,17 @@ kuda-dsp: kuda-grammar kuda-shimu
 .PHONY: kuda-monitor
 KUDA_MONITOR := build/kuda-shimu/web/audio
 KUDA_ASSET := $(if $(filter native,$(KUDA_TARGET)),--embed playback.wasm=$(KUDA_MONITOR)/playback.wasm \
-	--embed monitor.js=$(KUDA_MONITOR)/monitor.js --embed processor.js=$(KUDA_MONITOR)/processor.js)
+	--embed monitor.js=$(KUDA_MONITOR)/monitor.js --embed processor.js=$(KUDA_MONITOR)/processor.js \
+	--embed record.js=$(KUDA_MONITOR)/record.js --embed capture.js=$(KUDA_MONITOR)/capture.js)
 kuda-monitor: kuda-shimu kuda-grammar
 	@set -eu; tmp=$$(mktemp -d build/kuda-monitor.XXXXXXXX); \
-	trap 'rm -f "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js"; rmdir "$$tmp"' EXIT; \
+	trap 'rm -f "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js"; rmdir "$$tmp"' EXIT; \
 	"$(KUDA)" build --target=wasm32 build/kuda-shimu/audio/playback/playback.kd "$$tmp/playback.wasm"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/host/main.kd" "$$tmp/monitor.js"; \
 	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/processor/main.kd" "$$tmp/processor.js"; \
-	mv "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$(KUDA_MONITOR)/"
+	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/record/main.kd" "$$tmp/record.js"; \
+	"$(KUDA)" build --target=browser "$(KUDA_MONITOR)/capture/main.kd" "$$tmp/capture.js"; \
+	mv "$$tmp/playback.wasm" "$$tmp/monitor.js" "$$tmp/processor.js" "$$tmp/record.js" "$$tmp/capture.js" "$(KUDA_MONITOR)/"
 
 build-kuda: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda,$(KUDA_ASSET))
@@ -326,6 +330,9 @@ build-kuda: kuda-dsp kuda-monitor
 # Run the grammar and DSP tools on the host, cross-compile only the app.
 build-kuda-arm64: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda-arm64,cmd/cicada-kuda,--platform=linux/arm64 $(KUDA_ASSET))
+
+build-kuda-windows: kuda-dsp kuda-monitor
+	$(call build_kuda,build/cicada-kuda-windows-amd64.exe,cmd/cicada-kuda,--platform=windows/amd64 $(KUDA_ASSET))
 
 STUDIO_TEST_PORT ?= 18461
 KUDA_SCORE_GLOB ?= *.cicada

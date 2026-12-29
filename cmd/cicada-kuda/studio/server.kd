@@ -24,12 +24,22 @@ func Send(fd: i32, data: []u8) -> bool uses /net:rw {
 }
 
 func responseHead(mut dst: []mut u8, code: usize) -> usize {
+    return scoped_head(dst, code, false)
+}
+
+func scoped_head(mut dst: []mut u8, code: usize, page: bool) -> usize {
     let n = web.Status(dst, code)
-    let pos = web.Security(dst, n)
+    var pos = n
+    if page {
+        pos = web.SecurityWithBlobMedia(dst, n)
+        pos = text.Put(dst, pos, b"Permissions-Policy: microphone=(self)\r\n")
+    } else {
+        pos = web.Security(dst, n)
+    }
     return text.Put(dst, pos, b"Cache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\n")
 }
 
-// Pages and styles share the same origin policy as the audio routes.
+// Only HTML pages can play the recorder's temporary media URLs.
 // Use Shimu's chunk writer only after sending these local headers.
 func SendChunkedHead(fd: i32, mime: []u8) -> bool uses /net:rw {
     return chunkedStatus(fd, mime, 200)
@@ -37,7 +47,7 @@ func SendChunkedHead(fd: i32, mime: []u8) -> bool uses /net:rw {
 
 func chunkedStatus(fd: i32, mime: []u8, status: usize) -> bool uses /net:rw {
     var head: [768]u8
-    let n = responseHead(head[..], status)
+    let n = scoped_head(head[..], status, text.Equal(mime, b"text/html; charset=utf-8"))
     let end = web.Body(head[..], n, mime, 0, true, false)
     return end <= 768 && Send(fd, head[0..end])
 }

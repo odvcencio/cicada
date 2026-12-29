@@ -3,7 +3,10 @@
 // members. Directory arguments use the declared entry or main.cicada.
 pkg cicada
 
-import std.text
+import (
+    cicada.projectpath
+    std.text
+)
 
 func directory_prefix(spec: str, dst: []mut u8) -> usize {
     if spec == "" || spec == "." {
@@ -22,7 +25,16 @@ func directory_prefix(spec: str, dst: []mut u8) -> usize {
     return text.Byte(dst, n, 47)
 }
 
-func entry_path(spec: str, dst: []mut u8) -> !usize uses /fs:ro {
+func entry_path(input: str, dst: []mut u8) -> !usize uses /fs:ro {
+    var buf: [4096]u8
+    let spec = projectpath.Resolve(input, buf[..])
+    if spec == "" {
+        return 0
+    }
+    return resolved_entry(spec, dst)?
+}
+
+func resolved_entry(spec: str, dst: []mut u8) -> !usize uses /fs:ro {
     if spec.ends_with(".cicada") {
         return text.Put(dst, 0, spec.bytes())
     }

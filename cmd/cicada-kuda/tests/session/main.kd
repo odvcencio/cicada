@@ -13,7 +13,7 @@ var address: [32]u8
 
 var size: usize
 
-var response: [16384]u8
+var response: [32768]u8
 
 var message: web.Message
 
@@ -80,7 +80,12 @@ func navigation() -> bool uses /net:rw {
     if !send(b"/", b"", 200) || !message.chunked {
         return false
     }
-    var page: [16384]u8
+    let headers = response[..message.used]
+    if !web.Header(headers, message.headers, b"Content-Security-Policy").as_str().contains("media-src 'self' blob:;") ||
+        web.Header(headers, message.headers, b"Permissions-Policy").as_str() != "microphone=(self)" {
+        return false
+    }
+    var page: [32768]u8
     let length = web.Unchunk(body(), page[..])
     if length > page.len {
         return false
@@ -90,6 +95,10 @@ func navigation() -> bool uses /net:rw {
         return false
     }
     if !html.contains("data-shimu-timeline='player' data-frames='912000' data-start='0' data-stop='912000'") || !html.contains("data-shimu-seek") {
+        return false
+    }
+    if !html.contains("data-shimu-record") || !html.contains("data-capture='/capture.js'") || !html.contains("src='/record.js'") ||
+        !html.contains("data-output-latency") || !html.contains("data-underruns") || !html.contains("data-review") || !html.contains("data-save") {
         return false
     }
     return html.contains("id='sym-240'>pulse</span>") && html.contains("href='#sym-240' title='Go to pattern on line 21'>pulse</a>")
@@ -148,7 +157,7 @@ func preview(path: []u8, audible: bool) -> bool uses /net:rw {
     return !audible
 }
 
-func binding(path: []u8, api: str, feature: str) -> bool uses /net:rw {
+func binding(path: []u8, api: str, feature: str, processor: str) -> bool uses /net:rw {
     if !send(path, b"", 200) {
         return false
     }
@@ -156,14 +165,19 @@ func binding(path: []u8, api: str, feature: str) -> bool uses /net:rw {
     let script = body().as_str()
     return web.Header(headers, message.headers, b"Content-Type").as_str() == "text/javascript; charset=utf-8" &&
         web.Header(headers, message.headers, b"Cross-Origin-Resource-Policy").as_str() == "same-origin" &&
-        script.contains(api) && script.contains("shimu-playback") && script.contains(feature)
+        !web.Header(headers, message.headers, b"Content-Security-Policy").as_str().contains("blob:") &&
+        script.contains(api) && script.contains(processor) && script.contains(feature)
 }
 
 func monitor() -> bool uses /net:rw {
-    if !binding(b"/monitor.js", "AudioWorkletNode", "--shimu-position") {
+    if !binding(b"/monitor.js", "AudioWorkletNode", "--shimu-position", "shimu-playback") {
         return false
     }
-    if !binding(b"/processor.js", "registerProcessor", "processorOptions") {
+    if !binding(b"/processor.js", "registerProcessor", "processorOptions", "shimu-playback") {
+        return false
+    }
+    if !binding(b"/record.js", "getUserMedia", "isTrusted", "shimu-capture") ||
+        !binding(b"/capture.js", "registerProcessor", "setInt16", "shimu-capture") {
         return false
     }
     if !send(b"/playback.wasm", b"", 200) || body().len < 8 || !text.Equal(body()[..8], b"\x00asm\x01\x00\x00\x00") {
