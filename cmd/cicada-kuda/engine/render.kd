@@ -131,19 +131,22 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
         }
         if kind == 24 || kind == 27 { voices.PianoSustain(schedule.PianoSustain(track)) }
     }
-    var level = -6.0
-    if schedule.HasLevel(track) {
-        level = schedule.Level(track)
-    }
-    let amplitude = math.PowF64(10.0, level / 20.0)
-    let angle = (schedule.Pan(track) + 1.0) * 3.141592653589793 / 4.0
-    let gl = (amplitude * math.CosRadiansF64(angle)) as f32
-    let gr = (amplitude * math.SinRadiansF64(angle)) as f32
     if base == 0 {
+        var level = -6.0
+        if schedule.HasLevel(track) {
+            level = schedule.Level(track)
+        }
+        let amplitude = math.PowF64(10.0, level / 20.0)
+        let angle = (schedule.Pan(track) + 1.0) * 3.141592653589793 / 4.0
+        let gl = (amplitude * math.CosRadiansF64(angle)) as f32
+        let gr = (amplitude * math.SinRadiansF64(angle)) as f32
         faders[track] = Fader.{
             Left: gl, Right: gr, TargetLeft: gl, TargetRight: gr,
             Pan: schedule.Pan(track) as f32, Level: level as f32,
         }
+    }
+    if kind == schedule.AudioTrack && muted_destination(track) {
+        return true
     }
     let fader = &mut faders[track]
     let count = schedule.Count(track)

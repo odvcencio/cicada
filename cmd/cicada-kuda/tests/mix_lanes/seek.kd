@@ -235,7 +235,57 @@ func mixed_intro(tempo: str, rate: u32) -> bool {
     return true
 }
 
+// A silent output must not silence a track used by another detector.
+// The dry target stays below the compressor threshold on its own.
+func muted_detectors() -> bool {
+    let key = "pan = 1 out = sfx"
+    let target = "pan = -1 clip_parts = \"0:10\""
+    if !load(48000, "bus sfx { mute = on }", key, target) || !render(48000) {
+        return false
+    }
+    let dry = 0.125f32 * 0.1f32 * 0.7079457843841379f32
+    if sample(128, 0) != dry || sample(128, 1) != 0.0 {
+        return false
+    }
+    let bus = "bus sfx { mute = on } fx d comp { sidechain = a threshold = -36dB ratio = 4 attack = 1ms makeup = 0dB } bus music { insert = d }"
+    let track = "bus sfx { mute = on } fx d comp { sidechain = a threshold = -36dB ratio = 4 attack = 1ms makeup = 0dB }"
+    let settings: [2]str = [bus, track]
+    let targets: [2]str = [target, "pan = -1 clip_parts = \"0:10\" insert = d"]
+    for i in 0..2 {
+        if !load(48000, settings[i], key, targets[i]) || !render(48000) {
+            return false
+        }
+        let ducked = sample(128, 0)
+        if ducked <= 0.0 || ducked >= dry * 0.5 || sample(128, 1) != 0.0 {
+            return false
+        }
+    }
+    // Reverse the routing. A muted music track raises an audible SFX
+    // track through an envelope follower after the first control tick.
+    if !load(48000, "bus music { mute = on }", "pan = 1", "out = sfx pan = -1") || !render(48000) {
+        return false
+    }
+    if sample(128, 0) != 0.125 || sample(128, 1) != 0.0 {
+        return false
+    }
+    let follower = "bus music { mute = on } envelope detector { source = a attack = 0ms release = 0ms } mod detector -> b.level depth = 12dB"
+    if !load(48000, follower, "pan = 1", "out = sfx pan = -1") || !render(48000) {
+        return false
+    }
+    if sample(0, 0) != 0.125 || sample(65537, 0) <= 0.125 || sample(65537, 1) != 0.0 {
+        return false
+    }
+    engine.ResetRange()
+    let b = engine.MonitorBlock.{ Stream: 91, Start: 65537, End: 66561, First: true, Gain: engine.FollowLane }
+    let pos = 44 + b.Start * 8
+    var got: [8192]u8
+    return engine.PullMonitor(&b, got[..]) == 200 && text.Equal(got[..], output[pos..pos + got.len])
+}
+
 func seek_cases() -> bool {
+    if !muted_detectors() {
+        return false
+    }
     if !mixed_intro("150", 48000) || !mixed_intro("200", 44100) {
         return false
     }

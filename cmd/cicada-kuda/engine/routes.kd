@@ -118,6 +118,25 @@ func reset_buses(rate: u32) {
     }
 }
 
+// A muted output can still feed a send, detector or envelope follower.
+// Only drop a dry take when its sole destination stays muted for the mix.
+func muted_destination(track: usize) -> bool {
+    if (!music_mute && !sfx_mute) || schedule.HasKeys() || music_stage.Kind != 0 {
+        return false
+    }
+    if schedule.InsertCount(track) != 0 || schedule.ControlCount(track) != 0 || schedule.HasModulation() {
+        return false
+    }
+    let route = schedule.Route(track)
+    if route.Group != 0 || route.Count != 0 || schedule.SendControlCount(track) != 0 {
+        return false
+    }
+    if route.Sfx {
+        return sfx_mute
+    }
+    return music_mute
+}
+
 func align_tracks(track: usize, latency: usize) {
     let route = schedule.Route(track)
     reset_sends(track, &route)

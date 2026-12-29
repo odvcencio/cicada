@@ -224,7 +224,10 @@ You can move the fader while Studio exports a WAV or renders a headphone
 mix. Fader moves stay out of the download. On Linux and Windows you can
 listen to a selection while a longer WAV downloads. After Play or a seek,
 Shimu aims to fetch audio about 53 ms ahead of playback. It then adjusts
-the queue between 40 and 64 ms. The saved mix plays until live audio is ready.
+the queue between 40 and 64 ms. When a late timer or a slow response
+uses 12 ms of that lead, Shimu requests the next block earlier. It
+returns to the shorter queue over about two seconds of steady playback.
+The saved mix plays until live audio is ready.
 
 Only one live stream can run at a time. If another tab takes over,
 re-enable **Live monitor**. Use **Stop monitor** to return to the saved
