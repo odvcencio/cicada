@@ -49,32 +49,46 @@ struct State {
     Down: usize,
 }
 
+@banked
 var patch: Params
 
+@banked
 var v: State
 
+@banked
 var coeff: [43]f64
 
+@banked
 var up: [86]f64
 
+@banked
 var down: [86]f64
 
+@banked
 var diode: [5]f64
 
+@banked
 var ladder: [5]f64
 
+@banked
 var src: [128]f64
 
+@banked
 var internal: [256]f64
 
+@banked
 var cutoff: [128]f64
 
+@banked
 var resonance: [128]f64
 
+@banked
 var model: [128]f64
 
+@banked
 var savage: [128]f64
 
+@banked
 var gain: [128]f64
 
 func calibration(index: usize) -> f64 {

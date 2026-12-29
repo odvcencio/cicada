@@ -112,6 +112,10 @@ func SetAudition(ref: Audition) {
     reference_gain[0] = keyframes.Point.{ Value: ref.Level }
 }
 
+func InAudition() -> bool {
+    return audition.Active
+}
+
 func CanAudition(lane: usize) -> bool {
     return valid_lane(lane)
 }

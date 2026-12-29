@@ -10,6 +10,7 @@ struct Snapshot {
     ladder: [5]f64,
 }
 
+@banked
 var saved: [32]Snapshot
 
 func Save(slot: usize) {

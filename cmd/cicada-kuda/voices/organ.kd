@@ -20,12 +20,16 @@ struct organ_track {
     Drum: [2048]f32,
 }
 
+@banked
 var organ_banks: [4]organ_bank
 
+@banked
 var organ_keys: [88]voicesdsp.OrganKey
 
+@banked
 var organ: organ_track
 
+@banked
 var organ_saved: [32]organ_track
 
 func is_organ(kind: u32) -> bool {

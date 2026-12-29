@@ -8,12 +8,14 @@ import (
     sendfxdsp
 )
 
+@banked
 var room_next: usize
 
 // Share a bounded arena across returns and inserts. At 96 kHz a Studio
 // room needs 42,024 front samples, 171,880 bank samples and 28,832
 // grain samples. A classic room needs less. Each processor takes only
 // its own span, up to seven returns plus four insert processors.
+@banked
 var room_data: [2670096]f64
 
 func prepare_room(s: &mut InsertState, p: &schedule.Insert, rate: u32) {

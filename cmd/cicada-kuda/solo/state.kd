@@ -18,20 +18,28 @@ struct Instrument {
     Seed: u32,
 }
 
+@banked
 var tracks: [32]Instrument
 
+@banked
 var controls: [32]solodsp.Controls
 
+@banked
 var chambers: [32]solodsp.Chamber
 
+@banked
 var rooms: [32][128]f64
 
+@banked
 var voices: [32][8]solodsp.Voice
 
+@banked
 var orders: [32][8]u64
 
+@banked
 var sine: [2049]f64
 
+@banked
 var built: bool
 
 const tau: f64 = 6.283185307179586

@@ -235,43 +235,34 @@ func score_request(fd: i32, listener: &mut studio.Listener, session: &mut Sessio
         mix_page(fd, basename(session.Path))
         return
     }
-    // The listener serves only immutable assets during a stream. Restore
+    // Temporary previews use the saved renderer. Always restore
     // the mix and invalidate temporary renders even if a client disconnects.
     let main_mix = schedule.CurrentMix()
     if span.Monitor.Cue {
         schedule.SetMix(span.Monitor)
-        engine.ResetRange()
+        engine.ResetPlayback()
     }
     if span.Reference.Active {
         schedule.SetAudition(span.Reference)
-        engine.ResetRange()
+        engine.ResetPlayback()
     }
     defer finish_preview(span.Monitor.Cue, span.Reference.Active, main_mix)
     let opts = engine.Defaults()
     var at = span.first
     while at < span.end {
         var count = span.end - at
-        // Flush the opening PCM block before rendering the rest of the page.
-        if at == span.first && (span.Playback || span.Stop > 0) && count > 16384 {
-            count = 16384
-        } else if count > 65536 {
-            count = 65536
+        if count > result.len {
+            count = result.len
         }
-        var n = 0usize
-        if span.Stop > 0 {
-            n = engine.ReadWindow(&opts, span.Start, span.Stop, at, result[..count])
-        } else if span.Playback {
-            n = engine.ReadPlayback(&opts, at, result[..count])
-        } else {
-            n = engine.ReadRange(&opts, at, result[..count])
+        let turn = engine.ReadTurn(&opts, span.Start, span.Stop, span.Playback, at, result[..count])
+        if turn.Pending {
+            studio.ServeMonitor(listener, &session.File, &span, &main_mix)
+            continue
         }
-        if n == 0 || !studio.Send(fd, result[..n]) {
+        if turn.Size == 0 || !studio.SendAudio(fd, result[..turn.Size], listener, &session.File, &span, &main_mix) {
             return
         }
-        at += n
-        if at < span.end {
-            studio.ServeAssets(listener)
-        }
+        at += turn.Size
     }
 }
 
@@ -283,7 +274,7 @@ func finish_preview(cue: bool, audition: bool, mix: schedule.Mix) {
         schedule.SetAudition(schedule.Audition.{  })
     }
     if cue || audition {
-        engine.ResetRange()
+        engine.ResetPlayback()
     }
 }
 
@@ -305,7 +296,7 @@ func open_score(data: []u8, path: str, port: u16, write: bool) -> i32 uses /net:
     }
     defer net.close(listener.Fd)
     while true {
-        let client = studio.NextClient(&mut listener)
+        let client = studio.ScoreClient(&mut listener, session.File.Size != 0)
         if client.err != 0 {
             return client.err
         }

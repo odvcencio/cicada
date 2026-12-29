@@ -62,6 +62,7 @@ struct Bow {
     gate: bool,
 }
 
+@banked
 var bows: [256]Bow
 
 func bow_init(s: &mut Section, index: usize) {

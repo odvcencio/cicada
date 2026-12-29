@@ -1,0 +1,164 @@
+// Both render banks may reuse history from the unmodified score. Only
+// direct PCM tracks with fixed strip settings and absolute gain curves
+// have no extra channel state. Other signal paths use ordinary replay.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    effectsdsp
+    mixingdsp
+)
+
+const SeekInterval: usize = 8192
+
+struct SeekHistory {
+    Drive: DriveStage,
+    Compressor: effectsdsp.CompState,
+    Character: effectsdsp.StudioState,
+    Rms: [960]f64,
+    Faders: [32]Fader,
+    Limiter: mixingdsp.LimiterState,
+    Left: [145]f32,
+    Right: [145]f32,
+    Times: [145]i64,
+    Peaks: [145]f64,
+}
+
+struct SeekPlan {
+    Epoch: u64,
+    Drive: usize,
+    Comp: usize,
+    Target: usize,
+    Enabled: bool,
+}
+
+@banked
+var seek_plan: SeekPlan
+
+// Keep the index separate. Invalidating a score touches just the frame
+// numbers. Publish the new frame after copying the complete state.
+var seek_saved: [1024]SeekHistory
+
+var seek_frames: [1024]usize
+
+var seek_epoch: u64
+
+var seek_rate: u32
+
+var seek_mutes: u32
+
+func clear_seek_cache() {
+    seek_epoch += 1
+    for i in 0..seek_frames.len {
+        seek_frames[i] = 0
+    }
+}
+
+func plan_seek(opts: &Options) {
+    seek_plan = SeekPlan.{  }
+    if fx_fault || schedule.InCue() || schedule.InAudition() || schedule.MasterCount() > 2 {
+        return
+    }
+    let prefix = seek_prefix(opts, 0)
+    if !prefix.Supported {
+        return
+    }
+    var muted = 0u32
+    for track in 0..schedule.Tracks() {
+        if schedule.InsertCount(track) != 0 {
+            return
+        }
+        if schedule.Muted(track) {
+            muted |= 1u32 << (track as u32)
+        }
+    }
+    // One-based slots allow either order and either processor alone.
+    for i in 0..schedule.MasterCount() {
+        let kind = master_stages[i].Kind
+        if kind == schedule.Drive && seek_plan.Drive == 0 {
+            seek_plan.Drive = i + 1
+        } else if kind == schedule.Comp && seek_plan.Comp == 0 {
+            seek_plan.Comp = i + 1
+        } else {
+            return
+        }
+    }
+    if seek_rate != opts.Rate || seek_mutes != muted {
+        clear_seek_cache()
+        seek_rate = opts.Rate
+        seek_mutes = muted
+    }
+    seek_plan.Epoch = seek_epoch
+    seek_plan.Enabled = true
+}
+
+func capture_seek(frame: usize) {
+    if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch || monitor.active || frame < SeekInterval {
+        return
+    }
+    let key = frame / SeekInterval
+    let slot = key % seek_frames.len
+    let existing = seek_frames[slot]
+    if existing / SeekInterval == key && existing <= frame {
+        return
+    }
+    let s = &mut seek_saved[slot]
+    if seek_plan.Drive != 0 {
+        s.Drive = master_stages[seek_plan.Drive - 1].Drive
+    }
+    if seek_plan.Comp != 0 {
+        let c = &master_stages[seek_plan.Comp - 1]
+        s.Compressor = c.Detector
+        s.Character = c.StudioDetector
+        if c.RmsLen != 0 {
+            s.Rms = c.Rms
+        }
+    }
+    s.Faders = faders
+    s.Limiter = limiter
+    s.Left = ring_l
+    s.Right = ring_r
+    s.Times = times
+    s.Peaks = peaks
+    seek_frames[slot] = frame
+}
+
+// Restore once per requested seek. PCM dither belongs to the destination
+// encoding, so the caller jumps those streams independently by distance.
+func restore_seek(at: usize, stop: usize) -> usize {
+    if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch || seek_plan.Target == stop || monitor.active {
+        return at
+    }
+    seek_plan.Target = stop
+    var frame = at
+    var slot = 0usize
+    for i in 0..seek_frames.len {
+        let candidate = seek_frames[i]
+        if candidate > frame && candidate <= stop {
+            frame = candidate
+            slot = i
+        }
+    }
+    if frame == at {
+        return at
+    }
+    let s = &seek_saved[slot]
+    if seek_plan.Drive != 0 {
+        master_stages[seek_plan.Drive - 1].Drive = s.Drive
+    }
+    if seek_plan.Comp != 0 {
+        let c = &mut master_stages[seek_plan.Comp - 1]
+        c.Detector = s.Compressor
+        c.StudioDetector = s.Character
+        if c.RmsLen != 0 {
+            c.Rms = s.Rms
+        }
+    }
+    faders = s.Faders
+    limiter = s.Limiter
+    ring_l = s.Left
+    ring_r = s.Right
+    times = s.Times
+    peaks = s.Peaks
+    return frame
+}

@@ -120,6 +120,7 @@ struct Line {
     Active: bool,
 }
 
+@banked
 var line: Line
 
 func mix64(input: u64) -> u64 {

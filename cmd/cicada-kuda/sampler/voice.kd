@@ -61,6 +61,7 @@ struct player {
     Down: bool,
 }
 
+@banked
 var players: [32]player
 
 func clear_players() {
@@ -68,6 +69,7 @@ func clear_players() {
         players[i].Rate = 0
         kits[i].Count = 0
         for j in 0..11 {
+            kit_banks[i][j] = 0
             kits[i].Lanes[j] = kit_lane.{  }
         }
     }

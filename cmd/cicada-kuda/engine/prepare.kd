@@ -1,0 +1,46 @@
+// The listener may spend one render turn preparing the seek index while
+// its socket is idle. Stop at the bounds of the index, even on long takes.
+// Live pulls have their own DSP bank and can interrupt between turns.
+pkg cicada.engine
+
+import cicada.schedule
+
+var prepared_input: usize
+
+var prepared_score: bool
+
+func PrepareSeek() -> bool {
+    if prepared_score {
+        return false
+    }
+    var opts = Defaults()
+    var stop = schedule.Frames() + opts.Tail
+    if stop > SeekInterval * seek_frames.len {
+        stop = SeekInterval * seek_frames.len
+    }
+    if stop <= SeekInterval || schedule.Tracks() == 0 || schedule.Kind(0) != schedule.AudioTrack {
+        prepared_score = true
+        return false
+    }
+    if reader.pos != 0 {
+        if !same_options(&opts) || reader.frame >= stop - 1 || !seek_plan.Enabled {
+            prepared_score = true
+            return false
+        }
+        // Reuse an interrupted playback cursor. The page bytes remain
+        // available, but the reader no longer owns the instrument state.
+        prepared_input = reader.frame
+        reader.pos = 0
+    } else if prepared_input == 0 {
+        begin(&opts)
+    }
+    if !seek_plan.Enabled || seek_plan.Epoch != seek_epoch {
+        prepared_score = true
+        return false
+    }
+    opts.Dither = false
+    let at = seek_step(&opts, prepared_input, stop - 1, TurnFrames)
+    prepared_score = at <= prepared_input || at >= stop - 1
+    prepared_input = at
+    return !prepared_score
+}

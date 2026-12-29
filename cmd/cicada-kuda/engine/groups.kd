@@ -11,8 +11,10 @@ struct GroupRoute {
     Latency: usize,
 }
 
+@banked
 var group_mix: [8]GroupRoute
 
+@banked
 var group_stages: [64]InsertState
 
 var group_l: [531968]f32
@@ -20,6 +22,7 @@ var group_l: [531968]f32
 var group_r: [531968]f32
 
 // Each of 32 tracks may have a direct output and eight unique aux sends.
+@banked
 var group_alignment: [288]Alignment
 
 func reset_groups(rate: u32) {

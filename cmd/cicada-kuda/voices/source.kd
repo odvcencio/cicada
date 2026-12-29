@@ -7,12 +7,16 @@ import (
     lib.math
 )
 
+@banked
 var grain_bank: grainsdsp.GrainBank
 
+@banked
 var grain_ready: [12]bool
 
+@banked
 var grain_window: bool
 
+@banked
 var period: [32768]f64
 
 func grain_seed(value: u64) -> u64 {

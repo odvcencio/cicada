@@ -220,13 +220,13 @@ normal playback speed. It renders up to 1,024 frames at a time, about
 monitor a passage of any length. Audio already queued, effects with
 lookahead and your output device all add delay.
 
-Playback uses the saved mix while the renderer catches up after a seek.
-Starting late in a score can take longer because Studio must rebuild
-the instrument and effect state. Only one live stream owns the renderer
-at a time. If another tab takes over, re-enable **Live monitor**. Use
-**Stop monitor** to return to the saved mix. Changing the playback
-source or starting an audio recording also stops live monitoring.
-Monitoring fader moves needs no microphone.
+You can move the fader while Studio exports a WAV or renders a headphone
+mix. The download keeps the saved settings. Shimu targets 32 to 64 ms of
+queued audio and keeps the saved mix available while live playback catches
+up after a seek. Only one live stream can run at a time. If another tab
+takes over, re-enable **Live monitor**. Use **Stop monitor** to return to
+the saved mix. Changing the playback source or starting an audio recording
+also stops live monitoring. Monitoring fader moves needs no microphone.
 
 The recorder uses the player's position plus the selection start.
 A pass accepts up to 2,048 fader readings. Studio simplifies each interval
@@ -742,7 +742,10 @@ Each block contains 1 to 1,024 frames. Use 0 through 200 for a whole
 percentage or 201 for the saved curve. Choose a positive 32-bit stream
 number. Continue with `first=0` and the previous exclusive end as the
 next start. On seek or a displaced stream, start again with `first=1`.
-A stale revision or mismatched continuation returns 409.
+A stale revision or mismatched continuation returns 409. An export, cue
+preview or byte range request can run between pulls without restarting
+the stream. An edit or mixer change requires the current revision and a
+new first block.
 
 For a fixed reference, `/audition.wav?r=2&start=0&end=96000&lane=0&gain=100`
 accepts a range up to 5,760,000 frames and a gain of 0, 100 or 200.
@@ -875,15 +878,27 @@ An empty `audio` track is silent. Each audio track can play one
 unsupported clip placements and instruments. Run `check`
 before exporting.
 
-Studio serves audio on demand up to the RIFF file size limit. The player
-can receive the first 4,096-frame block while the renderer finishes the
-opening page. Between WAV blocks Studio can serve the six embedded audio
-assets, so you can start recording during playback. Edits and other score
-requests stay in order until the WAV finishes. Studio caches four encoded
-pages. A distant seek can take time because the renderer needs earlier
-instrument and effect state.
-Uncached backward seeks replay from the start. Large CLI exports stream
-in 65536-frame blocks.
+Studio serves audio up to the RIFF file size limit. It checks for live
+monitor requests and audio assets between render steps of up to 2,048
+input frames and while a download waits for its reader. Other WAV requests
+and edits wait their turn. Large CLI exports stream in 65,536-frame blocks.
+
+### Seeking through long recordings
+
+Studio can jump directly through silence and through dry recordings when
+the track and bus levels prove that the limiter stayed below its ceiling.
+This includes pre- and post-fader sends to groups without effects.
+
+For eligible recordings with gain curves, a master drive or a compressor,
+Studio saves effect and limiter history as it renders and while the listener
+is idle. It keeps up to 1,024 checkpoints spaced 8,192 frames apart, about
+175 seconds at 48 kHz. Changing the score, samples or mixer invalidates the
+history. Live fader moves and temporary headphone mixes never enter it.
+
+The first jump can take longer if the effect history is still being built.
+Synthesized instruments and routing with additional state may need to
+process the entire preceding passage. Studio keeps the original timing,
+effects and dither when it does this.
 
 ## Check playback
 

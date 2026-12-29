@@ -47,10 +47,13 @@ struct StringVoice {
     Noise: u32,
 }
 
+@banked
 var guitar: StringVoice
 
+@banked
 var guitar_saved: [32]StringVoice
 
+@banked
 var guitar_taps: [43]f64
 
 func targets() {

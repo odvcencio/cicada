@@ -7,8 +7,10 @@ import (
 
 const pi: f64 = 3.141592653589793
 
+@banked
 var bank: analogdsp.Tables
 
+@banked
 var built: bool
 
 func blackman(m: f64) -> f64 {

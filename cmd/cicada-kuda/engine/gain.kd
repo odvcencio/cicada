@@ -7,6 +7,7 @@ import (
     std.keyframes
 )
 
+@banked
 var gain_page: usize
 
 @assert_fact(allocates == none)

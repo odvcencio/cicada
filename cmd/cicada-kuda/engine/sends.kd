@@ -18,6 +18,7 @@ struct SendState {
     Count: usize,
 }
 
+@banked
 var send_states: [32]SendState
 
 func reset_sends(track: usize, route: &schedule.TrackRoute) {

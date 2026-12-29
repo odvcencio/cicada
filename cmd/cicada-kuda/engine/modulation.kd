@@ -6,6 +6,7 @@ import (
     lib.math
 )
 
+@banked
 var base_cutoff: [32]f32
 
 func modulated_track(track: usize, rate: u32, snap: bool, f: &mut Fader) {

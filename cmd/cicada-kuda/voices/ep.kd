@@ -38,8 +38,10 @@ struct ep_track {
     State: voicesdsp.EpState,
 }
 
+@banked
 var ep: ep_track
 
+@banked
 var ep_saved: [32]ep_track
 
 func is_ep(kind: u32) -> bool {

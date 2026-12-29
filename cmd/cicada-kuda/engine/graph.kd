@@ -49,31 +49,73 @@ struct slot {
 
 // Keep the graph program and temporary columns shared across voices.
 // A span ends at the next 256-sample denormal sweep.
+@banked
 var program: [128]schedule.GraphNode
+
+@banked
 var spec: schedule.GraphSpec
+
+@banked
 var slots: [256]slot
+
+@banked
 var states: [256][128]node_state
+
+@banked
 var rings: [256][16384]f32
+
+@banked
 var amps: [256][32]neural.Amp
+
+@banked
 var reeds: [256][32]neural.Reed
 struct signal {
     Samples: [256]f32,
 }
 
+@banked
 var columns: [128]signal
+
+@banked
 var graph_sum: [256]f64
+
+@banked
 var taps: [43]f64
+
+@banked
 var serial: [32]usize
+
+@banked
 var voice_count: usize
+
+@banked
 var spread: bool
+
+@banked
 var glide_alpha: f64
+
+@banked
 var graph_rate: u32
+
+@banked
 var stolen: [32][128]usize
+
+@banked
 var pool_tail: [32]f32
+
+@banked
 var pool_fade: [32]usize
+
+@banked
 var fade_frames: usize
+
+@banked
 var release_frames: usize
+
+@banked
 var tail_frames: usize
+
+@banked
 var quiet_frames: usize
 
 func clear_slot(id: usize, keep_noise: bool) {
@@ -97,11 +139,22 @@ struct graph_motion {
     Target: f32,
 }
 
+@banked
 var motions: [32][8]graph_motion
+
+@banked
 var motion_count: [32]usize
+
+@banked
 var motion_alpha: f32
+
+@banked
 var graph_lines: [8]signal
+
+@banked
 var graph_columns: [128]usize
+
+@banked
 var graph_values: [32][128]f32
 
 func graph_change(track: usize, lane: u32, value: f32) -> bool {

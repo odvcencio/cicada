@@ -10,8 +10,10 @@ import (
 
 // Four independent four-second stereo delays at the maximum sample rate.
 // Each use owns a ring, even when several inserts share a declaration.
+@banked
 var echo_data: [3072016]f64
 
+@banked
 var echo_next: usize
 
 func clear_ring(ring: []mut f64) {

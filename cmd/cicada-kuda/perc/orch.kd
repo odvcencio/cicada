@@ -5,16 +5,22 @@ import (
     percdsp
 )
 
+@banked
 var buses: [32]percdsp.OrchBus
 
+@banked
 var voices: [32][12]percdsp.OrchVoice
 
+@banked
 var strings: [32][12]percdsp.Harp
 
+@banked
 var waveguide: [32][12][8192]f32
 
+@banked
 var sequence: [32][12]u32
 
+@banked
 var keys: [32][12]u8
 
 func pitch(note: u8) -> u8 {

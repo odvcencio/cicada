@@ -8,10 +8,19 @@ import (
 const choir_track: u8 = 1
 const wind_track: u8 = 2
 
+@banked
 var roles: [32]u8
+
+@banked
 var choirs: [32]vocalwinddsp.ChoirState
+
+@banked
 var winds: [32]vocalwinddsp.WindState
+
+@banked
 var sections: [32]vocalwinddsp.ChoirProfile
+
+@banked
 var models: [32]vocalwinddsp.WindProfile
 
 func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {

@@ -17,10 +17,13 @@ struct Instrument {
     Ready: bool,
 }
 
+@banked
 var tracks: [32]Instrument
 
+@banked
 var states: [32]analogdsp.AnalogState
 
+@banked
 var voices: [32][12]analogdsp.AnalogVoice
 
 func random(t: &mut Instrument) -> u32 {

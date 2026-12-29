@@ -23,6 +23,7 @@ struct keyboard_page {
     Delay: [8192]f32,
 }
 
+@banked
 var pages: [32]keyboard_page
 
 @assert_fact(allocates == none)

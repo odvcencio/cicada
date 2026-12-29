@@ -87,6 +87,7 @@ struct Horn {
     gate: bool,
 }
 
+@banked
 var horns: [256]Horn
 
 // Rank a desk in a stable, seeded ordering. Exclude the lead chair

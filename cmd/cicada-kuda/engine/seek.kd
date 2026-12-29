@@ -1,0 +1,307 @@
+// A seek starts with the ordinary reset. Only jump over inputs whose
+// entire contribution to future output is known. Replay everything else.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    cicada.takes
+    lib.math
+    lib.media
+    std.keyframes
+)
+
+// Absolute-frame gain curves are bounded by their highest endpoint.
+func peak_scale(points: []keyframes.Point) -> f64 {
+    if points.len == 0 {
+        return 1.0
+    }
+    var high = 0u32
+    for i in 0..points.len {
+        if points[i].Value > high {
+            high = points[i].Value
+        }
+    }
+    return (high as f64) / 100.0
+}
+
+// The immutable take envelope covers every PCM16 sample, even when
+// comping, trimming or selecting a loop pass. Linear interpolation and
+// punch fades cannot increase its maximum. A decimation filter can.
+func dry_peak(track: usize, rate: u32) -> f64 {
+    let hash = schedule.TakeHash(track)
+    if hash == "" {
+        return 0.0
+    }
+    let peaks = takes.Peaks(hash)
+    let strip = schedule.Strip(track)
+    if peaks.len == 0 || takes.Rate(hash) > rate || strip.Dual {
+        return -1.0
+    }
+    var high = 0u16
+    for i in 0..peaks.len {
+        if peaks[i] > high {
+            high = peaks[i]
+        }
+    }
+    var peak = ((high as f64) / 32768.0) * peak_scale(schedule.ClipParts(track))
+    if strip.Input {
+        peak *= math.abs(strip.Gain as f64)
+    }
+    peak *= peak_scale(schedule.GainPoints(track))
+    if schedule.InCue() {
+        peak *= (schedule.CueLevel(track) as f64) * peak_scale(schedule.CuePoints(track))
+    }
+    return peak
+}
+
+// Use the real pan coefficients and bound each complete path from
+// strip to master. Pre-fader sends branch before pan. SFX bypasses the
+// music trim, and muting the direct path still leaves the sends audible.
+struct PeakPair {
+    Left: f64,
+    Right: f64,
+}
+
+func add_group_bound(sum: &mut PeakPair, group: usize, left: f64, right: f64, gain: f64) {
+    if schedule.Group(group).Mute {
+        return
+    }
+    let scale = gain * peak_scale(schedule.GainPoints(schedule.BusGain(3 + group)))
+    sum.Left += left * scale * math.abs(group_mix[group].FaderL as f64)
+    sum.Right += right * scale * math.abs(group_mix[group].FaderR as f64)
+}
+
+func dry_unlimited(rate: u32) -> bool {
+    var music: PeakPair
+    var sfx: PeakPair
+    for track in 0..schedule.Tracks() {
+        if schedule.Muted(track) {
+            continue
+        }
+        let peak = dry_peak(track, rate)
+        if peak < 0.0 {
+            return false
+        }
+        let left = peak * math.abs(faders[track].Left as f64)
+        let right = peak * math.abs(faders[track].Right as f64)
+        let route = schedule.Route(track)
+        if route.Sfx {
+            sfx.Left += left
+            sfx.Right += right
+        } else if route.Group == 0 {
+            music.Left += left
+            music.Right += right
+        }
+        if route.Group != 0 {
+            add_group_bound(&mut music, route.Group - 1, left, right, 1.0)
+        }
+        for i in 0..route.Count {
+            let group = route.Targets[i] - schedule.GroupTarget
+            let gain = math.abs(route.Gains[i] as f64) * peak_scale(schedule.GainPoints(schedule.SendGain(track, i)))
+            if route.Pre[i] {
+                add_group_bound(&mut music, group, peak, peak, gain)
+            } else {
+                add_group_bound(&mut music, group, left, right, gain)
+            }
+        }
+    }
+    var trim = 0.7079457843841379 * peak_scale(schedule.GainPoints(schedule.BusGain(0)))
+    var fx = peak_scale(schedule.GainPoints(schedule.BusGain(1)))
+    if music_mute {
+        trim = 0.0
+    }
+    if sfx_mute {
+        fx = 0.0
+    }
+    let l = music.Left * trim + sfx.Left * fx
+    let r = music.Right * trim + sfx.Right * fx
+    let master = (master_gain as f64) * peak_scale(schedule.GainPoints(schedule.BusGain(2)))
+    // Cover f32 rounding in up to 32 contributions per group, eight
+    // groups and the gain stages before the limiter.
+    return math.max(l, r) * master * 1.00002 < limiter.Ceiling
+}
+
+// With static controls these processors have zero output and no
+// envelope motion on a silent input. Others need the complete history.
+func silent_stage(s: &InsertState) -> bool {
+    if s.ControlCount != 0 || s.Sidechain != 0 {
+        return false
+    }
+    return s.Kind == schedule.Comp || (s.Kind == schedule.Drive && s.Studio)
+}
+
+struct SeekPrefix {
+    Silent: usize,
+    Dry: bool,
+    Supported: bool,
+}
+
+func seek_prefix(opts: &Options, stop: usize) -> SeekPrefix {
+    if schedule.HasModulation() || schedule.HasKeys() || schedule.ReturnCount() != 0 || schedule.MasterControlCount() != 0 || music_stage.Kind != 0 {
+        return SeekPrefix.{  }
+    }
+    // Stateless groups and SFX are evaluated on the absolute clock.
+    // A delayed group feed would also require its own alignment history.
+    if schedule.GroupCount() != 0 && latency_max != 0 {
+        return SeekPrefix.{  }
+    }
+    for g in 0..schedule.GroupCount() {
+        if schedule.GroupCountStages(g) != 0 {
+            return SeekPrefix.{  }
+        }
+    }
+    var silent = stop
+    var dry = schedule.MasterCount() == 0
+    for i in 0..schedule.MasterCount() {
+        if !silent_stage(&master_stages[i]) {
+            return SeekPrefix.{  }
+        }
+    }
+    for track in 0..schedule.Tracks() {
+        let route = schedule.Route(track)
+        if schedule.Kind(track) != schedule.AudioTrack || schedule.Count(track) != 0 || schedule.ControlCount(track) != 0 || schedule.SendControlCount(track) != 0 || route.Group > schedule.GroupCount() {
+            return SeekPrefix.{  }
+        }
+        for i in 0..route.Count {
+            let id = route.Targets[i]
+            if id < schedule.GroupTarget || id - schedule.GroupTarget >= schedule.GroupCount() {
+                return SeekPrefix.{  }
+            }
+        }
+        for i in 0..schedule.InsertCount(track) {
+            if !silent_stage(&inserts[track * 8 + i]) {
+                return SeekPrefix.{  }
+            }
+            dry = false
+        }
+        if !schedule.Muted(track) && schedule.TakeHash(track) != "" {
+            let start = TakeStart(track, opts.Rate)
+            if start < silent {
+                silent = start
+            }
+        }
+    }
+    return SeekPrefix.{ Silent: silent, Dry: dry, Supported: true }
+}
+
+// After the first 256 silent frames the Studio drive's FIR has drained
+// (43 inputs), and the first subnormal sweep has run. The remaining
+// changing fields are the dry ring, detector window and sweep clocks.
+func advance_silent_stage(s: &mut InsertState, frame: usize) {
+    if s.Kind == schedule.Drive {
+        s.Drive.Studio.Frames = frame as u32
+        s.Drive.Studio.Cursor = (frame % 21) as u32
+    } else {
+        s.Detector.Frames = frame as u32
+        if s.RmsLen > 0 {
+            s.Detector.RmsIndex = (frame % s.RmsLen) as u32
+        }
+    }
+}
+
+func restore_lookahead(opts: &Options, end: usize) -> bool {
+    let count = delay + 1
+    let start = end - count
+    for i in 0..schedule.MasterCount() {
+        advance_silent_stage(&mut master_stages[i], start)
+    }
+    for track in 0..schedule.Tracks() {
+        if !schedule.Muted(track) {
+            for i in 0..schedule.InsertCount(track) {
+                advance_silent_stage(&mut inserts[track * 8 + i], start)
+            }
+            let length = latency_max - aligned[track].Latency
+            if length > 0 {
+                aligned[track].At = start % length
+            }
+        }
+    }
+    // No gain reduction was possible in the skipped prefix. Rebuild
+    // the whole live peak deque and delay ring from real samples.
+    limiter.Position = start as i64
+    limiter.Head = 0
+    limiter.Length = 0
+    return process_page(opts, start, count, false) == count
+}
+
+// A limiter drain contributes output only at the end, never during a
+// seek. Skip only the dither draws belonging to audible output frames.
+func advance_noise(opts: &Options, at: usize, end: usize) {
+    let latency = delay + insert_latency()
+    if !opts.Dither || opts.Bits == 32 || end <= latency {
+        return
+    }
+    var first = at
+    if first < latency {
+        first = latency
+    }
+    var l = media.DitherState.{ state: pcm.Left }
+    var r = media.DitherState.{ state: pcm.Right }
+    media.SkipTPDF(&mut l, (end - first) as u64)
+    media.SkipTPDF(&mut r, (end - first) as u64)
+    pcm.Left = l.state
+    pcm.Right = r.state
+}
+
+// Advance at most one DSP page, returning the next absolute input
+// frame, or zero on failure. A proven jump may cover more than a page.
+func seek_step(opts: &Options, at: usize, stop: usize, limit: usize) -> usize {
+    if at >= stop || limit == 0 {
+        return 0
+    }
+    let saved = restore_seek(at, stop)
+    if saved > at {
+        advance_noise(opts, at, saved)
+        return saved
+    }
+    if at == 0 && stop > BlockSize && limit >= 256 + delay + 1 {
+        let prefix = seek_prefix(opts, stop)
+        if prefix.Dry || prefix.Silent > BlockSize {
+            // Initialize the real faders and any silent processors.
+            if process_page(opts, 0, 256, false) != 256 {
+                return 0
+            }
+            var end = prefix.Silent
+            if prefix.Dry && dry_unlimited(opts.Rate) {
+                end = stop
+            }
+            if end <= BlockSize {
+                end = 256
+            } else if !restore_lookahead(opts, end) {
+                return 0
+            }
+            advance_noise(opts, 0, end)
+            return end
+        }
+    }
+    var n = stop - at
+    if n > PageFrames {
+        n = PageFrames
+    }
+    if n > limit {
+        n = limit
+    }
+    if seek_plan.Enabled {
+        let interval = SeekInterval - at % SeekInterval
+        if n > interval {
+            n = interval
+        }
+    }
+    if process_page(opts, at, n, false) != n {
+        return 0
+    }
+    capture_seek(at + n)
+    advance_noise(opts, at, at + n)
+    return at + n
+}
+
+func seek_input(opts: &Options, at: usize, stop: usize) -> bool {
+    var frame = at
+    while frame < stop {
+        frame = seek_step(opts, frame, stop, PageFrames)
+        if frame == 0 {
+            return false
+        }
+    }
+    return frame == stop
+}

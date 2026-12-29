@@ -10,6 +10,8 @@ import (
 // and a track may share a name because they live in different namespaces.
 var mod_nodes: [32]usize
 var mod_count: usize
+
+@banked
 var mod_values: [32]f32
 
 func ModSource(name: str) -> usize {

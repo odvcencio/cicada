@@ -8,6 +8,7 @@ struct Snapshot {
     sampled: usize,
 }
 
+@banked
 var saved: [32]Snapshot
 
 func Save(slot: usize) {

@@ -21,12 +21,16 @@ struct string_track {
     Pedal: bool,
 }
 
+@banked
 var divider: string_track
 
+@banked
 var strings_saved: [32]string_track
 
+@banked
 var string_steps: [12]u64
 
+@banked
 var string_rate: u32
 
 struct StringPatch {

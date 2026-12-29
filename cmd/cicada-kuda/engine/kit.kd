@@ -18,8 +18,10 @@ struct GraphLane {
     Active: bool,
 }
 
+@banked
 var kit_graphs: [32][11]GraphLane
 
+@banked
 var kit_count: [32]usize
 
 var kit_rows: [11]drums.GraphSpan

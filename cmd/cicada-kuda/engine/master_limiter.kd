@@ -25,8 +25,10 @@ struct PeakLimiter {
     Window: usize,
 }
 
+@banked
 var limiters: [8]PeakLimiter
 
+@banked
 var next_limiter: usize
 
 func studio_peak(s: &mut PeakLimiter, p: &schedule.Insert, rate: u32) {

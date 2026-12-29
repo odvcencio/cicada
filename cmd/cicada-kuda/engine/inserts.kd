@@ -75,6 +75,7 @@ struct InsertState {
     Width: proeffectsdsp.GuardWidth,
 }
 
+@banked
 var inserts: [256]InsertState
 
 func insert_state(p: &schedule.Insert, rate: u32) -> InsertState {

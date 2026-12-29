@@ -183,5 +183,11 @@ func main() -> i32 {
     if !playback_refill() {
         return 9
     }
+    if !seek_cases() {
+        return 10
+    }
+    if !idle_seek() {
+        return 11
+    }
     return 0
 }

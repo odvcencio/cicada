@@ -10,16 +10,22 @@ import (
 
 const N: usize = 4096
 
+@banked
 var tables: [589824]f32
 
+@banked
 var bins: [144]usize
 
+@banked
 var prepared: [144]bool
 
+@banked
 var real: [4096]f64
 
+@banked
 var imag: [4096]f64
 
+@banked
 var bank_rate: u32
 
 func bank(rate: u32) {

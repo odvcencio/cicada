@@ -21,8 +21,10 @@ struct GrainPair {
     Right: [13072]f64,
 }
 
+@banked
 var delay_grains: [4]GrainPair
 
+@banked
 var grain_count: usize
 
 var hann: [1025]f64

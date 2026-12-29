@@ -11,6 +11,7 @@ struct Player {
     Params: pluckeddsp.PluckedParams,
 }
 
+@banked
 var players: [32]Player
 
 func Begin(track: usize, rate: u32, seed: u32, p: &Params) -> bool {

@@ -1,0 +1,216 @@
+// A cold read must reproduce the contiguous render byte for byte. Vary
+// the waveform so a one-frame error in the lookahead ring is visible.
+pkg mixlanetest
+
+import (
+    cicada.engine
+    cicada.schedule
+    cicada.takes
+    kudac
+    shimu.audio.wav
+    std.text
+)
+
+func delayed_take(rate: u32, chain: str, loud: bool) -> bool {
+    let data = input[..44 + 2 * 21347]
+    if !wav.Header(data, 1, 44100) {
+        return false
+    }
+    for i in 0..21347 {
+        var value = (((i * 73 + 657) % 9001) as i32) - 4500
+        if loud && i < 6000 {
+            value = 31750
+        }
+        if !wav.Sample(data[44..], i, value as i16) {
+            return false
+        }
+    }
+    let hash = takes.Store(data)
+    var s = text.NewStringBuilder(source)
+    if hash.len != 64 || !s.Append("cicada 2 tempo 300 ") || !s.Append(chain) {
+        return false
+    }
+    if !s.Append(" track a audio { level = 0dB at = 65537frames pan = -1 take = \"") || !s.Append(hash) {
+        return false
+    }
+    if !s.Append("\" gain_lane = \"0:140 67482:200 87251:90\" clip_parts = \"0:100 10010:50\" } scene s { a = off } song { s*2 }") {
+        return false
+    }
+    let tables = kudac.GrammarTables()
+    let root = kudac.GtsParse(tables, s.Bytes())
+    return root != 0 && schedule.Compile(s.Bytes(), tables, root, rate) && engine.BindTakes()
+}
+
+// Seek into leading silence, across the first sample, and after the hot
+// samples have left the ring but while the limiter is still releasing.
+func compare_monitor() -> bool {
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    let size = engine.Render(output[..], &opts)
+    if size < 44 + 84000 * 8 || sample(67624, 0) == 0.0 {
+        return false
+    }
+    let starts: [4]usize = [65000, 65537, 72291, 80123]
+    var buf: [8192]u8
+    for pos in starts {
+        var block = engine.MonitorBlock.{ Stream: 17, First: true, Start: pos, Gain: engine.FollowLane }
+        for n in 0..2 {
+            block.End = block.Start + 1024
+            let i = 44 + block.Start * 8
+            if engine.PullMonitor(&block, buf[..]) != 200 || !text.Equal(buf[..], output[i..i + buf.len]) {
+                return false
+            }
+            block.First = false
+            block.Start = block.End
+        }
+    }
+    return true
+}
+
+// Dither advances per emitted sample, excluding leading DSP latency.
+// Include a partial PCM frame and test both absolute and bar-relative reads.
+func compare_dither(rate: u32, bits: u32) -> bool {
+    var opts = engine.Options.{ Rate: rate, Bits: bits, Dither: true }
+    let n = engine.Render(output[..], &opts)
+    let stride = (bits / 4) as usize
+    let start = engine.TakeStart(0, rate)
+    var data: [4097]u8
+    let first = 44 + (start + 8834) * stride + 1
+    if n < first + data.len {
+        return false
+    }
+    // Keep the dry checkpoints from the full render but discard the
+    // encoded pages. Read inside the final limiter delay, then start
+    // before the drive and limiter drain and continue into the trailer.
+    let tails: [2]usize = [3, 257]
+    for frames in tails {
+        let offset = n - 24 - frames * stride + 1
+        let dst = data[..n - offset]
+        engine.ResetPlayback()
+        if engine.ReadRange(&opts, offset, dst) != dst.len || !text.Equal(dst, output[offset..n]) {
+            return false
+        }
+    }
+    engine.ResetRange()
+    if engine.ReadRange(&opts, first, data[..]) != data.len || !text.Equal(data[..], output[first..first + data.len]) {
+        return false
+    }
+    opts.From = 1
+    engine.ResetRange()
+    let relative = first - schedule.BarFrame(1) * stride
+    return engine.ReadRange(&opts, relative, data[..]) == data.len && text.Equal(data[..], output[first..first + data.len])
+}
+
+// Use identical geometry and non-constant gains across requests. A dry
+// page and repeated seeks can share history. Live changes and temporary
+// references must never populate a checkpoint for the saved score.
+func seek_history(chain: str) -> bool {
+    let left = "pan = -1 gain_lane = \"0:40 65536:165 88000:55\""
+    let right = "pan = 1 gain_lane = \"0:140 52688:60 96000:120\""
+    if !load(48000, chain, left, right) || !render(48000) {
+        return false
+    }
+    var got: [8192]u8
+    let starts: [4]usize = [65536, 81392, 79150, 81920]
+    for at in starts {
+        let req = engine.MonitorBlock.{ Stream: 71, First: true, Start: at, End: at + 1024, Gain: engine.FollowLane }
+        let pos = 44 + at * 8
+        if engine.PullMonitor(&req, got[..]) != 200 || !text.Equal(got[..], output[pos..pos + got.len]) {
+            return false
+        }
+    }
+    engine.ResetRange()
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    let offset = 44 + 65536 * 8
+    schedule.SetAudition(schedule.Audition.{ Active: true, Lane: 0, Level: 0 })
+    let n = engine.ReadRange(&opts, offset, got[..])
+    schedule.SetAudition(schedule.Audition.{  })
+    engine.ResetPlayback()
+    if n != got.len || text.Equal(got[..], output[offset..offset + got.len]) {
+        return false
+    }
+    var req = engine.MonitorBlock.{ Stream: 72, First: true, Start: 65536, End: 66560, Gain: engine.FollowLane }
+    if engine.PullMonitor(&req, got[..]) != 200 || !text.Equal(got[..], output[offset..offset + got.len]) {
+        return false
+    }
+    schedule.SetMix(schedule.Mix.{ Mutes: 3 })
+    engine.ResetRange()
+    let status = engine.PullMonitor(&req, got[..])
+    schedule.SetMix(schedule.Mix.{  })
+    engine.ResetRange()
+    var silence: [8192]u8
+    return status == 200 && text.Equal(got[..], silence[..])
+}
+
+// The take drops from 0.5 to 0.125 well before the seek. On a hot
+// route the discarded peak still determines the limiter release, even
+// though all samples now in the lookahead ring are below the ceiling.
+func routed_seek(buses: str, route: str, hot: bool) -> bool {
+    var buf: [256]u8
+    var track = text.NewStringBuilder(buf)
+    if !track.Append(route) || !track.Append(" gain_lane = \"0:200\" clip_parts = \"0:200 64000:50\"") {
+        return false
+    }
+    if !load(48000, buses, track.Bytes().as_str(), "") || !render(48000) {
+        return false
+    }
+    let start = 65537usize
+    if hot {
+        if sample(63000, 0) < 0.96 || sample(start, 0) <= 0.0 || sample(start, 0) >= sample(85000, 0) {
+            return false
+        }
+    } else if sample(start, 0) != 0.125f32 * 0.7079457843841379f32 {
+        return false
+    }
+    let block = engine.MonitorBlock.{ Stream: 84, First: true, Start: start, End: start + 1024, Gain: engine.FollowLane }
+    let offset = 44 + start * 8
+    var got: [8192]u8
+    engine.ResetRange()
+    if engine.PullMonitor(&block, got[..]) != 200 || !text.Equal(got[..], output[offset..offset + got.len]) {
+        return false
+    }
+    engine.ResetRange()
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    return engine.ReadRange(&opts, offset + 1, got[..]) == got.len && text.Equal(got[..], output[offset + 1..offset + 1 + got.len])
+}
+
+func seek_routes() -> bool {
+    if !routed_seek("bus aux { pan = -1 }", "pan = -1 out = aux", false) {
+        return false
+    }
+    if !routed_seek("bus aux { pan = -1 level = 6dB } master { level = 6dB }", "pan = -1 out = aux", true) {
+        return false
+    }
+    if !routed_seek("bus sfx { gain_lane = \"0:200\" }", "pan = -1 out = sfx", true) {
+        return false
+    }
+    // The aux gets the full pre-fader left signal despite the track
+    // panning hard right and muting the SFX output it feeds directly.
+    if !routed_seek("bus sfx { mute = on } bus aux { pan = -1 level = 6dB }", "pan = 1 out = sfx send aux = 1 pre send_lane = \"aux 0:200\"", true) {
+        return false
+    }
+    // Dry and post-fader paths add before the music bus attenuation.
+    return routed_seek("bus aux { pan = -1 level = 6dB }", "pan = -0.5 send aux = 1", true)
+}
+
+func seek_cases() -> bool {
+    if !seek_routes() {
+        return false
+    }
+    if !delayed_take(48000, "", false) || !compare_monitor() || !compare_dither(48000, 24) {
+        return false
+    }
+    if !delayed_take(48000, "", true) || !compare_monitor() || !compare_dither(48000, 16) {
+        return false
+    }
+    let chain = "fx d drive { mode = console gain = 12dB bias = 0.2 } fx c comp { character = opto detect = rms } master { insert = d -> c }"
+    if !seek_history(chain) {
+        return false
+    }
+    if !delayed_take(48000, chain, false) || !compare_monitor() || !compare_dither(48000, 24) {
+        return false
+    }
+    if !delayed_take(44100, chain, false) || !compare_dither(44100, 16) {
+        return false
+    }
+    return delayed_take(96000, "", false) && compare_dither(96000, 24)
+}

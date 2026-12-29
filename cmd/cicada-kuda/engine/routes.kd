@@ -15,14 +15,19 @@ struct Alignment {
     At: usize,
 }
 
+@banked
 var fx_rate: u32
 
+@banked
 var fx_fault: bool
 
+@banked
 var latency_max: usize
 
+@banked
 var master_latency: usize
 
+@banked
 var aligned: [32]Alignment
 
 // Each physical return owns a full stereo page, including latency drain.
@@ -38,28 +43,40 @@ var key_l: [66496]f32
 
 var key_r: [66496]f32
 
+@banked
 var return_stages: [8]InsertState
 
+@banked
 var master_stages: [8]InsertState
 
+@banked
 var music_stage: InsertState
 
+@banked
 var has_sfx: bool
 
+@banked
 var sfx_mute: bool
 
+@banked
 var music_mute: bool
 
+@banked
 var master_gain: f32
 
+@banked
 var master_target: f32
 
+@banked
 var master_smooth: f32
 
+@banked
 var master_frame: usize
 
+@banked
 var master_next: usize
 
+@banked
 var master_muted: bool
 
 func reset_buses(rate: u32) {

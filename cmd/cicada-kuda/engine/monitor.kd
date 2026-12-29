@@ -1,5 +1,3 @@
-// Studio owns one renderer. Keep the instruments, inserts and limiter
-// running between pulls without changing a score or its automation.
 pkg cicada.engine
 
 import (
@@ -65,9 +63,6 @@ func monitor_gain(points: []keyframes.Point, clock: usize, latency: usize, curso
 }
 
 func monitor_begin(block: &MonitorBlock, opts: &Options) -> bool {
-    // The ordinary PCM page cache is still valid. Only its instrument
-    // cursor is displaced. Browsers often repeat a cached media probe.
-    reader.pos = 0
     monitor = MonitorCursor.{  }
     monitor.stream = block.Stream
     monitor.lane = block.Lane
@@ -82,16 +77,10 @@ func monitor_begin(block: &MonitorBlock, opts: &Options) -> bool {
     // Advance once from the start for a seek. The opening page must
     // produce at least one output frame after the lookahead is removed.
     if block.Start > delay + insert_latency() {
-        while monitor.input < block.Start {
-            var count = block.Start - monitor.input
-            if count > PageFrames {
-                count = PageFrames
-            }
-            if page(discarded[..], opts, monitor.input, count, false) == 0 {
-                return false
-            }
-            monitor.input += count
+        if !seek_input(opts, 0, block.Start) {
+            return false
         }
+        monitor.input = block.Start
     }
     return true
 }
@@ -149,21 +138,22 @@ func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
     if block.Stream == 0 || !schedule.CanAudition(block.Lane) || block.Gain > FollowLane || block.Start >= block.End || block.End > total || block.End - block.Start > 1024 || dst.len < (block.End - block.Start) * 8 {
         return 400
     }
-    if block.First {
-        reserve_playback(&opts, block.Start, total)
-    }
+    // The listener serializes switches. Leave the saved render's
+    // instruments, buses and noise streams exactly where they were.
+    storage.select_bank(true)
+    defer storage.select_bank(false)
     opts.Bits = 32
     opts.Dither = false
     if block.First {
         if !monitor_begin(block, &opts) {
-            ResetRange()
+            monitor = MonitorCursor.{  }
             return 500
         }
     } else if block.Stream != monitor.stream || block.Lane != monitor.lane || block.Start != monitor.output {
         return 409
     }
     if !monitor_render(block, &opts, total, dst) {
-        ResetRange()
+        monitor = MonitorCursor.{  }
         return 500
     }
     monitor.output = block.End

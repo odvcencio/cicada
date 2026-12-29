@@ -12,6 +12,8 @@ var wave: [5472068]u8
 
 var chunk: [65536]u8
 
+var reference: [8192]u8
+
 func send(fd: i32, data: []u8) -> bool uses /net:rw {
     let n = net.write_timeout(fd, data, 2000)
     return n.err == 0 && n.val == data.len
@@ -19,7 +21,7 @@ func send(fd: i32, data: []u8) -> bool uses /net:rw {
 
 // Leave the final blank line to the caller to control request order.
 func begin(fd: i32, host: str, path: []u8) -> bool uses /net:rw {
-    var req: [128]u8
+    var req: [160]u8
     var n = text.Put(req[..], 0, b"GET ")
     n = text.Put(req[..], n, path)
     n = text.Put(req[..], n, b" HTTP/1.1\r\nHost: ")
@@ -28,47 +30,88 @@ func begin(fd: i32, host: str, path: []u8) -> bool uses /net:rw {
     return n <= req.len && send(fd, req[..n])
 }
 
-func response(fd: i32, mime: str) -> str uses /net:rw {
+func response(fd: i32, status: usize, mime: str) -> []u8 uses /net:rw {
     var have = 0usize
     while have < chunk.len {
         let n = net.read_timeout(fd, chunk[have..], 10000)
         if n.err != 0 || n.val == 0 {
-            return ""
+            return b""
         }
         have += n.val
         let msg = web.Parse(chunk[..have], false)
         if msg.state == 0 {
             continue
         }
-        if msg.state != 1 || msg.status != 200 || msg.chunked || msg.used != have || web.Header(chunk[..have], msg.headers, b"Content-Type").as_str() != mime {
-            return ""
+        if msg.state != 1 || msg.status != status || msg.chunked || msg.used != have || web.Header(chunk[..have], msg.headers, b"Content-Type").as_str() != mime {
+            return b""
         }
-        return chunk[msg.body..have].as_str()
+        return chunk[msg.body..have]
     }
-    return ""
+    return b""
 }
 
-// Both requests are already queued. Complete the worklet request only
-// after receiving PCM, then stop draining the WAV. The worklet must pass
-// the earlier score request, which stays queued until the WAV finishes.
-func prioritized(pending: i32, asset: i32) -> bool uses /net:rw {
-    if !send(asset, b"\r\n") {
-        return false
-    }
-    let sockets: [2]i32 = [pending, asset]
+// A priority response must be readable while the earlier ordinary
+// request is still queued behind the stalled WAV.
+func before_pending(pending: i32, fd: i32) -> bool uses /net:rw {
+    let sockets: [2]i32 = [pending, fd]
     let read: [2]u16 = [1, 1]
     var ready: [2]u16
     let n = net.poll(sockets, read, ready, 10000)
-    if n.err != 0 || n.val != 1 || ready[0] != 0 || (ready[1] & 1) == 0 {
+    return n.err == 0 && n.val == 1 && ready[0] == 0 && (ready[1] & 1) != 0
+}
+
+func pull(host: str, pending: i32, path: []u8, status: usize) -> []u8 uses /net:rw {
+    let fd = net.dial_timeout(host, 2000)
+    if fd.err != 0 {
+        return b""
+    }
+    defer net.close(fd.val)
+    if !begin(fd.val, host, path) || !send(fd.val, b"\r\n") || (pending >= 0 && !before_pending(pending, fd.val)) {
+        return b""
+    }
+    if status != 200 {
+        return response(fd.val, status, "text/plain; charset=utf-8")
+    }
+    return response(fd.val, 200, "application/octet-stream")
+}
+
+// Compare a split monitor pull with the same 1,024 frames rendered
+// uninterrupted. Start the split stream before opening the WAV.
+func prime(host: str) -> bool uses /net:rw {
+    let full = pull(host, -1, b"/api/v1/monitor?r=1&lane=0&start=0&end=1024&gain=63&stream=1&first=1", 200)
+    if full.len != reference.len || text.Put(reference[..], 0, full) != reference.len {
         return false
     }
-    let script = response(asset, "text/javascript; charset=utf-8")
-    return script.contains("registerProcessor") && script.contains("shimu-capture") && script.contains("setInt16")
+    let first = pull(host, -1, b"/api/v1/monitor?r=1&lane=0&start=0&end=512&gain=63&stream=2&first=1", 200)
+    return text.Equal(first, reference[..4096])
+}
+
+// Complete the worklet request after receiving PCM, then stop draining
+// the WAV. Rejected requests must leave the live cursor untouched.
+func prioritized(host: str, pending: i32, asset: i32) -> bool uses /net:rw {
+    if !send(asset, b"\r\n") || !before_pending(pending, asset) {
+        return false
+    }
+    let script = response(asset, 200, "text/javascript; charset=utf-8").as_str()
+    if !script.contains("registerProcessor") || !script.contains("shimu-capture") || !script.contains("setInt16") {
+        return false
+    }
+    if pull(host, pending, b"/api/v1/monitor?r=2&lane=0&start=512&end=1024&gain=63&stream=2&first=0", 409).len == 0 {
+        return false
+    }
+    if pull(host, pending, b"/api/v1/monitor?r=1&lane=0&start=512&end=1024&gain=63x&stream=2&first=0", 400).len == 0 {
+        return false
+    }
+    if pull(host, pending, b"/api/v1/monitor?r=1&lane=0&start=512&end=1024&gain=63&stream=1&first=0", 409).len == 0 {
+        return false
+    }
+    let next = pull(host, pending, b"/api/v1/monitor?r=1&lane=0&start=512&end=1024&gain=63&stream=2&first=0", 200)
+    return text.Equal(next, reference[4096..])
 }
 
 // Save the interrupted stream, then compare every byte to a fresh,
 // uninterrupted response. Reads can cross the header or PCM boundaries.
-func audio(fd: i32, pending: i32, asset: i32) -> bool uses /net:rw {
+func audio(host: str, fd: i32, pending: i32, asset: i32) -> bool uses /net:rw {
     var have = 0usize
     var offset = 0usize
     while offset < wave.len {
@@ -108,7 +151,7 @@ func audio(fd: i32, pending: i32, asset: i32) -> bool uses /net:rw {
         let initial = offset == 0
         offset += part.len
         have = 0
-        if initial && asset >= 0 && !prioritized(pending, asset) {
+        if initial && asset >= 0 && !prioritized(host, pending, asset) {
             return false
         }
     }
@@ -117,6 +160,9 @@ func audio(fd: i32, pending: i32, asset: i32) -> bool uses /net:rw {
 }
 
 func exercise(host: str, path: []u8) -> !i32 uses /net:rw {
+    if !prime(host) {
+        return 7
+    }
     let stream = net.dial_timeout(host, 2000)?
     defer net.close(stream)
     if !begin(stream, host, path) {
@@ -132,16 +178,16 @@ func exercise(host: str, path: []u8) -> !i32 uses /net:rw {
     if !begin(asset, host, b"/capture.js") || !send(stream, b"\r\n") {
         return 3
     }
-    if !audio(stream, pending, asset) {
+    if !audio(host, stream, pending, asset) {
         return 4
     }
-    let state = response(pending, "application/json")
+    let state = response(pending, 200, "application/json").as_str()
     if !state.contains("\"schema\":\"cicada.studio.score.v1\"") || !state.contains("\"revision\":1,") {
         return 5
     }
     let plain = net.dial_timeout(host, 2000)?
     defer net.close(plain)
-    if !begin(plain, host, path) || !send(plain, b"\r\n") || !audio(plain, -1, -1) {
+    if !begin(plain, host, path) || !send(plain, b"\r\n") || !audio(host, plain, -1, -1) {
         return 6
     }
     return 0

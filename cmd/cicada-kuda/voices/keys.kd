@@ -7,32 +7,46 @@ import (
     voicesdsp
 )
 
+@banked
 var instrument: u32
 
+@banked
 var slots: usize
 
+@banked
 var age: u64
 
+@banked
 var fm_voices: [8]voicesdsp.FmVoice
 
+@banked
 var fm_keys: [88]voicesdsp.FmKey
 
+@banked
 var fm: voicesdsp.FmState
 
+@banked
 var fm_params: voicesdsp.FmParams
 
+@banked
 var sine: [2049]f32
 
+@banked
 var fm_fir: [64]f32
 
+@banked
 var fm_history_l: [128]f32
 
+@banked
 var fm_history_r: [128]f32
 
+@banked
 var fm_steal: u32
 
+@banked
 var fm_trim: f32
 
+@banked
 var fm_sustain: bool
 
 // Host calibration stores the dB control as f32 before converting it.

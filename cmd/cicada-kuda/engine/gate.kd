@@ -17,8 +17,10 @@ struct GateHistory {
     KeyR: [961]f32,
 }
 
+@banked
 var gate_data: [192]GateHistory
 
+@banked
 var gate_next: usize
 
 func prepare_gate(s: &mut InsertState, p: &schedule.Insert, rate: u32) {

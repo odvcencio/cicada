@@ -28,11 +28,14 @@ struct Lane {
     remaining: usize,
 }
 
+@banked
 var lanes: [11]Lane
 
+@banked
 var hz: f64
 
 // One-based to distinguish a kit with no sample lanes.
+@banked
 var sampled: usize
 
 func filter(freq: f64, q: f64) -> synthdsp.DrumFilter {
@@ -278,6 +281,7 @@ func SetMix(index: u32, pan: bool, value: f32) {
 }
 
 // A silent lane must still advance its controls before the next hit.
+@banked
 var mix_rows: [128]synthdsp.DrumControl
 
 func add(v: &mut Lane, l: []mut f64, r: []mut f64, external: []f64) {

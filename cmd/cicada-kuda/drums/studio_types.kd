@@ -240,6 +240,7 @@ struct StudioKit {
     panR: [11]f64,
 }
 
+@banked
 var acoustic: StudioKit
 
 struct MicLayout {

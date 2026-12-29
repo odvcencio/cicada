@@ -12,18 +12,25 @@ struct piano_track {
     State: pianodsp.PianoState,
 }
 
+@banked
 var grand: piano_track
 
+@banked
 var piano_saved: [32]piano_track
 
+@banked
 var piano_keys: [88]pianodsp.PianoKey
 
+@banked
 var piano_velocities: [88]f32
 
+@banked
 var piano_params: pianodsp.PianoParams
 
+@banked
 var piano_initial: pianodsp.PianoState
 
+@banked
 var piano_trim: f32
 
 func resonator(hz: f64, tau: f64, rate: f64, gain: f64) -> pianodsp.PianoResonator {

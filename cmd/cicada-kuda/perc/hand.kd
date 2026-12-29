@@ -6,22 +6,31 @@ import (
 )
 
 // Each lane can carry one old strike through a five-millisecond fade.
+@banked
 var strikes: [32][11]percdsp.Strike
 
+@banked
 var fading: [32][11]percdsp.Strike
 
+@banked
 var lanes: [32][11]percdsp.Lane
 
+@banked
 var counts: [32][11]u32
 
+@banked
 var kits: [32]Kit
 
+@banked
 var rooms: [32]percdsp.HandBus
 
+@banked
 var early_l: [32][6144]f64
 
+@banked
 var early_r: [32][6144]f64
 
+@banked
 var tails: [32][32768]f64
 
 func hand_lane(note: u8) -> usize {

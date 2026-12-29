@@ -19,11 +19,15 @@ struct kit_pools {
     Pools: [11]player,
 }
 
+// Bindings are compiled once. Each renderer owns its voice pools.
+var kit_banks: [32][11]usize
+
+@banked
 var kits: [32]kit_pools
 
 func BindKitBank(track: usize, lane: usize, index: usize) {
     if track < kits.len && lane < 11 && index < bank_count {
-        kits[track].Lanes[lane].Bank = index + 1
+        kit_banks[track][lane] = index + 1
     }
 }
 
@@ -53,7 +57,7 @@ func PrepareLane(
         return false
     }
     let k = &mut kits[track]
-    let bound = k.Lanes[lane].Bank
+    let bound = kit_banks[track][lane]
     if bound == 0 || bound > bank_count || k.Lanes[lane].Low != 0 {
         return false
     }

@@ -29,7 +29,10 @@ func Defaults() -> Options {
 
 const PageFrames: usize = 65536
 
+@banked
 var cursor: [32]usize
+
+@banked
 var control_cursor: [32]usize
 
 struct Fader {
@@ -42,6 +45,7 @@ struct Fader {
     Alpha: f32,
 }
 
+@banked
 var faders: [32]Fader
 
 const BlockSize: usize = 4096
@@ -303,18 +307,25 @@ func track_audio(track: usize, rate: u32, base: usize, offset: usize, frames: us
 }
 
 // The limiter and both independent dither streams persist across all pages.
+@banked
 var ring_l: [145]f32
 
+@banked
 var ring_r: [145]f32
 
+@banked
 var times: [145]i64
 
+@banked
 var peaks: [145]f64
 
+@banked
 var limiter: mixingdsp.LimiterState
 
+@banked
 var pcm: pcmdsp.PCMState
 
+@banked
 var delay: usize
 
 func begin(opts: &Options) {
@@ -334,11 +345,12 @@ func begin(opts: &Options) {
         control_cursor[i] = 0
         reset_inserts(i, opts.Rate)
     }
+    plan_seek(opts)
 }
 
-// Render at most PageFrames of input. Skip the leading limiter latency
-// once, and drain the same number of frames on the very last page.
-func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
+// Advance the complete DSP chain independently of WAV encoding. A seek
+// consumes the same inputs but can omit the discarded output bytes.
+func process_page(opts: &Options, base: usize, count: usize, last: bool) -> usize {
     var input = count
     if last { input += insert_latency() }
     if input > mix_l.len - delay { return 0 }
@@ -385,6 +397,14 @@ func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) 
     if valid != n {
         return 0
     }
+    return n
+}
+
+// Skip the leading latency once and drain it on the last page.
+func page(dst: []mut u8, opts: &Options, base: usize, count: usize, last: bool) -> usize {
+    let n = process_page(opts, base, count, last)
+    if n == 0 { return 0 }
+    if !last { capture_seek(base + count) }
     var skip = 0usize
     if base == 0 {
         skip = delay + insert_latency()
@@ -461,18 +481,10 @@ func lead_in(opts: &Options) -> usize {
         return 0
     }
     let stop = schedule.BarFrame(opts.From) + delay + insert_latency()
-    var at = 0usize
-    while at < stop {
-        var n = stop - at
-        if n > PageFrames {
-            n = PageFrames
-        }
-        if page(discarded[..], opts, at, n, false) == 0 {
-            return 0
-        }
-        at += n
+    if !seek_input(opts, 0, stop) {
+        return 0
     }
-    return at
+    return stop
 }
 
 func Render(dst: []mut u8, opts: &Options) -> usize {
@@ -484,7 +496,7 @@ func Render(dst: []mut u8, opts: &Options) -> usize {
     if !wav.HeaderFrames(dst[..size], 2, opts.Rate, opts.Bits as u16, frames - schedule.BarFrame(opts.From)) {
         return 0
     }
-    ResetRange()
+    ResetPlayback()
     var at = lead_in(opts)
     if opts.From != 0 && at == 0 {
         return 0
@@ -538,7 +550,7 @@ func Stream(path: str, scratch: []mut u8, opts: &Options) -> usize uses /fs:rw {
         return 0
     }
     defer fs.close(fd)
-    ResetRange()
+    ResetPlayback()
     var at = lead_in(opts)
     if opts.From != 0 && at == 0 {
         return 0

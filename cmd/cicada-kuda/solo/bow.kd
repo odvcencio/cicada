@@ -5,8 +5,10 @@ import (
     solodsp
 )
 
+@banked
 var bows: [32][8]solodsp.Bow
 
+@banked
 var bow_params: [32][8]solodsp.BowParams
 
 func start_bow(

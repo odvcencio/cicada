@@ -60,8 +60,10 @@ struct modal_track {
     Pedal: bool,
 }
 
+@banked
 var modal: modal_track
 
+@banked
 var modal_saved: [32]modal_track
 
 func is_modal(kind: u32) -> bool {

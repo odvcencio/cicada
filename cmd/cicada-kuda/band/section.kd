@@ -123,8 +123,10 @@ struct Delay {
 
 // The two families never share a player. A horn uses the first 2048
 // samples of that player's first rail as its bore.
+@banked
 var sections: [32]Section
 
+@banked
 var delays: [256]Delay
 
 func pressure_for(s: &Section, level: usize) -> f32 {

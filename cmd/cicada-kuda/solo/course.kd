@@ -5,10 +5,13 @@ import (
     solodsp
 )
 
+@banked
 var worlds: [32][8]solodsp.World
 
+@banked
 var strings_a: [32][8][4096]f32
 
+@banked
 var strings_b: [32][8][4096]f32
 
 // Set the compensated delay before excitation. Each side of a double

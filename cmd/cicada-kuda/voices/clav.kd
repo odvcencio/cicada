@@ -17,10 +17,13 @@ struct clav_track {
     State: voicesdsp.ClavState,
 }
 
+@banked
 var clav_banks: [3]clav_bank
 
+@banked
 var clav: clav_track
 
+@banked
 var clav_saved: [32]clav_track
 
 func is_clav(kind: u32) -> bool {

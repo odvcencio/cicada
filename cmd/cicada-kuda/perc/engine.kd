@@ -115,6 +115,7 @@ struct Track {
     count: u32,
 }
 
+@banked
 var tracks: [32]Track
 
 func pole(hz: f64, fs: f64) -> f64 {

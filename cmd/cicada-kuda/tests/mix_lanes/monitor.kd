@@ -33,7 +33,7 @@ func live_drive() -> bool {
 }
 
 // Exercise one-frame requests and the end of the latency drain. An
-// intervening export invalidates the cursor, but a rejected retry does not.
+// intervening export preserves the cursor. A score reset invalidates it.
 func live_seek() -> bool {
     if !load(48000, "fx g gate { lookahead = 3ms }", "insert = g pan = -1", "") || !render(48000) {
         return false
@@ -50,6 +50,12 @@ func live_seek() -> bool {
     }
     block.Start = 65536
     block.End = 65537
+    if engine.PullMonitor(&block, data[..]) != 200 || !text.Equal(data[..8], output[pos + 8..pos + 16]) {
+        return false
+    }
+    engine.ResetRange()
+    block.Start += 1
+    block.End += 1
     if engine.PullMonitor(&block, data[..]) != 409 {
         return false
     }
@@ -98,4 +104,50 @@ func playback_refill() -> bool {
     block.End = 2048
     var next: [8192]u8
     return engine.PullMonitor(&block, next[..]) == 200 && text.Equal(wet[..], next[..])
+}
+
+// Idle preparation and an interrupted byte range can advance the saved
+// renderer between live pulls. A punch masks the same bed in both banks.
+func idle_seek() -> bool {
+    let fx = "fx d drive { mode = console gain = 12dB bias = 0.2 } master { insert = d }"
+    if !load(48000, fx, "pan = -1", "punch_over = \"a\" punch_length = 66000frames crossfade = 10frames pan = 1") || !render(48000) {
+        return false
+    }
+    engine.ResetRange()
+    var turns = 0usize
+    while engine.PrepareSeek() {
+        turns += 1
+        if turns > 256 {
+            return false
+        }
+    }
+    if turns == 0 {
+        return false
+    }
+    var got: [8192]u8
+    var b = engine.MonitorBlock.{ Stream: 33, Start: 65534, End: 66558, First: true, Gain: engine.FollowLane }
+    let pos = 44 + b.Start * 8
+    if engine.PullMonitor(&b, got[..]) != 200 || !text.Equal(got[..], output[pos..pos + got.len]) {
+        return false
+    }
+    let opts = engine.Options.{ Rate: 48000, Bits: 32 }
+    var encoded: [517]u8
+    let offset = 44 + 89123 * 8 + 3
+    var result = engine.ReadTurn(&opts, 0, 0, false, offset, encoded[..])
+    turns = 0
+    while result.Pending {
+        turns += 1
+        if turns > 50 {
+            return false
+        }
+        result = engine.ReadTurn(&opts, 0, 0, false, offset, encoded[..])
+    }
+    if turns == 0 || result.Size != encoded.len || !text.Equal(encoded[..], output[offset..offset + encoded.len]) {
+        return false
+    }
+    b.First = false
+    b.Start = b.End
+    b.End += 1024
+    let next = pos + got.len
+    return engine.PullMonitor(&b, got[..]) == 200 && text.Equal(got[..], output[next..next + got.len])
 }

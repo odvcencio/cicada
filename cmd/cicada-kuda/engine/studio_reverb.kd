@@ -17,8 +17,10 @@ struct StudioTank {
     BankSize: usize,
 }
 
+@banked
 var studio_rooms: [11]StudioTank
 
+@banked
 var studio_room_count: usize
 
 struct AcousticProfile {

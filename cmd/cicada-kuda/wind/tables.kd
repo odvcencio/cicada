@@ -7,8 +7,13 @@ import (
 
 const pi: f64 = 3.141592653589793
 
+@banked
 var tables: vocalwinddsp.VocalTables
+
+@banked
 var prepared: bool
+
+@banked
 var glottal_ready: bool
 
 func prepare_tables(choir: bool) {

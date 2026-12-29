@@ -56,6 +56,5 @@ func ReadWindow(opts: &Options, start: usize, end: usize, offset: usize, dst: []
             return 0
         }
     }
-    reader.playback_end = end
     return count
 }

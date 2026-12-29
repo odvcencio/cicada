@@ -14,12 +14,16 @@ struct wave_track {
     Voices: [12]wavesdsp.WaveVoice,
 }
 
+@banked
 var wave: wave_track
 
+@banked
 var wave_saved: [32]wave_track
 
+@banked
 var wave_frames: [96]wavesdsp.WaveFrame
 
+@banked
 var wave_ready: [12]bool
 
 func gaussian(f: f64, center: f64, width: f64) -> f64 {
