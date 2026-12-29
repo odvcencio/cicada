@@ -1,0 +1,168 @@
+// Studio owns one renderer. Keep the instruments, inserts and limiter
+// running between pulls without changing a score or its automation.
+pkg cicada.engine
+
+import (
+    cicada.schedule
+    std.keyframes
+)
+
+const FollowLane: usize = 201
+
+struct MonitorBlock {
+    Stream: usize,
+    Lane: usize,
+    First: bool,
+    Start: usize,
+    End: usize,
+    Gain: usize,
+}
+
+struct MonitorCursor {
+    stream: usize,
+    lane: usize,
+    input: usize,
+    output: usize,
+    buffered: usize,
+    previous: usize,
+    gain: usize,
+    change: usize,
+    active: bool,
+}
+
+var monitor: MonitorCursor
+
+// Keep the latency drain separate from WAV header and metadata scratch.
+var monitor_tail: [8832]u8
+
+func monitored(lane: usize) -> bool {
+    return monitor.active && lane == monitor.lane
+}
+
+// Ramp a change over 64 input frames to avoid a step at a block boundary.
+// On Touch release, blend into the original moving curve at its own clock.
+func monitor_gain(points: []keyframes.Point, clock: usize, latency: usize, cursor: &mut usize) -> f32 {
+    var saved = 1.0f32
+    if points.len != 0 {
+        saved = lane_gain(points, clock, latency, cursor)
+    }
+    if clock < monitor.change {
+        return saved
+    }
+    var next = saved
+    if monitor.gain != FollowLane {
+        next = (monitor.gain as f32) / 100.0f32
+    }
+    let step = clock - monitor.change
+    if step >= 64 || monitor.gain == monitor.previous {
+        return next
+    }
+    var old = saved
+    if monitor.previous != FollowLane {
+        old = (monitor.previous as f32) / 100.0f32
+    }
+    return old + (next - old) * ((step as f32) / 64.0f32)
+}
+
+func monitor_begin(block: &MonitorBlock, opts: &Options) -> bool {
+    // The ordinary PCM page cache is still valid. Only its instrument
+    // cursor is displaced. Browsers often repeat a cached media probe.
+    reader.pos = 0
+    monitor = MonitorCursor.{  }
+    monitor.stream = block.Stream
+    monitor.lane = block.Lane
+    monitor.output = block.Start
+    monitor.gain = block.Gain
+    monitor.previous = block.Gain
+    monitor.change = block.Start
+    // Register the target send even when its saved lane has no points.
+    monitor.active = true
+    begin(opts)
+    monitor.active = false
+    // Advance once from the start for a seek. The opening page must
+    // produce at least one output frame after the lookahead is removed.
+    if block.Start > delay + insert_latency() {
+        while monitor.input < block.Start {
+            var count = block.Start - monitor.input
+            if count > PageFrames {
+                count = PageFrames
+            }
+            if page(discarded[..], opts, monitor.input, count, false) == 0 {
+                return false
+            }
+            monitor.input += count
+        }
+    }
+    return true
+}
+
+// Return a contiguous slice of interleaved stereo float32 LE. The only
+// extra output buffered is the latency drain at the end of the score.
+func monitor_render(block: &MonitorBlock, opts: &Options, total: usize, dst: []mut u8) -> bool {
+    let size = (block.End - block.Start) * 8
+    if monitor.buffered != 0 {
+        if monitor.buffered < size || monitor.buffered > monitor_tail.len {
+            return false
+        }
+        let at = monitor_tail.len - monitor.buffered
+        range_copy(dst[..size], monitor_tail[at..])
+        monitor.buffered -= size
+        return true
+    }
+    if block.Gain != monitor.gain {
+        monitor.previous = monitor.gain
+        monitor.gain = block.Gain
+        monitor.change = monitor.input
+    }
+    let lookahead = delay + insert_latency()
+    var stop = block.End + lookahead
+    if stop > total {
+        stop = total
+    }
+    if stop <= monitor.input {
+        return false
+    }
+    let last = stop == total
+    monitor.active = true
+    let wrote = page(discarded[..], opts, monitor.input, stop - monitor.input, last)
+    monitor.active = false
+    monitor.input = stop
+    var tail = 0usize
+    if last {
+        tail = (total - block.End) * 8
+    }
+    if wrote < size + tail || wrote > discarded.len || tail > monitor_tail.len {
+        return false
+    }
+    range_copy(dst[..size], discarded[wrote - tail - size..wrote - tail])
+    if tail > 0 {
+        range_copy(monitor_tail[monitor_tail.len - tail..], discarded[wrote - tail..wrote])
+        monitor.buffered = tail
+    }
+    return true
+}
+
+// A stale tab or an out-of-order retry cannot advance another stream.
+func PullMonitor(block: &MonitorBlock, dst: []mut u8) -> usize {
+    var opts = Defaults()
+    let total = OutputFrames(&opts)
+    if block.Stream == 0 || !schedule.CanAudition(block.Lane) || block.Gain > FollowLane || block.Start >= block.End || block.End > total || block.End - block.Start > 1024 || dst.len < (block.End - block.Start) * 8 {
+        return 400
+    }
+    opts.Bits = 32
+    opts.Dither = false
+    if block.First {
+        if !monitor_begin(block, &opts) {
+            ResetRange()
+            return 500
+        }
+    } else if block.Stream != monitor.stream || block.Lane != monitor.lane || block.Start != monitor.output {
+        return 409
+    }
+    if !monitor_render(block, &opts, total, dst) {
+        ResetRange()
+        return 500
+    }
+    monitor.output = block.End
+    return 200
+}

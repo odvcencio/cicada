@@ -30,6 +30,7 @@ var reader: RangeCursor
 // Call after replacing the score or its sample banks, even if the new
 // score has the same duration. Invalidate spans without copying audio.
 func ResetRange() {
+    monitor = MonitorCursor.{  }
     reader = RangeCursor.{  }
     for i in 0..range_pages.len {
         range_pages[i].size = 0
@@ -58,6 +59,7 @@ func find_page(opts: &Options, offset: usize, size: usize, end: usize) -> usize 
     }
     // Only an uncached backward seek needs to restart the instruments.
     if reader.pos == 0 || offset < reader.pos {
+        monitor = MonitorCursor.{  }
         reader.frame = lead_in(opts)
         if opts.From != 0 && reader.frame == 0 {
             return range_pages.len

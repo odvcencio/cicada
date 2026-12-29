@@ -18,7 +18,17 @@ func apply_gain_lane(track: usize, offset: usize, left: []mut f32, right: []mut 
 // sends are earlier in the signal path and follow their source track.
 @assert_fact(allocates == none)
 func apply_lane(lane: usize, offset: usize, latency: usize, left: []mut f32, right: []mut f32) {
-    apply_points(schedule.GainPoints(lane), offset, latency, left, right)
+    let points = schedule.GainPoints(lane)
+    if monitored(lane) {
+        var cursor = 0usize
+        for i in 0..left.len {
+            let gain = monitor_gain(points, gain_page + offset + i, latency, &mut cursor)
+            left[i] *= gain
+            right[i] *= gain
+        }
+        return
+    }
+    apply_points(points, offset, latency, left, right)
 }
 
 @assert_fact(allocates == none)

@@ -96,7 +96,7 @@ func mix_lanes_session(initial: []u8) -> i32 uses /net:rw {
     if !state(first, 200, b"2", b"true", b"false") || !state(first, 409, b"2", b"true", b"false") || !send(b"/score.cicada", b"", 200) || !body().as_str().contains("bus music { gain_lane = \"0:90\" }") {
         return 239
     }
-    if !state(b"action=undo&revision=2", 200, b"3", b"false", b"true") || !limit_score(initial) || !mix_lane_fixture() || !mix_references() {
+    if !state(b"action=undo&revision=2", 200, b"3", b"false", b"true") || !limit_score(initial) || !mix_lane_fixture() || !monitor_stream() || !mix_references() {
         return 240
     }
     rev = 5

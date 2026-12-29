@@ -1,0 +1,68 @@
+// Compare advancing blocks with one independent full render. The master
+// drive is nonlinear and has memory. A weighted pair of renders cannot
+// reproduce the samples while this fader moves through it.
+pkg mixlanetest
+
+import (
+    cicada.engine
+    std.text
+)
+
+func live_drive() -> bool {
+    let chain = "fx d drive { mode = console gain = 12dB bias = 0.2 } master { insert = d }"
+    // The limiter needs 72 frames and the drive needs 21. The next input
+    // block starts 93 frames ahead of playback. Each ramp spans 64 frames.
+    let moves = "pan = -1 gain_lane = \"0:50 1117:50 1181:150 2141:150 2205:100\""
+    if !load(48000, chain, moves, "") || !render(48000) || sample(200, 0) == sample(1700, 0) {
+        return false
+    }
+    if !load(48000, chain, "pan = -1", "") {
+        return false
+    }
+    var data: [8192]u8
+    let gains: [4]usize = [50, 150, engine.FollowLane, engine.FollowLane]
+    for i in 0..4 {
+        let at = i * 1024
+        let block = engine.MonitorBlock.{ Stream: 70, First: i == 0, Start: at, End: at + 1024, Gain: gains[i] }
+        let pos = 44 + at * 8
+        if engine.PullMonitor(&block, data[..]) != 200 || !text.Equal(data[..], output[pos..pos + data.len]) {
+            return false
+        }
+    }
+    return true
+}
+
+// Exercise one-frame requests and the end of the latency drain. An
+// intervening export invalidates the cursor, but a rejected retry does not.
+func live_seek() -> bool {
+    if !load(48000, "fx g gate { lookahead = 3ms }", "insert = g pan = -1", "") || !render(48000) {
+        return false
+    }
+    var data: [8192]u8
+    var block = engine.MonitorBlock.{ Stream: 12, First: true, Start: 65535, End: 65536, Gain: engine.FollowLane }
+    let pos = 44 + 8 * block.Start
+    if engine.PullMonitor(&block, data[..]) != 200 || !text.Equal(data[..8], output[pos..pos + 8]) {
+        return false
+    }
+    block.First = false
+    if engine.PullMonitor(&block, data[..]) != 409 || !render(48000) {
+        return false
+    }
+    block.Start = 65536
+    block.End = 65537
+    if engine.PullMonitor(&block, data[..]) != 409 {
+        return false
+    }
+    let opts = engine.Defaults()
+    let total = engine.OutputFrames(&opts)
+    var silence: [8]u8
+    for i in 0..3 {
+        block.First = i == 0
+        block.Start = total - 3 + i
+        block.End = block.Start + 1
+        if engine.PullMonitor(&block, data[..]) != 200 || !text.Equal(data[..8], silence[..]) {
+            return false
+        }
+    }
+    return true
+}

@@ -174,5 +174,11 @@ func main() -> i32 {
     if !aligned_sfx() {
         return 6
     }
+    if !live_drive() {
+        return 7
+    }
+    if !live_seek() {
+        return 8
+    }
     return 0
 }

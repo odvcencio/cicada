@@ -29,7 +29,9 @@ func reset_sends(track: usize, route: &schedule.TrackRoute) {
         let pair = slot / 2
         s.Active[pair] = true
         let lane = schedule.SendGain(track, i)
-        if schedule.GainCount(lane) != 0 { s.Lanes[slot] = lane }
+        if schedule.GainCount(lane) != 0 || monitored(lane) {
+            s.Lanes[slot] = lane
+        }
         let f = &mut s.Faders[pair]
         if slot % 2 == 0 {
             f.A = route.Gains[i]

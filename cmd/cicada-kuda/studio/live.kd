@@ -1,0 +1,60 @@
+// Each request advances a single stream by at most one block. Origin and
+// revision checks are shared with the score and WAV endpoints.
+pkg cicada.studio
+
+import (
+    cicada.engine
+    x.web
+)
+
+func parse_monitor(query: []u8, block: &mut engine.MonitorBlock) -> bool {
+    let names: [6]str = ["lane", "start", "end", "gain", "stream", "first"]
+    var values: [6]usize
+    var pos = 0usize
+    for i in 0..names.len {
+        if pos >= query.len {
+            return false
+        }
+        let end = web.Find(query, pos, 38)
+        let eq = web.Find(query[..end], pos, 61)
+        if eq >= end || query[pos..eq].as_str() != names[i] {
+            return false
+        }
+        let number = frame_number(query[eq + 1..end])
+        if number.is_none() {
+            return false
+        }
+        values[i] = number.val
+        pos = end + 1
+    }
+    if pos != query.len + 1 || values[5] > 1 {
+        return false
+    }
+    block.Lane = values[0]
+    block.Start = values[1]
+    block.End = values[2]
+    block.Gain = values[3]
+    block.Stream = values[4]
+    block.First = values[5] == 1
+    return true
+}
+
+func monitor_block(fd: i32, query: []u8) -> bool uses /net:rw {
+    var block: engine.MonitorBlock
+    if !parse_monitor(query, &mut block) {
+        return Problem(fd, 400, b"Expected lane, start, end, gain, stream and first.\n")
+    }
+    var out: [8192]u8
+    let status = engine.PullMonitor(&block, out[..])
+    if status == 409 {
+        return Problem(fd, 409, b"Monitor position changed. Restart the stream.\n")
+    }
+    if status != 200 {
+        return Problem(fd, status, b"Cannot render this monitor block.\n")
+    }
+    var head: [768]u8
+    let pos = responseHead(head[..], 200)
+    let size = (block.End - block.Start) * 8
+    let end = web.Body(head[..], pos, b"application/octet-stream", size, false, false)
+    return end <= head.len && size <= out.len && Send(fd, head[..end]) && Send(fd, out[..size])
+}

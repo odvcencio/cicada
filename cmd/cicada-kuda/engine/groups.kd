@@ -80,7 +80,11 @@ func send_group(
     for i in 0..left.len {
         var l = (left[i] * gl) * gain
         var r = (right[i] * gr) * gain
-        if points.len != 0 {
+        if monitored(lane) {
+            let scale = monitor_gain(points, gain_page + at + i, latency, &mut cursor)
+            l *= scale
+            r *= scale
+        } else if points.len != 0 {
             let scale = lane_gain(points, gain_page + at + i, latency, &mut cursor)
             l *= scale
             r *= scale
