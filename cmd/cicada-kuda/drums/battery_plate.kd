@@ -116,14 +116,14 @@ func bend_plate(b: &mut Battery) {
     for i in 0..5 {
         let c = 0.00058f32 * b.Bronze.Phases[i % 3].Re
         let f = 1.0f32 - 0.5f32 * c * c
-        let a = &mut b.Modes[2 * i]
-        let d = &mut b.Modes[2 * i + 1]
-        let x = a.Re
-        let y = a.Im
-        a.Re = f * x - c * d.Re
-        a.Im = f * y - c * d.Im
-        d.Re = c * x + f * d.Re
-        d.Im = c * y + f * d.Im
+        let even = 2 * i
+        let odd = even + 1
+        let x = b.Modes[even].Re
+        let y = b.Modes[even].Im
+        b.Modes[even].Re = f * x - c * b.Modes[odd].Re
+        b.Modes[even].Im = f * y - c * b.Modes[odd].Im
+        b.Modes[odd].Re = c * x + f * b.Modes[odd].Re
+        b.Modes[odd].Im = c * y + f * b.Modes[odd].Im
     }
 }
 
