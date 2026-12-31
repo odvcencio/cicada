@@ -329,6 +329,12 @@ kuda-monitor: kuda-shimu kuda-grammar
 build-kuda: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda,cmd/cicada-kuda,$(KUDA_ASSET))
 
+# Keep the Darwin compiler and its staged dependencies out of the other
+# targets. The helper runs the ordinary build-kuda recipe in a private tree.
+.PHONY: build-kuda-macos test-kuda-macos
+build-kuda-macos test-kuda-macos:
+	python3 scripts/build-kuda-macos.py "$(KUDA_SEED)" "$(KUDA_COMPILER_REV)" "$(SHIMU_REV)" $(if $(filter test-kuda-macos,$@),--test)
+
 # Run the grammar and DSP tools on the host, cross-compile only the app.
 build-kuda-arm64: kuda-dsp kuda-monitor
 	$(call build_kuda,build/cicada-kuda-arm64,cmd/cicada-kuda,--platform=linux/arm64 $(KUDA_ASSET))

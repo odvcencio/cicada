@@ -49,6 +49,41 @@ cd night-circuit
 "$app" studio
 ```
 
+### Apple silicon (experimental)
+
+Use a native arm64 shell, Python 3, Git, Make and a native Kuda seed
+(tested with 0.24.2). Keep the sibling Kuda and Shimu repositories
+described above. Kuda also needs commit `2941207e` from its main branch.
+
+```sh
+git -C ../kuda fetch origin main
+make build-kuda-macos KUDA_SEED="$PWD/../kuda/dist/kuda"
+app="$PWD/build/cicada-kuda-macos-arm64"
+"$app" new night-circuit
+"$app" check night-circuit
+"$app" render night-circuit -o night-circuit.wav
+"$app" studio night-circuit
+```
+
+Open the printed loopback URL and press Play. Use Ctrl+C to stop Studio.
+If your seed is on `PATH` as `kuda`, omit `KUDA_SEED`.
+
+`make test-kuda-macos` builds the same executable, creates a project
+and checks, renders and measures it. It also runs the drums, keys,
+strip and acid compatibility checks plus WAV, playback and engine tests.
+Pass the same seed to either target. Both targets bootstrap the
+compiler from scratch and compare stages two and three before building
+the application.
+
+The Linux compiler pin lacks the macOS sockets and file mapping needed
+by Studio. The Mac target uses a Darwin-capable Kuda revision with the
+pin's typed checkpoint operations. In temporary copies it selects the
+fork-based render path, uses the staged Shimu modules directly and
+makes the browser callbacks' result types explicit. It leaves the sibling
+checkouts and the other platforms' build outputs untouched.
+
+### Linux ARM64 and Windows
+
 For Linux ARM64, run `make build-kuda-arm64` on the same x86-64 host.
 The build runs the grammar and DSP tools locally, then cross-compiles
 `build/cicada-kuda-arm64`. The host executable stays at `build/cicada-kuda`.
